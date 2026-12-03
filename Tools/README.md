@@ -12,7 +12,7 @@
 ./Tools/Publish-Windows.ps1
 ```
 
-生成内置 .NET 10 和 MajView 的 Windows x64 程序和 ZIP，接收者解压后运行 `MajMusic.exe`。
+生成内置 .NET 10 和 MajMusicView 的 Windows x64 程序和 ZIP，接收者解压后运行 `MajMusic.exe`。
 
 每次发布在 `artifacts` 下创建独立目录；分发生成的 ZIP 或完整 `app` 文件夹即可。脚本只包含 Windows x64 依赖，保留完整 LibVLC 插件，排除调试符号和本地运行数据，并生成大小清单。成功后自动清理本次中间产物，`-KeepBuild` 可保留它们用于排查。
 
@@ -25,21 +25,15 @@ dotnet workload install android
 ./Tools/Publish-Android.ps1
 ```
 
-脚本默认生成 ARM64 APK，传入 `-RuntimeIdentifier android-arm` 可生成 ARMv7 APK。两种 APK 都内置 .NET 10 和 MajView，脚本会检查签名和对齐。
+脚本默认生成 ARM64 APK，传入 `-RuntimeIdentifier android-arm` 可生成 ARMv7 APK。两种 APK 都内置 .NET 10 和 MajMusicView，脚本会检查签名和对齐。
 
-# MajView 构建资源
+# MajView 绘制对照
 
-发布脚本校验仓库内的 MajView 构建压缩包，并将渲染器内置到 MajMusic 应用。使用 Rider 调试预览前可运行 `./Tools/Prepare-MajViewRuntime.ps1`。
-
-定制版构建输出到 `.work/majview-runtime-custom`，含四个 `Build.*` 文件与 `runtime.json`。发布脚本优先使用这个目录，也接受 `-MajViewDirectory <目录>` 指定经校验的构建。
-
-在 Unity Hub 为 6000.3.17f1 安装 WebGL Build Support，然后从仓库根目录构建定制版：
+原版 WebGL 位于开发用的对照工具中。运行原版基准前可用 `./Tools/Prepare-MajViewRuntime.ps1` 准备资源。需要重建对照版本时，安装 Unity 6000.3.17f1 的 WebGL Build Support 后运行：
 
 ```powershell
 ./Tools/Build-MajViewRuntime.ps1 -UnityEditor 'C:\Program Files\Unity\Hub\Editor\6000.3.17f1\Editor\Unity.exe'
 ```
-
-脚本在 `.work` 检出固定版本的 MajView 工程，应用 `Tools/MajViewEmbedded.patch`，然后生成两个发布脚本共同使用的渲染器文件。定制发行包的 `ThirdPartyNotices/MajViewSource` 附带这两个文件。
 
 # MajView 音画同步回归
 
@@ -51,7 +45,7 @@ dotnet workload install android
 node Tools/Diagnostics/MajViewSync/check.mjs .work/majview-sync-fixture
 ```
 
-测试曲每半秒响一拍，PV 带时间码和独立音轨。检查直接读取浏览器实际播放的音频与视频，在桌面和触屏布局下覆盖 0.25 至 2 倍速、播放中定位、暂停、旋转和曲末，并检查 PV 音轨保持静音。
+测试曲含固定音高、用频率标记歌曲位置的扫频音和每半秒一次的节拍。回归在桌面和触屏布局中读取实际输出，测量 0.1× 至 2× 的音高、速度和音画同步，并检查连续变速、打击音、拖动、暂停、音乐音量、静音、旋转与曲末。
 
 # Android 冷启动验证
 

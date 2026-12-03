@@ -128,7 +128,7 @@ namespace MajMusic.Presentation.Theme
             /// <param name="e">The changed property.</param>
             private void OnPreferenceChanged(object? sender, PropertyChangedEventArgs e)
             {
-                if (e.PropertyName == nameof(MainViewModel.ThemePreference))
+                if (e.PropertyName is nameof(MainViewModel.ThemePreference) or nameof(MainViewModel.MaterialPreference))
                 {
                     Apply();
                 }
@@ -140,6 +140,10 @@ namespace MajMusic.Presentation.Theme
                 if (_owner is { IsAppearanceInitialized: true } owner)
                 {
                     MajMusicTheme.ApplyAppearance(owner.ThemePreference);
+                }
+                if (_owner is { IsMaterialInitialized: true } materialOwner)
+                {
+                    MajMusicTheme.ApplyMaterial(materialOwner.MaterialPreference);
                 }
             }
         }

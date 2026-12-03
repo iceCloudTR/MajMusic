@@ -15,7 +15,7 @@ namespace MajMusic.Presentation.Views
     {
         /// <summary>Retains only this root's existing inactive page controls.</summary>
         private readonly Queue<Control> _desktopPageWarmupQueue = new();
-        /// <summary>Rejects pending work after attachment, owner or viewport changes.</summary>
+        /// <summary>Rejects pending work after attachment, owner or responsive shell changes.</summary>
         private long _desktopPageWarmupVersion;
         /// <summary>Records whether one frame and its subsequent background action are pending.</summary>
         private bool _desktopPageWarmupPending;
@@ -23,14 +23,14 @@ namespace MajMusic.Presentation.Views
         private bool _desktopPageWarmupWaitingForLayout;
         /// <summary>Prevents duplicate root event subscriptions.</summary>
         private bool _desktopPageWarmupInitialized;
-        /// <summary>Counts successfully prepared inactive roots in the current owner and viewport generation.</summary>
+        /// <summary>Counts inactive roots prepared for the current desktop workspace.</summary>
         private int _desktopPageWarmupCount;
         /// <summary>Records total synchronous idle preparation work, excluding the frame waits.</summary>
         private TimeSpan _desktopPageWarmupElapsed;
         /// <summary>Counts optional pages whose detached template cannot be prepared safely.</summary>
         private int _desktopPageWarmupFailures;
 
-        /// <summary>Gets the number of existing inactive pages prepared for the current owner and viewport.</summary>
+        /// <summary>Gets the number of inactive pages prepared for the current desktop workspace.</summary>
         public int DesktopPageWarmupCount => _desktopPageWarmupCount;
         /// <summary>Gets total detached-template and layout preparation time without idle frame waits.</summary>
         public TimeSpan DesktopPageWarmupElapsed => _desktopPageWarmupElapsed;
@@ -48,7 +48,6 @@ namespace MajMusic.Presentation.Views
             AttachedToVisualTree += OnDesktopPageWarmupAttached;
             DetachedFromVisualTree += OnDesktopPageWarmupDetached;
             DataContextChanged += OnDesktopPageWarmupContextChanged;
-            SizeChanged += OnDesktopPageWarmupSizeChanged;
         }
 
         /// <summary>Starts a fresh queue only after this root belongs to a desktop visual tree.</summary>
@@ -65,11 +64,6 @@ namespace MajMusic.Presentation.Views
         /// <param name="sender">The root whose owner changed.</param>
         /// <param name="args">The data-context notification.</param>
         private void OnDesktopPageWarmupContextChanged(object? sender, EventArgs args) => RestartDesktopPageWarmup();
-
-        /// <summary>Measures future idle work against the current desktop viewport and skips responsive mobile roots.</summary>
-        /// <param name="sender">The resized root.</param>
-        /// <param name="args">The new available size.</param>
-        private void OnDesktopPageWarmupSizeChanged(object? sender, SizeChangedEventArgs args) => RestartDesktopPageWarmup();
 
         /// <summary>Invalidates old frame callbacks and removes a pending one-shot layout subscription.</summary>
         private void CancelDesktopPageWarmup()

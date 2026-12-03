@@ -15,6 +15,9 @@ namespace MajMusic.Android.Audio
     {
         /// <summary>Retains only the application context for native media ownership.</summary>
         private readonly Context _context;
+        private readonly Func<CancellationToken, Task<bool>> _acquireFocus;
+        private readonly Action _releaseFocus;
+        private float _playbackRate = 1;
         /// <summary>Serializes media commands and cancellation cleanup.</summary>
         private readonly SemaphoreSlim _commands = new(1, 1);
         /// <summary>Ends pending native operations and timeline polling.</summary>
@@ -31,8 +34,8 @@ namespace MajMusic.Android.Audio
         private MediaPlayer? _player;
         /// <summary>Completes preparation for the current player.</summary>
         private TaskCompletionSource? _preparation;
-        /// <summary>Completes the current native seek.</summary>
-        private TaskCompletionSource? _seek;
+        /// <summary>Retains ownership of a native seek callback even if its caller stops waiting.</summary>
+        private readonly MediaPlayerSeek _seek = new();
         /// <summary>Indicates that the current native player accepts transport commands.</summary>
         private bool _prepared;
         /// <summary>Publishes native state without reading JNI properties on the UI thread.</summary>
@@ -49,9 +52,16 @@ namespace MajMusic.Android.Audio
         /// <summary>Starts a process-owned Android audio looper without opening media or requesting network access.</summary>
         /// <param name="context">The application or activity context; only its application context is retained.</param>
         public AndroidMediaPlayerBackend(Context context)
+            : this(context, PlaybackMediaService.AcquireAudioFocusAsync, PlaybackMediaService.Disconnect)
+        {
+        }
+
+        internal AndroidMediaPlayerBackend(Context context, Func<CancellationToken, Task<bool>> acquireFocus, Action releaseFocus)
         {
             ArgumentNullException.ThrowIfNull(context);
             _context = context.ApplicationContext ?? context;
+            _acquireFocus = acquireFocus;
+            _releaseFocus = releaseFocus;
             _thread = new HandlerThread("MajMusic audio");
             _thread.Start();
             _handler = new Handler(_thread.Looper!);
@@ -109,7 +119,8 @@ namespace MajMusic.Android.Audio
                     }
                     else
                     {
-                        opening.SetDataSource(localPath);
+                        using var file = new Java.IO.FileInputStream(localPath);
+                        opening.SetDataSource(file.FD!);
                     }
                     ApplyVolume();
                     Publish(new PlaybackSnapshot { State = PlaybackState.Loading });
@@ -140,8 +151,7 @@ namespace MajMusic.Android.Audio
         {
             return ExecuteAsync(async token =>
             {
-                await PlaybackMediaService.EnsureForegroundAsync(token).ConfigureAwait(false);
-                if (!await PlaybackMediaService.AcquireAudioFocusAsync(token).ConfigureAwait(false))
+                if (!await _acquireFocus(token).ConfigureAwait(false))
                 {
                     throw new InvalidOperationException("Audio focus is unavailable.");
                 }
@@ -150,6 +160,10 @@ namespace MajMusic.Android.Audio
                 {
                     EnsurePrepared();
                     _player!.Start();
+                    if (_playbackRate != 1 || _rateApplied)
+                    {
+                        ApplyPlaybackRate();
+                    }
                     Publish(Snapshot with { State = PlaybackState.Playing, Position = ReadPosition(), Error = null });
                 }, token).ConfigureAwait(false);
             }, cancellationToken);
@@ -173,21 +187,26 @@ namespace MajMusic.Android.Audio
         /// <inheritdoc />
         public Task StopAsync(CancellationToken cancellationToken = default)
         {
-            return ExecuteAsync(token => InvokeAsync(() =>
+            return ExecuteAsync(async token =>
             {
-                if (_prepared && _player is { } player)
+                var rewind = false;
+                await InvokeAsync(() =>
                 {
-                    if (player.IsPlaying)
+                    if (_prepared && _player is { } player)
                     {
-                        player.Pause();
+                        if (player.IsPlaying)
+                        {
+                            player.Pause();
+                        }
+                        rewind = true;
                     }
-
-                    // Retain Prepared state so a later Resume does not need to reopen the file.
-                    player.SeekTo(0);
+                    Publish(Snapshot with { State = PlaybackState.Stopped, Position = TimeSpan.Zero });
+                }, token).ConfigureAwait(false);
+                if (rewind)
+                {
+                    await SeekPreparedAsync(TimeSpan.Zero, token).ConfigureAwait(false);
                 }
-
-                Publish(Snapshot with { State = PlaybackState.Stopped, Position = TimeSpan.Zero });
-            }, token), cancellationToken);
+            }, cancellationToken);
         }
 
         /// <inheritdoc />
@@ -200,30 +219,29 @@ namespace MajMusic.Android.Audio
 
             return ExecuteAsync(async token =>
             {
-                var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                await InvokeAsync(() =>
-                {
-                    EnsurePrepared();
-                    _seek?.TrySetCanceled();
-                    _seek = completed;
-                    var milliseconds = (int)Math.Clamp(position.TotalMilliseconds, 0, _player!.Duration);
-                    _player.SeekTo(milliseconds);
-                }, token).ConfigureAwait(false);
-                try
-                {
-                    await completed.Task.WaitAsync(token).ConfigureAwait(false);
-                }
-                finally
-                {
-                    await InvokeAsync(() =>
-                    {
-                        if (ReferenceEquals(_seek, completed))
-                        {
-                            _seek = null;
-                        }
-                    }, CancellationToken.None).ConfigureAwait(false);
-                }
+                await SeekPreparedAsync(position, token).ConfigureAwait(false);
+                await InvokeAsync(() => Publish(Snapshot with { Position = ReadPosition() }), token).ConfigureAwait(false);
             }, cancellationToken);
+        }
+
+        /// <summary>Dispatches the seek to the looper and waits for its own native completion off-thread.</summary>
+        private Task SeekPreparedAsync(TimeSpan position, CancellationToken token)
+        {
+            return _seek.RunAsync(() => InvokeAsync(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                EnsurePrepared();
+                var player = _player!;
+                var milliseconds = (int)Math.Clamp(position.TotalMilliseconds, 0, player.Duration);
+                if (OperatingSystem.IsAndroidVersionAtLeast(26))
+                {
+                    player.SeekTo(milliseconds, MediaPlayerSeekMode.Closest);
+                }
+                else
+                {
+                    player.SeekTo(milliseconds);
+                }
+            }, CancellationToken.None), token);
         }
 
         /// <inheritdoc />
@@ -355,9 +373,7 @@ namespace MajMusic.Android.Audio
         {
             if (ReferenceEquals(sender, _player))
             {
-                Publish(Snapshot with { Position = ReadPosition() });
-                _seek?.TrySetResult();
-                _seek = null;
+                _seek.Complete(true);
             }
         }
 
@@ -375,9 +391,8 @@ namespace MajMusic.Android.Audio
             _prepared = false;
             var exception = new IOException("Android could not decode this audio file.");
             _preparation?.TrySetException(exception);
-            _seek?.TrySetException(exception);
+            _seek.Complete(false);
             _preparation = null;
-            _seek = null;
             Publish(Snapshot with { State = PlaybackState.Failed, Error = exception.Message });
         }
 
@@ -441,6 +456,43 @@ namespace MajMusic.Android.Audio
             _player?.SetVolume(gain, gain);
         }
 
+        private bool _rateApplied;
+
+        // Android starts a prepared/paused MediaPlayer when nonzero PlaybackParams are assigned.
+        // Store the requested rate while paused and apply it on the player looper when playback starts.
+        internal Task SetPlaybackRateAsync(double rate, CancellationToken token) =>
+            ExecuteAsync(ct => InvokeAsync(() =>
+            {
+                _playbackRate = (float)rate;
+                if (_prepared && _player!.IsPlaying)
+                {
+                    ApplyPlaybackRate();
+                }
+            }, ct), token);
+
+        private void ApplyPlaybackRate()
+        {
+            using var parameters = _player!.PlaybackParams!;
+            parameters.SetSpeed(_playbackRate);
+            _player.PlaybackParams = parameters;
+            _rateApplied = _playbackRate != 1;
+        }
+
+        internal void PauseForFocusLoss()
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                _handler.Post(() =>
+                {
+                    if (_prepared && _player is { IsPlaying: true } player)
+                    {
+                        player.Pause();
+                        Publish(Snapshot with { State = PlaybackState.Paused, Position = ReadPosition() });
+                    }
+                });
+            }
+        }
+
         /// <summary>Publishes a cached immutable state and isolates native callbacks from observer failures.</summary>
         /// <param name="snapshot">The authoritative media state.</param>
         private void Publish(PlaybackSnapshot snapshot)
@@ -469,9 +521,8 @@ namespace MajMusic.Android.Audio
             _player = null;
             _prepared = false;
             _preparation?.TrySetCanceled();
-            _seek?.TrySetCanceled();
+            _seek.Reset();
             _preparation = null;
-            _seek = null;
             if (player is null)
             {
                 return;
@@ -516,7 +567,7 @@ namespace MajMusic.Android.Audio
             try
             {
                 await InvokeAsync(ReleasePlayer, CancellationToken.None).ConfigureAwait(false);
-                PlaybackMediaService.Disconnect();
+                _releaseFocus();
                 _thread.QuitSafely();
                 await Task.Run(() => _thread.Join()).ConfigureAwait(false);
                 _handler.Dispose();

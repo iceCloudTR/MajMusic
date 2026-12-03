@@ -4,41 +4,64 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
+using global::MajMusicView;
 using TKCode.Arc.Motion;
 
 namespace MajMusic.Presentation.Views
 {
-    /// <summary>Navigates an already embedded preview without removing its platform control.</summary>
-    public interface IMajViewNavigator
+    /// <summary>Creates the practice controls at the first visible layout and keeps them for later difficulties.</summary>
+    public sealed class ChartPreviewSlot : Border
     {
-        /// <summary>Navigates within the current preview session.</summary>
-        /// <param name="address">The session address with the new difficulty and direction.</param>
-        void NavigatePreview(Uri address);
+        private bool _allowDrawerScore;
+
+        internal bool AllowDrawerScore
+        {
+            set
+            {
+                _allowDrawerScore = value;
+                (Child as ChartPreviewPane)?.SetDrawerScoreVisible(value);
+            }
+        }
+
+        /// <inheritdoc />
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            if (Child is null)
+            {
+                var pane = new ChartPreviewPane();
+                pane.SetDrawerScoreVisible(_allowDrawerScore);
+                Child = pane;
+            }
+            return base.MeasureOverride(availableSize);
+        }
     }
 
-    /// <summary>Opens the selected song in the official MajView renderer.</summary>
+    /// <summary>Hosts the selected chart preview and practice controls.</summary>
     public partial class ChartPreviewPane : UserControl
     {
-        private readonly ContentControl _surface;
+        private readonly Decorator _surface;
         private readonly StackPanel _setup;
         private readonly List<Visual> _ancestors = new();
         private MainViewModel? _owner;
         private Uri? _displayedAddress;
-        private long _mountVersion;
+        private object? _displayedSession;
+        private bool _waitingFrameShown;
+        private bool _allowDrawerScore;
+        private MotionValue<double>? _surfaceReveal;
 
-        /// <summary>Creates an inline platform control which owns its renderer through visual attachment.</summary>
-        public static Func<Uri, Action<string>, Control>? CreateEmbeddedView { get; set; }
+        internal static Func<MainViewModel, Control> CreateChartSurface { get; set; } = owner =>
+            new NativeChartSurface(owner, owner.NativeChartPreview ?? throw new InvalidOperationException("谱面预览会话不可用。"));
 
         /// <summary>Initializes the shared desktop and mobile preview entry.</summary>
         public ChartPreviewPane()
         {
             InitializeComponent();
-            _surface = this.FindControl<ContentControl>("PreviewSurface")!;
+            _surface = this.FindControl<Decorator>("PreviewSurface")!;
             _setup = this.FindControl<StackPanel>("PreviewSetup")!;
             InitializePracticeLayout();
             DataContextChanged += (_, _) =>
@@ -73,7 +96,17 @@ namespace MajMusic.Presentation.Views
                 ancestor.PropertyChanged -= OnVisibilityChanged;
             }
             _ancestors.Clear();
+            _surfaceReveal?.Dispose();
+            _surfaceReveal = null;
             base.OnDetachedFromVisualTree(e);
+        }
+
+        /// <inheritdoc />
+        public override void Render(DrawingContext context)
+        {
+            base.Render(context);
+            _waitingFrameShown = _surface.Child is null && _owner is { } owner &&
+                (_allowDrawerScore || IsPaneActive(owner));
         }
 
         /// <inheritdoc />
@@ -102,34 +135,54 @@ namespace MajMusic.Presentation.Views
             }
             if (_owner is not null)
             {
+                _owner.ChartDifficultyChanging -= OnDifficultyChanging;
                 _owner.PropertyChanged -= OnOwnerChanged;
                 CloseOwnedPreview();
             }
             _owner = owner;
+            ArrangePractice();
             UpdateNoteLegend();
+            UpdateSpeedPresetClasses();
             if (owner is not null)
             {
+                owner.ChartDifficultyChanging += OnDifficultyChanging;
                 owner.PropertyChanged += OnOwnerChanged;
             }
             UpdatePreview();
         }
 
+        private void OnDifficultyChanging(bool forward)
+        {
+            if (_displayedSession is not null && _surface.IsEffectivelyVisible)
+            {
+                DifficultyMotion.Start(forward);
+            }
+        }
+
         private void OnOwnerChanged(object? sender, PropertyChangedEventArgs args)
         {
+            if (args.PropertyName == nameof(MainViewModel.MajViewStatus))
+            {
+                UpdateSetupStatus();
+            }
             if (args.PropertyName == nameof(MainViewModel.IsChartFullscreen))
             {
                 ArrangePractice();
             }
-            if (args.PropertyName == nameof(MainViewModel.ChartNotes))
+            if (args.PropertyName is nameof(MainViewModel.ChartNotes) or nameof(MainViewModel.IsChartFullscreen))
             {
                 UpdateNoteLegend();
+            }
+            if (args.PropertyName == nameof(MainViewModel.ChartOptions))
+            {
+                UpdateSpeedPresetClasses();
             }
             if (args.PropertyName == nameof(MainViewModel.IsPracticeLocked) && _owner?.IsPracticeLocked == true)
             {
                 PracticeLock.Focus();
             }
             if (args.PropertyName is nameof(MainViewModel.MajViewAddress) or nameof(MainViewModel.IsSongChartPreviewSelected)
-                or nameof(MainViewModel.IsSongDetailsExpanded))
+                or nameof(MainViewModel.IsSongDetailsExpanded) or nameof(MainViewModel.DrawerPreviewSession) or nameof(MainViewModel.CanRetryMajView))
             {
                 UpdatePreview();
             }
@@ -137,115 +190,82 @@ namespace MajMusic.Presentation.Views
 
         private void OnVisibilityChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
         {
-            if (args.Property == IsVisibleProperty && !IsEffectivelyVisible)
+            if (args.Property == IsVisibleProperty)
             {
-                CloseOwnedPreview();
+                UpdatePreview();
             }
         }
 
         private bool IsPaneActive(MainViewModel owner) =>
             IsEffectivelyVisible && owner.IsSongChartPreviewSelected && owner.IsSongDetailsExpanded;
 
+        internal void SetDrawerScoreVisible(bool visible)
+        {
+            if (_allowDrawerScore != visible)
+            {
+                _allowDrawerScore = visible;
+                UpdatePreview();
+            }
+        }
+
+        private void UpdateSetupStatus()
+        {
+            var status = _owner?.MajViewStatus;
+            PreviewStatus.Text = _allowDrawerScore && string.IsNullOrEmpty(status) ? "正在准备谱面" : status;
+        }
+
         private void UpdatePreview()
         {
-            if (_owner is not { } owner || !IsPaneActive(owner))
+            if (_owner is not { } owner || !IsEffectivelyVisible)
             {
                 CloseOwnedPreview();
                 return;
             }
-            if (owner.MajViewAddress is not { } address)
+            var active = IsPaneActive(owner);
+            if (!active && !_allowDrawerScore)
+            {
+                CloseOwnedPreview();
+                return;
+            }
+            var address = active ? owner.MajViewAddress : null;
+            var session = address is not null ? owner.ActiveChartSession :
+                _allowDrawerScore && !owner.CanRetryMajView ? owner.DrawerPreviewSession : null;
+            if (session is null)
             {
                 ClearSurface();
+                InvalidateVisual();
                 return;
             }
-            if (_displayedAddress == address)
+            if (_displayedAddress == address && ReferenceEquals(_displayedSession, session))
             {
                 return;
             }
-            if (_displayedAddress is { } current && SameSession(current, address)
-                && _surface.Content is IMajViewNavigator navigator)
+            if (!ReferenceEquals(_displayedSession, session))
             {
-                _displayedAddress = address;
-                navigator.NavigatePreview(WithViewOptions(address));
-                return;
+                var reveal = _waitingFrameShown && !_ancestors.OfType<DetailPaneTransition>().Any(host => host.TransitionProgress == 0);
+                _waitingFrameShown = false;
+                ClearSurface();
+                _surface.Child = address is null && session is MajMusicPreviewSession staged
+                    ? new NativeChartSurface(owner, staged) : CreateChartSurface(owner);
+                _surface.IsVisible = true;
+                _setup.IsVisible = false;
+                _displayedSession = session;
+                if (reveal)
+                {
+                    RevealLoadedSurface();
+                }
             }
-
-            ClearSurface();
             _displayedAddress = address;
-            _surface.IsVisible = true;
-            _setup.IsVisible = false;
-            var version = _mountVersion;
-            Dispatcher.UIThread.Post(() => MountWhenSettled(owner, address, version), DispatcherPriority.Loaded);
-        }
-
-        private async void MountWhenSettled(MainViewModel owner, Uri address, long version)
-        {
-            try
+            if (address is not null)
             {
-                if (!CanMount(owner, address, version))
-                {
-                    return;
-                }
-                if (_ancestors.OfType<SongDetailsOverlay>().FirstOrDefault() is { } overlay)
-                {
-                    await overlay.OverlayUpdate;
-                }
-                else if (_ancestors.OfType<InterruptibleSongSheet>().FirstOrDefault() is { } sheet)
-                {
-                    await sheet.SheetUpdate;
-                }
-                if (!CanMount(owner, address, version))
-                {
-                    return;
-                }
-                if (CreateEmbeddedView is not { } create)
-                {
-                    owner.ReportMajViewFailure(address, "当前平台不支持内嵌谱面预览");
-                    return;
-                }
-
-                var embedded = create(WithViewOptions(address), message =>
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (_displayedAddress is { } currentAddress && CanMount(owner, currentAddress, version))
-                        {
-                            owner.ReportMajViewFailure(currentAddress, message);
-                        }
-                    }));
-                Stage.SetRoundHost(embedded is not IMajViewNavigator);
-                _surface.Content = embedded;
-            }
-            catch (Exception)
-            {
-                if (CanMount(owner, address, version))
-                {
-                    owner.ReportMajViewFailure(address, "无法启动谱面预览");
-                }
+                owner.SetChartTheme(ActualThemeVariant == ThemeVariant.Light);
             }
         }
-
-        private bool CanMount(MainViewModel owner, Uri address, long version) => version == _mountVersion
-            && ReferenceEquals(_owner, owner) && owner.MajViewAddress == address && IsPaneActive(owner)
-            && TopLevel.GetTopLevel(this) is not null;
-
-        private Uri WithViewOptions(Uri address)
-        {
-            var theme = ActualThemeVariant == ThemeVariant.Light ? "light" : "dark";
-            _owner?.SetChartTheme(theme == "light");
-            var query = address.Query.TrimStart('?') + "&theme=" + theme;
-            if (ArcMotion.GetEffectiveLevel(this) != ArcMotionLevel.Full)
-            {
-                query += "&motion=off";
-            }
-            return new UriBuilder(address) { Query = query.TrimStart('&') }.Uri;
-        }
-
-        private static bool SameSession(Uri first, Uri second) =>
-            first.GetLeftPart(UriPartial.Path) == second.GetLeftPart(UriPartial.Path);
 
         private void CloseOwnedPreview()
         {
-            var owned = _displayedAddress is not null;
+            _waitingFrameShown = false;
+            var owned = _displayedSession is not null && ReferenceEquals(_displayedSession, _owner?.ActiveChartSession);
             ClearSurface();
             if (owned)
             {
@@ -253,16 +273,36 @@ namespace MajMusic.Presentation.Views
             }
         }
 
+        private void RevealLoadedSurface()
+        {
+            var level = ArcMotion.GetEffectiveLevel(this);
+            if (level == ArcMotionLevel.Off)
+            {
+                return;
+            }
+            if (_surfaceReveal is null)
+            {
+                _surfaceReveal = new MotionValue<double>(this, 1, MotionVectors.Double);
+                _surfaceReveal.Changed += opacity => _surface.Opacity = opacity;
+            }
+            _surfaceReveal.Jump(0);
+            var duration = TimeSpan.FromMilliseconds(level == ArcMotionLevel.Reduced ? 80 : 150);
+            _ = _surfaceReveal.AnimateTo(1, MotionSpec.Tween(duration, ArcEasings.Standard));
+        }
+
         private void ClearSurface()
         {
+            DifficultyMotion.Settle();
+            _surfaceReveal?.Jump(1);
             ResetFullscreenMotion();
+            DismissPracticeSpeed();
             DismissPracticeSettings();
-            _mountVersion++;
+            _displayedSession = null;
             _displayedAddress = null;
-            _surface.Content = null;
-            Stage.SetRoundHost(true);
+            _surface.Child = null;
             _surface.IsVisible = false;
             _setup.IsVisible = true;
+            UpdateSetupStatus();
         }
     }
 }

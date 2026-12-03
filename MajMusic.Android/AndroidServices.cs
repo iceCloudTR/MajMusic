@@ -7,6 +7,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using MajMusic.Android.Audio;
 using MajMusic.Android.Network;
+using MajMusic.Android.Preview;
 using MajMusic.Android.Security;
 using MajMusic.Android.Services;
 using MajMusic.Android.Storage;
@@ -15,7 +16,7 @@ using MajMusic.Core.Playback;
 using MajMusic.Infrastructure.Application;
 using MajMusic.Infrastructure.Metadata;
 using MajMusic.Infrastructure.Network;
-using MajMusic.Infrastructure.Preview;
+using MajMusicView;
 using MajMusic.Presentation.Storage;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
@@ -54,11 +55,13 @@ namespace MajMusic.Android
             var mediaStorage = new AvaloniaMediaStorageAccess(CurrentStorageProvider, RenameMediaDocumentAsync);
             _workspace = new MusicWorkspace(directory, _apiClient, _resourceClient,
                 credentialStore: new AndroidCredentialStore(context), documentStorage: documents,
-                mediaStorageAccess: mediaStorage, openMajViewAsset: name => OpenMajViewAsset(context, name));
+                mediaStorageAccess: mediaStorage, createNativePreview: (assets, open) =>
+                    new MajMusicPreviewSession(assets, () => new AndroidChartMedia(context), open));
             try
             {
                 var settings = _workspace.LoadSettingsAsync().GetAwaiter().GetResult();
                 MajMusicTheme.ApplyAppearance(settings.Appearance);
+                MajMusicTheme.ApplyMaterial(settings.Material);
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
             {
@@ -82,19 +85,6 @@ namespace MajMusic.Android
             PlaybackMediaService.Connect(_playback);
         }
 
-        private static Stream OpenMajViewAsset(global::Android.Content.Context context, string name)
-        {
-            var path = $"{MajViewRuntime.PackageDirectory}/{name}";
-            try
-            {
-                return context.Assets?.Open(path) ?? throw new FileNotFoundException(path);
-            }
-            catch (Java.IO.FileNotFoundException exception)
-            {
-                throw new FileNotFoundException(path, exception);
-            }
-        }
-
         /// <summary>Creates a fresh responsive view while retaining the existing catalog and playback session.</summary>
         /// <returns>The view belonging to the new Android activity.</returns>
         public Control CreateMainView()
@@ -110,12 +100,6 @@ namespace MajMusic.Android
             view.Loaded += OnViewLoaded;
             view.LayoutUpdated += OnMobileLayoutReady;
             return view;
-        }
-
-        /// <summary>Releases the active embedded chart preview independently of the music transport.</summary>
-        internal void CloseChartPreview()
-        {
-            _viewModel.CloseMajView();
         }
 
         /// <summary>Connects the single page-owned safe area after the real mobile viewport and native rendering scale are available.</summary>

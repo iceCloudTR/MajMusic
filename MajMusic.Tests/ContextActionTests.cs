@@ -94,10 +94,14 @@ namespace MajMusic.Tests
                 && renamed.TrackIds.SequenceEqual([tracks[2].Id, tracks[0].Id, tracks[1].Id]),
                 "An older open menu must use the latest membership instead of discarding intervening additions during rename.");
 
+            model.SelectedTrack = tracks[2];
             model.SelectedHomePlaylist = model.Playlists.Single(item => item.Id == opened.Id);
             await model.HomeUpdate.WaitAsync(TimeSpan.FromSeconds(3));
             model.SelectedPlaylist = model.Playlists.Single(item => item.Id == other.Id);
-            model.SelectedTrack = tracks[2];
+            await model.PlaySelectedAsync();
+            TestAssert.True(model.SelectedTrack?.Id == tracks[2].Id && playback.Queue.Tracks.Single().Id == tracks[2].Id
+                && playback.Snapshot.Track?.Id == tracks[2].Id && playback.Snapshot.State == PlaybackState.Playing,
+                "The details play action must play the inspected song even after browsing a playlist that does not contain it.");
             TestAssert.True(model.BrowsedPlaylistForMenu?.Id == opened.Id && model.CanRemoveTrackForMenu(tracks[1], opened),
                 "Removal availability must refer to the opened list rather than the selected insertion destination.");
             await model.RemoveTrackFromPlaylistFromMenuAsync(tracks[1], opened);

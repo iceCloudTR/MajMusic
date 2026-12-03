@@ -9,35 +9,46 @@ namespace MajMusic.Presentation.ViewModels
     public sealed partial class MainViewModel
     {
         private int _chartGeneration, _chartRevision, _chartSeekRevision;
-        private bool _chartReady, _chartPlaying, _chartDragging, _chartFullscreen, _practiceLocked;
+        private bool _chartReady, _chartPlaying, _chartFullscreen, _practiceLocked;
         private double _chartPosition, _chartDuration;
+        private int _confirmedChartSeekRevision = -1;
+        private double _confirmedChartRate;
         private MusicTrack? _chartTrack;
         private bool? _chartLightTheme;
-        private bool _resumeAfterScrub;
-        private double _scrubOrigin;
-        private long _lastScrub;
         private int[]? _waveform;
         private ChartNoteTimeline? _noteTimeline;
         private readonly Dictionary<int, ChartNoteTimeline> _levelNotes = new();
         private readonly int[] _passedNotes = new int[ChartNoteTimeline.TypeCount];
-        private bool _chartSeekRequested;
+        // The song cursor survives document reloads and renderer failures; readiness belongs to one document.
+        private bool _chartHasResumePosition;
+        private PendingSong? _returningSong;
         private sealed record PendingSong(MusicTrack Track, double Position, double Duration);
         private PendingSong? _pendingSong;
-        private bool _pendingSongDragging;
         private PendingSong? PendingMusic => !IsSongChartPreviewSelected && _playbackSnapshot.Track is null ? _pendingSong : null;
+        /// <summary>Identifies the music player independently of a chart temporarily using its controls.</summary>
+        public MusicTrack? MusicTransportTrack => _playbackSnapshot.Track ?? _pendingSong?.Track;
         private bool HasSkipContext => CanPlay && (_playback.Queue.Tracks.Count > 0 ||
             (IsSongChartPreviewSelected || PendingMusic is not null) && Tracks.Count > 1);
-        internal MusicTrack? TransportTrack => IsSongChartPreviewSelected ? SelectedTrack : _playbackSnapshot.Track ?? PendingMusic?.Track;
+        /// <summary>Gets the song owning the transport, including a chart being previewed or parked music.</summary>
+        public MusicTrack? TransportTrack => IsSongChartPreviewSelected
+            ? _newChartTransportTrack ?? SelectedTrack : MusicTransportTrack;
         private Task _returnToMusic = Task.CompletedTask;
+        private readonly SemaphoreSlim _chartSettingsGate = new(1, 1);
 
         /// <summary>Gets the title belonging to the active transport.</summary>
         public string TransportTitle => TransportTrack?.Title ?? PlaybackTitle;
-        /// <summary>Gets the artist belonging to the active transport.</summary>
-        public string TransportArtist => TransportTrack?.Artist ?? PlaybackArtist;
         /// <summary>Gets the saved chart practice settings.</summary>
         public ChartPracticeOptions ChartOptions { get; private set; } = new();
-        /// <summary>Gets interleaved TAP, HOLD, SLIDE, TOUCH and BREAK counts for 128 time intervals.</summary>
+        internal (double Rate, int SeekRevision, bool Scrubbing) ChartEffectTransport =>
+            (IsSeeking || _isDisposing ? 0 : ConfirmedChartCursorRate, _chartSeekRevision, _chartDragging);
+        private double ConfirmedChartCursorRate =>
+            _chartReady && _chartPlaying && _confirmedChartSeekRevision == _chartSeekRevision ? _confirmedChartRate : 0;
+        /// <summary>Gets the compact speed label shown by the practice speed control.</summary>
+        public string ChartSpeedText => ChartOptions.Speed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "×";
+        /// <summary>Gets interleaved TAP, HOLD, SLIDE, EX, TOUCH and BREAK counts for 128 time intervals.</summary>
         public IReadOnlyList<int>? ChartDensity => _noteTimeline?.Density;
+        /// <summary>Gets the judgement index for the currently displayed difficulty.</summary>
+        internal ChartNoteTimeline? PracticeNoteTimeline => _noteTimeline;
         /// <summary>Gets peak amplitudes for the same 128 intervals of the song.</summary>
         public IReadOnlyList<int>? ChartWaveform => _waveform;
         /// <summary>Gets per-type totals in the same order as the density lanes.</summary>
@@ -60,29 +71,68 @@ namespace MajMusic.Presentation.ViewModels
             {
                 if (SetField(ref _chartFullscreen, value && _majViewSession is not null))
                 {
-                    _chartPlaying = false;
+                    ParkChartForNavigation();
                     PublishChartIntent();
                     NotifyChartOwner();
                 }
             }
         }
 
-        internal Task SaveChartOptionsAsync(ChartPracticeOptions options) => RunTrackedAsync(async () =>
+        /// <summary>Updates only the settings edited by this action against the last successful save.</summary>
+        internal Task UpdateChartOptionsAsync(Func<ChartPracticeOptions, ChartPracticeOptions> edit) => RunTrackedAsync(async () =>
         {
-            options = options.Normalize();
-            if (_workspace is IChartPracticePreferencesWorkspace patch)
+            var token = _lifetime.Token;
+            await _chartSettingsGate.WaitAsync(token);
+            try
             {
-                await patch.UpdateChartPracticeAsync(options, _lifetime.Token);
+                var options = edit(ChartOptions).Normalize();
+                if (options == ChartOptions)
+                {
+                    return;
+                }
+                if (_workspace is IChartPracticePreferencesWorkspace preferences)
+                {
+                    await preferences.UpdateChartPracticeAsync(options, token);
+                }
+                else
+                {
+                    var current = await _workspace.LoadSettingsAsync(token);
+                    await _workspace.SaveSettingsAsync(current with { ChartPractice = options }, token);
+                }
+                var speedChanged = options.Speed != ChartOptions.Speed;
+                _settings = _settings with { ChartPractice = options };
+                ChartOptions = options;
+                OnPropertyChanged(nameof(ChartOptions));
+                if (speedChanged)
+                {
+                    OnPropertyChanged(nameof(ChartSpeedText));
+                }
+                PublishChartIntent();
             }
-            else
+            finally
             {
-                var current = await _workspace.LoadSettingsAsync(_lifetime.Token);
-                await _workspace.SaveSettingsAsync(current with { ChartPractice = options }, _lifetime.Token);
+                _chartSettingsGate.Release();
             }
-            _settings = _settings with { ChartPractice = options };
-            ChartOptions = options;
-            PublishChartIntent();
         });
+
+        /// <summary>Reports a failed speed change to the UI and lets a popup stay open for a retry.</summary>
+        internal async Task<bool> TrySetChartSpeedAsync(double speed)
+        {
+            try
+            {
+                await UpdateChartOptionsAsync(current => current with { Speed = speed });
+                return !_isDisposing;
+            }
+            catch (OperationCanceledException) when (_isDisposing)
+            {
+                return false;
+            }
+            catch (Exception exception)
+            {
+                ReportError(exception);
+                return false;
+            }
+        }
 
         internal void SetChartTheme(bool light)
         {
@@ -97,13 +147,15 @@ namespace MajMusic.Presentation.ViewModels
         private void PrimeChartClock(MusicTrack track)
         {
             _chartTrack = track;
-            _chartSeekRequested = false;
+            _chartHasResumePosition = false;
             _chartPosition = 0;
             _chartDuration = track.Duration?.TotalSeconds ?? 0;
+            var returning = Volatile.Read(ref _returningSong);
             var playback = _playback.Snapshot;
             if (SamePreviewTrack(track, playback.Track))
             {
-                _chartPosition = playback.Position.TotalSeconds;
+                _chartPosition = returning is not null && SamePreviewTrack(track, returning.Track)
+                    ? returning.Position : playback.Position.TotalSeconds;
                 if (playback.Duration is { TotalSeconds: > 0 } duration)
                 {
                     _chartDuration = duration.TotalSeconds;
@@ -119,7 +171,10 @@ namespace MajMusic.Presentation.ViewModels
         private void PublishChartIntent()
         {
             _majViewSession?.SetIntent(new(_chartGeneration, ++_chartRevision, _chartSeekRevision, _chartPosition,
-                _chartPlaying, ChartOptions, IsMuted ? 0 : Volume / 100, IsChartFullscreen && _waveform is null, _chartLightTheme));
+                _chartPlaying, ChartOptions, IsMuted ? 0 : Volume / 100,
+                IsChartFullscreen && _waveform is null, _chartLightTheme,
+                IsChartSourceFocused ? SeekMaximumSeconds : null, SelectedMajViewDifficulty,
+                _focusedChartSource?.Revision ?? _previewDraftRevision));
         }
 
         private void OnChartFrame(ChartFrame frame) => _dispatch(() =>
@@ -135,9 +190,13 @@ namespace MajMusic.Presentation.ViewModels
             }
             if (frame.Notes is { } notes)
             {
-                _levelNotes[SelectedMajViewDifficulty] = _noteTimeline = notes;
+                _noteTimeline = notes;
+                if (!IsChartSourceFocused)
+                {
+                    _levelNotes[SelectedMajViewDifficulty] = notes;
+                }
                 _chartDuration = frame.Duration;
-                _chartPosition = Math.Min(_chartPosition, _chartDuration);
+                _chartPosition = ClampChartPosition(_chartPosition);
                 NotifyChartAnalysis();
                 NotifyTimeline();
                 return;
@@ -152,24 +211,48 @@ namespace MajMusic.Presentation.ViewModels
             {
                 return;
             }
-            var changed = !_chartReady || _chartPlaying != frame.Playing;
-            _chartReady = true;
-            _chartPlaying = frame.Playing;
-            _chartPosition = frame.Position;
+            var durationChanged = _chartDuration != frame.Duration;
             _chartDuration = frame.Duration;
-            if (changed)
+            var reachedFocusEnd = !_chartDragging && IsChartSourceFocused && frame.Playing && frame.Position >= SeekMaximumSeconds;
+            var playing = frame.Playing && !reachedFocusEnd && !_chartDragging;
+            var position = ClampChartPosition(frame.Position);
+            var confirmedRate = playing ? ChartOptions.Speed : 0;
+            var cursorRateChanged = _confirmedChartRate != confirmedRate || _confirmedChartSeekRevision != _chartSeekRevision;
+            _confirmedChartRate = confirmedRate;
+            _confirmedChartSeekRevision = _chartSeekRevision;
+            var transportChanged = !_chartReady || _chartPlaying != playing;
+            var positionChanged = _chartPosition != position;
+            _chartReady = true;
+            _chartHasResumePosition = true;
+            _chartPlaying = playing;
+            _chartPosition = position;
+            if (reachedFocusEnd)
+            {
+                _chartSeekRevision++;
+                PublishChartIntent();
+            }
+            if (_previewDraftRevision != 0 && ChartSourceStatus == "正在应用草稿")
+            {
+                ChartSourceStatus = string.Empty;
+            }
+            if (transportChanged)
             {
                 NotifyChartOwner();
             }
-            else
+            else if (durationChanged)
             {
                 NotifyTimeline();
+            }
+            else if ((positionChanged || cursorRateChanged) && !_chartDragging)
+            {
+                NotifyPositionChanged();
             }
         });
 
         private void NotifyChartAnalysis()
         {
             UpdatePassedNotes(true);
+            OnPropertyChanged(nameof(PracticeNoteTimeline));
             OnPropertyChanged(nameof(ChartDensity));
             OnPropertyChanged(nameof(ChartWaveform));
         }
@@ -194,7 +277,7 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 if (!changed) return;
                 var totals = _noteTimeline.Totals;
-                ChartNotes = $"TAP {_passedNotes[0]}/{totals[0]}   HOLD {_passedNotes[1]}/{totals[1]}   SLIDE {_passedNotes[2]}/{totals[2]}   TOUCH {_passedNotes[3]}/{totals[3]}   BREAK {_passedNotes[4]}/{totals[4]}";
+                ChartNotes = $"TAP {_passedNotes[0]}/{totals[0]}   HOLD {_passedNotes[1]}/{totals[1]}   SLIDE {_passedNotes[2]}/{totals[2]}   EX {_passedNotes[3]}/{totals[3]}   TOUCH {_passedNotes[4]}/{totals[4]}   BREAK {_passedNotes[5]}/{totals[5]}";
             }
             OnPropertyChanged(nameof(ChartNotes));
         }
@@ -205,14 +288,28 @@ namespace MajMusic.Presentation.ViewModels
             {
                 return;
             }
-            _chartPosition = Math.Clamp(seconds, 0, _chartDuration);
-            _chartSeekRequested = true;
+            _chartPosition = ClampChartPosition(seconds);
+            _chartHasResumePosition = true;
             _chartSeekRevision++;
             PublishChartIntent();
-            NotifyTimeline();
         }
 
-        internal void PauseChart()
+        /// <summary>Commits the visible scrub position and parks playback before ownership moves to another practice view.</summary>
+        private void ParkChartForNavigation()
+        {
+            if (_chartDragging)
+            {
+                _chartPosition = ClampChartPosition(_seekPreviewSeconds);
+                _chartSeekRevision++;
+                _chartHasResumePosition = true;
+                _chartDragging = false;
+            }
+            _chartPlaying = false;
+            _resumeChartAfterScrub = false;
+        }
+
+        /// <summary>Pauses the preview at its current position and preserves the open chart and editor.</summary>
+        public void PauseChart()
         {
             if (!_chartPlaying)
             {
@@ -231,9 +328,9 @@ namespace MajMusic.Presentation.ViewModels
                 return;
             }
 
-            if (!_chartPlaying && _chartPosition >= _chartDuration - 0.05)
+            if (!_chartPlaying && _chartPosition >= SeekMaximumSeconds - 0.05)
             {
-                _chartPosition = 0;
+                _chartPosition = SeekMinimumSeconds;
                 _chartSeekRevision++;
             }
             _chartPlaying = !_chartPlaying;
@@ -267,7 +364,7 @@ namespace MajMusic.Presentation.ViewModels
 
         private async Task SkipFromTransportAsync(bool previous)
         {
-            if (previous && PositionSeconds >= 3)
+            if (previous && (IsChartSourceFocused || PositionSeconds >= 3))
             {
                 if (IsSongChartPreviewSelected)
                 {
@@ -323,8 +420,8 @@ namespace MajMusic.Presentation.ViewModels
 
         private void NotifyChartOwner()
         {
+            OnPropertyChanged(nameof(TransportTrack));
             OnPropertyChanged(nameof(TransportTitle));
-            OnPropertyChanged(nameof(TransportArtist));
             OnPropertyChanged(nameof(TransportButtonText));
             OnPropertyChanged(nameof(IsPlaying));
             NotifyTimeline();

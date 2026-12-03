@@ -114,11 +114,27 @@ namespace MajMusic.Tests
             await view.AudioSettingsUpdate.WaitAsync(TimeSpan.FromSeconds(3));
             view.SelectedTrack = view.Tracks[0];
             await view.PlaySelectedAsync();
+            var noticeChanges = 0;
+            view.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(view.AudioOutputNotice))
+                {
+                    Interlocked.Increment(ref noticeChanges);
+                }
+            };
             backend.SetPosition(TimeSpan.FromSeconds(17));
+            var selected = view.SelectedOutputDevice;
+            var routeChanges = 0;
+            view.OutputDevices.CollectionChanged += (_, _) => routeChanges++;
+            await ExecuteAsync(view.RefreshOutputDevicesCommand, view);
+            TestAssert.True(routeChanges == 0 && ReferenceEquals(selected, view.SelectedOutputDevice),
+                "Refreshing unchanged output devices must retain the selected route without rebuilding its selector.");
             backend.Devices.RemoveAll(item => item.Id == "headphones");
             await ExecuteAsync(view.RefreshOutputDevicesCommand, view);
             TestAssert.True(view.SelectedOutputDevice is { Id: null } && backend.Preferences.DeviceId is null,
                 "Refreshing after a device disappears must restore the real default route.");
+            TestAssert.True(view.HasAudioOutputNotice && noticeChanges == 1,
+                "The output notice must update once for the route change without repeating on a playhead update.");
             TestAssert.Equal(1, backend.OpenCount, "Refreshing devices must not reopen the current song.");
             TestAssert.Equal(TimeSpan.FromSeconds(17), playback.Snapshot.Position, "Refreshing devices cannot reset the current audio position.");
             TestAssert.Equal(PlaybackState.Playing, playback.Snapshot.State, "Refreshing devices cannot pause the playback owner.");

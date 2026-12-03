@@ -7,7 +7,7 @@ namespace MajMusic.Core.Abstractions
     /// <summary>Persists searchable metadata and local playlists independently of a user interface.</summary>
     public interface ILibraryRepository
     {
-        /// <summary>Finds locally indexed tracks matching a literal keyword.</summary>
+        /// <summary>Finds locally indexed tracks matching a keyword or field expression.</summary>
         /// <param name="query">The keyword, or null to return all tracks.</param>
         /// <param name="cancellationToken">Cancels the read.</param>
         /// <returns>The matching tracks in stable title order.</returns>

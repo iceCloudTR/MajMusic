@@ -1,6 +1,7 @@
 #nullable enable
 
 using MajMusic.Core.Abstractions;
+using MajMusic.Core.Models;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -74,33 +75,39 @@ namespace MajMusic.Presentation.ViewModels
                     }
 
                     var settings = await _workspace.LoadSettingsAsync(_lifetime.Token);
-                    var currentResults = results.Where(result => settings.Endpoints.Any(endpoint => endpoint.Id == result.EndpointId
-                        && endpoint.SelectedAccountId == result.AccountId
-                        && endpoint.Accounts.Any(account => account.Id == result.AccountId && account.UseCloudCollections))).ToArray();
                     var refreshed = false;
                     var refreshFailed = false;
-                    foreach (var result in currentResults.Where(item => item.Succeeded))
+                    var syncFailed = false;
+                    var syncedCollections = false;
+                    foreach (var result in results)
                     {
-                        var endpoint = settings.Endpoints.FirstOrDefault(item => item.Id == result.EndpointId
-                            && item.SelectedAccountId == result.AccountId
-                            && item.Accounts.Any(account => account.Id == result.AccountId && account.UseCloudCollections));
-                        if (endpoint is null || !OnlineEnabled || _onlineWorkspace is null)
+                        if (FindAuthorizedOwner(settings, result) is not { } owner)
+                        {
+                            continue;
+                        }
+
+                        if (!result.Succeeded)
+                        {
+                            syncFailed = true;
+                            continue;
+                        }
+
+                        if (!OnlineEnabled || _onlineWorkspace is null || !HasCloudSession(owner.Endpoint.Id, owner.Username))
                         {
                             continue;
                         }
 
                         try
                         {
-                            var lists = await _onlineWorkspace.GetCloudPlaylistsAsync(endpoint, _lifetime.Token);
+                            var lists = await _onlineWorkspace.GetCloudPlaylistsAsync(owner.Endpoint, _lifetime.Token);
                             var current = await _workspace.LoadSettingsAsync(_lifetime.Token);
-                            var account = current.Endpoints.FirstOrDefault(item => item.Id == endpoint.Id && item.BaseUri == endpoint.BaseUri
-                                && item.SelectedAccountId == result.AccountId)?.Accounts.FirstOrDefault(item => item.Id == result.AccountId);
-                            if (OnlineEnabled && account is { UseCloudCollections: true }
-                                && _onlineWorkspace.GetEndpointSessions().Any(session => session.EndpointId == endpoint.Id
-                                    && session.IsLoggedIn && session.Username == account.Username))
+                            if (OnlineEnabled && FindAuthorizedOwner(current, result) is { } latest
+                                && latest.Endpoint.BaseUri == owner.Endpoint.BaseUri && latest.Username == owner.Username
+                                && HasCloudSession(owner.Endpoint.Id, owner.Username))
                             {
-                                _cloudPlaylists[endpoint.Id] = lists;
+                                _cloudPlaylists[owner.Endpoint.Id] = lists;
                                 refreshed = true;
+                                syncedCollections |= result.CollectionCount > 0;
                             }
                         }
                         catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
@@ -118,7 +125,7 @@ namespace MajMusic.Presentation.ViewModels
                         return;
                     }
 
-                    if (refreshFailed || currentResults.Any(item => !item.Succeeded))
+                    if (refreshFailed || syncFailed)
                     {
                         await ReconcileExpiredSessionsAsync();
                     }
@@ -134,7 +141,7 @@ namespace MajMusic.Presentation.ViewModels
                         }
                     }
 
-                    if (currentResults.Any(item => !item.Succeeded))
+                    if (syncFailed)
                     {
                         Status = "收藏夹同步未完成";
                     }
@@ -142,9 +149,9 @@ namespace MajMusic.Presentation.ViewModels
                     {
                         Status = "收藏夹刷新未完成";
                     }
-                    else if (currentResults.Any(item => item.CollectionCount > 0))
+                    else if (syncedCollections)
                     {
-                        Status = "收藏夹已同步";
+                        ShowSyncConfirmation("收藏夹已同步");
                     }
 
                     lock (_cloudCollectionGate)
@@ -182,6 +189,30 @@ namespace MajMusic.Presentation.ViewModels
                     RequestCloudCollectionSync();
                 }
             }
+        }
+
+        /// <summary>Resolves the selected account that still authorizes this synchronization result.</summary>
+        /// <param name="settings">The preferences before or after an asynchronous refresh.</param>
+        /// <param name="result">The endpoint and account that produced the result.</param>
+        /// <returns>The authorized source and username, or null when the result is stale.</returns>
+        private static (EndpointConfiguration Endpoint, string Username)? FindAuthorizedOwner(AppSettings settings, CloudCollectionSyncResult result)
+        {
+            var endpoint = settings.Endpoints.FirstOrDefault(item => item.Id == result.EndpointId && item.SelectedAccountId == result.AccountId);
+            if (endpoint is null || endpoint.Accounts.FirstOrDefault(item => item.Id == result.AccountId) is not { UseCloudCollections: true } account)
+            {
+                return null;
+            }
+
+            return (endpoint, account.Username);
+        }
+
+        /// <summary>Checks that the private list request still belongs to the authenticated account.</summary>
+        /// <param name="endpointId">The saved endpoint identity.</param>
+        /// <param name="username">The saved account that owns the synchronization result.</param>
+        /// <returns>Whether the live session matches the result's owner.</returns>
+        private bool HasCloudSession(string endpointId, string username)
+        {
+            return _onlineWorkspace?.GetEndpointSessions().Any(session => session.EndpointId == endpointId && session.IsLoggedIn && session.Username == username) == true;
         }
     }
 }

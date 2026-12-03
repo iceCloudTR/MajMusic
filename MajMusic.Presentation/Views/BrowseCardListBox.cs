@@ -8,6 +8,31 @@ using MajMusic.Presentation.ViewModels;
 
 namespace MajMusic.Presentation.Views
 {
+    /// <summary>Reports the extent of equal-height music rows on the first virtualized layout, including after a page returns.</summary>
+    public sealed class SongRowsPanel : VirtualizingStackPanel
+    {
+        /// <inheritdoc />
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var measured = base.MeasureOverride(availableSize);
+            var first = FirstRealizedIndex;
+            if (first < 0 || first >= Items.Count || Items[first] is not SongCardRow
+                || ContainerFromIndex(first) is not { DesiredSize.Height: > 0 } row)
+            {
+                return measured;
+            }
+
+            var height = row.DesiredSize.Height;
+            var extent = height * Items.Count;
+            var last = Items.Count - 1;
+            if (Items[last] is RecommendationFooterRow && ContainerFromIndex(last) is { DesiredSize.Height: > 0 } footer)
+            {
+                extent += footer.DesiredSize.Height - height;
+            }
+            return measured.WithHeight(extent);
+        }
+    }
+
     /// <summary>Keeps each virtualized music-row container's real card controls when native list recycling clears its item.</summary>
     public sealed class BrowseCardListBox : ListBox
     {

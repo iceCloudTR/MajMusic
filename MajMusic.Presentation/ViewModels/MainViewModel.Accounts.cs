@@ -156,9 +156,16 @@ namespace MajMusic.Presentation.ViewModels
 
             return RunBusyAsync(async () =>
             {
-                await _accountPreferences.SelectAccountAsync(profile.Configuration, option.AccountId, _lifetime.Token);
-                ClearAccountSnapshots(profile.Configuration.Id);
-                await ReloadAccountStateAsync(profile.Configuration.Id);
+                try
+                {
+                    await _accountPreferences.SelectAccountAsync(profile.Configuration, option.AccountId, _lifetime.Token);
+                }
+                finally
+                {
+                    ClearAccountSnapshots(profile.Configuration.Id);
+                    await ReloadAccountStateAsync(profile.Configuration.Id);
+                }
+
                 if (OnlineEnabled)
                 {
                     BeginAutomaticLogin();
@@ -177,8 +184,15 @@ namespace MajMusic.Presentation.ViewModels
             var automatic = AutoLogin;
             try
             {
-                await SaveSettingsAsync();
-                var endpoint = RequireSelectedEndpoint();
+                var endpoint = SelectedEndpointProfile?.Configuration;
+                if (endpoint is null || endpoint.Id != _settings.ActiveEndpointId
+                    || endpoint.Name != (string.IsNullOrWhiteSpace(EndpointName) ? "自定义来源" : EndpointName.Trim())
+                    || !Uri.TryCreate(EndpointUrl.Trim(), UriKind.Absolute, out var root) || root != endpoint.BaseUri)
+                {
+                    await SaveSettingsAsync();
+                    endpoint = RequireSelectedEndpoint();
+                }
+
                 var updated = await preferences.SaveAccountAsync(endpoint, username, password, remember, automatic, _lifetime.Token);
                 if (endpoint.SelectedAccountId != updated.SelectedAccountId)
                 {
@@ -219,7 +233,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing the visible local-state refresh.</returns>
         private async Task ReloadAccountStateAsync(string endpointId)
         {
-            _settings = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+            _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
             ReloadEndpointProfiles(endpointId);
             await ReloadPlaylistsAsync();
             await ReloadLibraryAsync();
@@ -252,7 +266,7 @@ namespace MajMusic.Presentation.ViewModels
             {
                 var results = await _accountPreferences!.AutoLoginAsync(cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
-                var loaded = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(cancellation.Token));
+                var loaded = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(cancellation.Token)));
                 cancellation.Token.ThrowIfCancellationRequested();
                 var draft = CaptureAccountDraft();
                 _settings = loaded;

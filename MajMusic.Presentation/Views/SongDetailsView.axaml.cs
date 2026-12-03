@@ -4,17 +4,53 @@ using System.Globalization;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Data.Converters;
 using MajMusic.Presentation.ViewModels;
+using TKCode.Arc;
 
 namespace MajMusic.Presentation.Views
 {
     /// <summary>Hosts the mobile overview, discussion and chart panes below the song header.</summary>
     public partial class SongDetailsView : UserControl
     {
+        /// <summary>Indicates that the full source reader has taken over from the player's single-line strip.</summary>
+        public static readonly DirectProperty<SongDetailsView, bool> IsChartSourceOpenProperty =
+            AvaloniaProperty.RegisterDirect<SongDetailsView, bool>(nameof(IsChartSourceOpen), view => view.IsChartSourceOpen);
+        /// <summary>Identifies the visible chart tab throughout a drawer transition.</summary>
+        public static readonly DirectProperty<SongDetailsView, bool> IsChartPaneVisibleProperty =
+            AvaloniaProperty.RegisterDirect<SongDetailsView, bool>(nameof(IsChartPaneVisible), view => view.IsChartPaneVisible);
+
         /// <summary>Observes only the attached detail owner's social availability.</summary>
         private MainViewModel? _owner;
         private readonly SongPreviewTabs _tabs;
+        private bool _sourceOpen;
+        private bool _editingInPane;
+        private bool _drawerPreview;
+        private bool _chartPaneVisible;
+
+        /// <summary>Whether the moving drawer currently presents the chart, including before a drag commits.</summary>
+        public bool IsChartPaneVisible => _chartPaneVisible;
+
+        /// <summary>Whether this sheet's source reader is open.</summary>
+        public bool IsChartSourceOpen => _sourceOpen;
+
+        /// <summary>Reveals the destination stage while the finger still owns the drawer.</summary>
+        internal void SetDrawerPreview(bool preview)
+        {
+            if (_drawerPreview == preview)
+            {
+                return;
+            }
+            _drawerPreview = preview;
+            if (preview)
+            {
+                _owner?.BeginDrawerPreview();
+            }
+            _tabs.SetDrawerPreview(preview);
+            UpdatePaneVisibility();
+        }
+
         /// <summary>Creates the expanded content without requesting social data or starting playback.</summary>
         public SongDetailsView()
         {
@@ -22,8 +58,80 @@ namespace MajMusic.Presentation.Views
             _tabs = this.FindControl<SongPreviewTabs>("SongPreviewSegments")!;
             _tabs.SelectionChanged += OnDetailsTabSelectionChanged;
             DataContextChanged += OnOwnerChanged;
-            SizeChanged += (_, e) => Classes.Set("compactComposer", e.NewSize.Height is > 0 and < 280);
+            SizeChanged += (_, e) =>
+            {
+                var compact = e.NewSize.Height is > 0 and < 280;
+                Classes.Set("compactComposer", compact);
+                _tabs.SetCompactHeight(compact);
+            };
+            ChartWorkspace.SizeChanged += (_, _) => ArrangeChartSource();
             UpdatePaneVisibility();
+        }
+
+        private void OnSourceToggle(object? sender, RoutedEventArgs e)
+        {
+            SetSourceOpen(!_sourceOpen);
+        }
+
+        internal bool TryCloseChartSource()
+        {
+            if (!_sourceOpen || !MobileSourceHost.IsVisible)
+            {
+                return false;
+            }
+            SetSourceOpen(false);
+            return true;
+        }
+
+        private void SetSourceOpen(bool open)
+        {
+            if (_sourceOpen != open && ChartWorkspace.IsVisible && CanAnimatePanes)
+            {
+                MobileDetailsPaneMotion.Start(open);
+                MobileSourceActionMotion.Start(open);
+            }
+            SetAndRaise(IsChartSourceOpenProperty, ref _sourceOpen, open);
+            ArrangeChartSource();
+        }
+
+        private void ArrangeChartSource()
+        {
+            var showSource = _sourceOpen && ChartWorkspace.IsVisible && _owner?.IsChartFullscreen != true;
+            var size = ChartWorkspace.Bounds.Size;
+            var sideBySide = showSource && size.Width >= 580;
+            var stacked = showSource && !sideBySide && size.Height >= 220;
+            if (showSource)
+            {
+                MobileSourceHost.Child ??= new ChartSourcePane();
+            }
+
+            MobileSourceHost.IsVisible = showSource;
+            // Spanning the unused divisions preserves the user's star proportions across rotations and closing the reader.
+            Grid.SetRowSpan(ChartPreviewHost, stacked ? 1 : 3);
+            Grid.SetColumnSpan(ChartPreviewHost, sideBySide ? 1 : 3);
+            Grid.SetColumn(MobileSourceHost, sideBySide ? 2 : 0);
+            Grid.SetRow(MobileSourceHost, stacked ? 2 : 0);
+            Grid.SetRowSpan(MobileSourceHost, stacked ? 1 : 3);
+            Grid.SetColumnSpan(MobileSourceHost, sideBySide ? 1 : 3);
+
+            var rows = ChartWorkspace.RowDefinitions;
+            var columns = ChartWorkspace.ColumnDefinitions;
+            rows[0].MinHeight = stacked ? Math.Min(156, size.Height * 0.50) : 0;
+            rows[2].MinHeight = stacked ? Math.Min(104, size.Height * 0.36) : 0;
+            columns[0].MinWidth = sideBySide ? 220 : 0;
+            columns[2].MinWidth = sideBySide ? 180 : 0;
+            MobileSourceDivider.IsVisible = sideBySide || stacked;
+            MobileSourceDivider.Classes.Set("sideBySide", sideBySide);
+            MobileSourceDivider.ResizeDirection = sideBySide ? GridResizeDirection.Columns : GridResizeDirection.Rows;
+            Grid.SetRow(MobileSourceDivider, stacked ? 1 : 0);
+            Grid.SetColumn(MobileSourceDivider, sideBySide ? 1 : 0);
+            Grid.SetRowSpan(MobileSourceDivider, stacked ? 1 : 3);
+            Grid.SetColumnSpan(MobileSourceDivider, sideBySide ? 1 : 3);
+            // With the keyboard open the reader gets the viewport; the live playfield keeps its session.
+            var showChart = !showSource || sideBySide || stacked;
+            ChartPreviewHost.Opacity = showChart ? 1 : 0;
+            ChartPreviewHost.IsHitTestVisible = showChart;
+            ChartPreviewHost.IsEnabled = showChart;
         }
 
         /// <summary>Gives discussions and the chart area the available height while metadata retains its artwork summary.</summary>
@@ -33,16 +141,36 @@ namespace MajMusic.Presentation.Views
         {
             if (ReferenceEquals(e.Source, _tabs))
             {
+                if (CanAnimatePanes && _owner?.IsSongChartPreviewSelected == false && !ChartWorkspace.IsVisible
+                    && e.RemovedItems.Count == 1 && e.RemovedItems[0] is SegmentedOption { Value: -1 or 0 }
+                    && _tabs.SelectedValue is -1 or 0)
+                {
+                    var toComments = _tabs.SelectedValue is 0;
+                    if (toComments != SongCommentsLayout.IsVisible)
+                    {
+                        MobileDetailsPaneMotion.Start(toComments);
+                    }
+                }
                 UpdatePaneVisibility();
             }
         }
 
         private void UpdatePaneVisibility()
         {
-            var slot = _tabs.SelectedValue is int selection ? selection : _owner?.IsSongChartPreviewSelected == true ? 1 : -1;
-            this.FindControl<ScrollViewer>("SongOverviewPane")!.IsVisible = slot == -1;
-            this.FindControl<Grid>("SongCommentsLayout")!.IsVisible = slot == 0;
-            this.FindControl<Border>("ChartPreviewHost")!.IsVisible = slot > 0;
+            // The stage creates its native surface only after the view model commits the chart session.
+            var chart = _drawerPreview || _owner?.IsSongChartPreviewSelected == true;
+            SetAndRaise(IsChartPaneVisibleProperty, ref _chartPaneVisible, chart);
+            var comments = !chart && _owner?.IsSongSocialVisible == true && _tabs.SelectedValue is 0;
+            SongOverviewPane.IsVisible = !chart && !comments;
+            SongCommentsLayout.IsVisible = comments;
+            ChartWorkspace.IsVisible = chart;
+            ChartPreviewHost.AllowDrawerScore = chart;
+            ChartPreviewHost.IsVisible = chart;
+            MobileSourceActionMotion.IsVisible = chart || _owner?.MajViewDifficulties.Count > 0;
+            MobileSourceToggle.IsVisible = chart;
+            var editing = !_drawerPreview && chart && _owner?.IsChartSourceEditing == true;
+            SetSourceOpen(chart && (_sourceOpen || editing && !_editingInPane));
+            _editingInPane = editing;
         }
 
         /// <inheritdoc />
@@ -74,16 +202,44 @@ namespace MajMusic.Presentation.Views
         /// <param name="owner">The currently attached workspace, or null on detach.</param>
         private void ObserveOwner(MainViewModel? owner)
         {
+            if (ReferenceEquals(_owner, owner))
+            {
+                return;
+            }
             if (_owner is not null)
             {
+                _owner.ChartTabChanging -= OnChartTabChanging;
                 _owner.PropertyChanged -= OnSocialAvailabilityChanged;
             }
+            SettlePaneMotion();
+            SetDrawerPreview(false);
             _owner = owner;
             if (_owner is not null)
             {
+                _owner.ChartTabChanging += OnChartTabChanging;
                 _owner.PropertyChanged += OnSocialAvailabilityChanged;
             }
             UpdatePaneVisibility();
+        }
+
+        /// <summary>Captures the lower pane and its toolbar before the preview changes session.</summary>
+        /// <param name="chart">Whether the destination is a chart difficulty.</param>
+        private void OnChartTabChanging(bool chart)
+        {
+            if (CanAnimatePanes)
+            {
+                MobileDetailsPaneMotion.Start(chart);
+                MobileSourceActionMotion.Start(chart);
+            }
+        }
+
+        private bool CanAnimatePanes => IsEffectivelyVisible && _owner is { IsSongDetailsExpanded: true, IsChartFullscreen: false };
+
+        /// <summary>Releases the outgoing image when the sheet closes or the viewport changes to fullscreen.</summary>
+        private void SettlePaneMotion()
+        {
+            MobileDetailsPaneMotion.Settle();
+            MobileSourceActionMotion.Settle();
         }
 
         /// <summary>Returns to ordinary metadata when social actions stop belonging to the selected song.</summary>
@@ -91,7 +247,14 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The changed social or selection property.</param>
         private void OnSocialAvailabilityChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(MainViewModel.IsSongChartPreviewSelected))
+            if (e.PropertyName == nameof(MainViewModel.IsChartFullscreen)
+                || e.PropertyName == nameof(MainViewModel.IsSongDetailsExpanded) && _owner?.IsSongDetailsExpanded == false)
+            {
+                SettlePaneMotion();
+            }
+            if (e.PropertyName is nameof(MainViewModel.IsSongChartPreviewSelected)
+                or nameof(MainViewModel.IsSongSocialVisible) or nameof(MainViewModel.IsChartFullscreen)
+                or nameof(MainViewModel.IsChartSourceEditing) or nameof(MainViewModel.MajViewDifficulties))
             {
                 UpdatePaneVisibility();
             }

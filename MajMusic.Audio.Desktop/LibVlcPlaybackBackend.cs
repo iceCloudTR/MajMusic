@@ -370,6 +370,7 @@ namespace MajMusic.Audio.Desktop
         private async Task DisposeCoreAsync()
         {
             await _pollTask.ConfigureAwait(false);
+            await _cueTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             await _commands.WaitAsync().ConfigureAwait(false);
             try
             {

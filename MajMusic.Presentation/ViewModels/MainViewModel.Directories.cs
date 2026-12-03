@@ -104,14 +104,15 @@ namespace MajMusic.Presentation.ViewModels
         private void ReloadDirectorySources(string? selectedId = null)
         {
             selectedId ??= SelectedDirectory?.Id;
-            DirectorySources.Clear();
-            foreach (var source in _settings.LocalDirectorySources)
+            UpdateChoiceRows(DirectorySources, _settings.LocalDirectorySources, static source => source.Id);
+            var selected = DirectorySources.FirstOrDefault(item => item.Id == selectedId) ?? DirectorySources.FirstOrDefault();
+            if (selected is not null)
             {
-                DirectorySources.Add(source);
+                _directoryPageIndex = DirectorySources.IndexOf(selected) / _directoryPageSize;
             }
 
-            SelectedDirectory = DirectorySources.FirstOrDefault(item => item.Id == selectedId) ?? DirectorySources.FirstOrDefault();
             RefreshDirectoryPages();
+            SelectedDirectory = selected;
             OnPropertyChanged(nameof(LocalDirectoriesText));
             RefreshCommands();
         }
@@ -121,20 +122,26 @@ namespace MajMusic.Presentation.ViewModels
         private async Task SaveDirectoryAsync()
         {
             var requested = LocalDirectorySettings.NormalizePath(DirectoryPath.Trim());
+            var editingId = SelectedDirectory?.Id;
+            var kind = SelectedDirectoryKind.Kind;
+            var picked = _pickedDirectory;
             if (EnsureFileAccessAsync is { } authorize && !await authorize(requested))
             {
                 return;
             }
             var path = LocalDirectorySettings.NormalizePath(ResolveFileSystemPath?.Invoke(requested) ?? requested);
-            DirectoryPath = path;
             var source = new LocalDirectorySource
             {
-                Id = SelectedDirectory?.Id ?? Guid.NewGuid().ToString("N"),
+                Id = editingId ?? Guid.NewGuid().ToString("N"),
                 Path = path,
-                Kind = SelectedDirectoryKind.Kind,
-                Name = _pickedDirectory is { } picked && picked.Reference == path ? picked.Name : Path.GetFileName(path)
+                Kind = kind,
+                Name = picked is { } folder && folder.Reference == requested ? folder.Name : Path.GetFileName(path)
             };
-            await PersistDirectorySourceAsync(source);
+            await PersistDirectorySourceAsync(source, editingId);
+            if (SelectedDirectory?.Id == source.Id)
+            {
+                DirectoryPath = path;
+            }
             await ScanAndRefreshDirectoryAsync(source);
         }
 
@@ -158,39 +165,49 @@ namespace MajMusic.Presentation.ViewModels
                 return;
             }
 
-            var current = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+            var current = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
             await _workspace.SaveSettingsAsync(current with
             {
                 LocalMusicDirectories = Array.Empty<string>(),
                 LocalDirectorySources = current.LocalDirectorySources.Where(item => item.Id != selected.Id).ToArray(),
                 OnlineEnabled = OnlineEnabled
             }, _lifetime.Token);
-            _settings = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+            _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
             ReloadDirectorySources();
             Status = "目录已移除";
         }
 
         /// <summary>Persists one explicit role/path pair without touching the source tree.</summary>
         /// <param name="source">The source configuration to insert or replace.</param>
+        /// <param name="editingId">The row selected when the operation started.</param>
         /// <returns>A task representing local settings persistence.</returns>
-        private async Task PersistDirectorySourceAsync(LocalDirectorySource source)
+        private async Task PersistDirectorySourceAsync(LocalDirectorySource source, string? editingId)
         {
-            var current = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+            var current = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
             var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
             if (current.LocalDirectorySources.Any(item => item.Id != source.Id && item.Kind == source.Kind && comparer.Equals(item.Path, source.Path)))
             {
                 throw new InvalidOperationException("这个目录已配置。");
             }
 
-            var sources = current.LocalDirectorySources.Where(item => item.Id != source.Id).Append(source).ToArray();
+            var sources = current.LocalDirectorySources.ToList();
+            var index = sources.FindIndex(item => item.Id == source.Id);
+            if (index < 0)
+            {
+                sources.Add(source);
+            }
+            else
+            {
+                sources[index] = source;
+            }
             await _workspace.SaveSettingsAsync(current with
             {
                 LocalMusicDirectories = Array.Empty<string>(),
                 LocalDirectorySources = sources,
                 OnlineEnabled = OnlineEnabled
             }, _lifetime.Token);
-            _settings = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
-            ReloadDirectorySources(source.Id);
+            _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
+            ReloadDirectorySources(SelectedDirectory?.Id == editingId ? source.Id : SelectedDirectory?.Id);
         }
 
         /// <summary>Supports the existing host import action as an explicit music-library source only.</summary>
@@ -209,7 +226,7 @@ namespace MajMusic.Presentation.ViewModels
             var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
             var source = _settings.LocalDirectorySources.FirstOrDefault(item => item.Kind == LocalDirectoryKind.MusicLibrary && comparer.Equals(item.Path, path))
                 ?? new LocalDirectorySource { Id = Guid.NewGuid().ToString("N"), Path = path, Kind = LocalDirectoryKind.MusicLibrary, Name = Path.GetFileName(path) };
-            await PersistDirectorySourceAsync(source);
+            await PersistDirectorySourceAsync(source, SelectedDirectory?.Id);
             DirectorySourceScanResult result;
             if (indexed is null)
             {
@@ -272,6 +289,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing scanning and rebinding.</returns>
         private async Task ScanAndRefreshDirectoryAsync(LocalDirectorySource source)
         {
+            Status = $"正在读取 {source.Name ?? source.Path}…";
             var result = await ScanDirectorySourceAsync(source);
             await ReloadPlaylistsAsync();
             await ReloadLibraryAsync();

@@ -75,6 +75,10 @@ namespace MajMusic.Audio.Desktop
                 {
                     _player.Volume = updated.Muted ? 0 : volume;
                 }
+                if (_cuePlayer is not null)
+                {
+                    _cuePlayer.Volume = updated.Muted ? 0 : volume;
+                }
 
                 Volatile.Write(ref _outputPreferences, updated);
                 return true;
@@ -91,6 +95,11 @@ namespace MajMusic.Audio.Desktop
                 {
                     _player.Mute = muted;
                     _player.Volume = muted ? 0 : updated.Volume;
+                }
+                if (_cuePlayer is not null)
+                {
+                    _cuePlayer.Mute = muted;
+                    _cuePlayer.Volume = muted ? 0 : updated.Volume;
                 }
 
                 Volatile.Write(ref _outputPreferences, updated);
@@ -206,7 +215,9 @@ namespace MajMusic.Audio.Desktop
         /// <param name="deviceId">The concrete identity, or null for the system default.</param>
         private void ApplyNativeDevice(string? deviceId)
         {
-            (_player ?? _outputProbe)?.SetOutputDevice(deviceId ?? _nativeDefaultOutputDeviceId);
+            var route = deviceId ?? _nativeDefaultOutputDeviceId;
+            (_player ?? _outputProbe)?.SetOutputDevice(route);
+            _cuePlayer?.SetOutputDevice(route);
         }
     }
 }

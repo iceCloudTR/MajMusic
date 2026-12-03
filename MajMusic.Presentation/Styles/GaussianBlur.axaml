@@ -1,0 +1,31 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:Boolean x:Key="MusicRefractsArtwork">false</x:Boolean>
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="MusicControlFace" Color="#303136" />
+            <SolidColorBrush x:Key="MusicSelectionFace" Color="#3D3E45" />
+            <SolidColorBrush x:Key="MusicPrimaryFace" Color="#F1F1F4" />
+            <SolidColorBrush x:Key="MusicRimLeading" Color="#27FFFFFF" />
+            <SolidColorBrush x:Key="MusicRimTrailing" Color="#27FFFFFF" />
+            <SolidColorBrush x:Key="MusicRimLowerLeading" Color="#27FFFFFF" />
+            <SolidColorBrush x:Key="MusicRimLowerTrailing" Color="#27FFFFFF" />
+            <SolidColorBrush x:Key="MusicFloatingBrush" Color="#F1262630" />
+            <SolidColorBrush x:Key="MusicPopupBrush" Color="#FA33333D" />
+            <SolidColorBrush x:Key="MusicOpticalEdgeBrush" Color="#3876798B" />
+            <SolidColorBrush x:Key="MusicCoverLensBrush" Color="#BA272737" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="MusicControlFace" Color="#F4F4F6" />
+            <SolidColorBrush x:Key="MusicSelectionFace" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MusicPrimaryFace" Color="#303137" />
+            <SolidColorBrush x:Key="MusicRimLeading" Color="#28242731" />
+            <SolidColorBrush x:Key="MusicRimTrailing" Color="#28242731" />
+            <SolidColorBrush x:Key="MusicRimLowerLeading" Color="#28242731" />
+            <SolidColorBrush x:Key="MusicRimLowerTrailing" Color="#28242731" />
+            <SolidColorBrush x:Key="MusicFloatingBrush" Color="#F7F2F1F5" />
+            <SolidColorBrush x:Key="MusicPopupBrush" Color="#FAF7F6F9" />
+            <SolidColorBrush x:Key="MusicOpticalEdgeBrush" Color="#48797788" />
+            <SolidColorBrush x:Key="MusicCoverLensBrush" Color="#C3F6F5F8" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

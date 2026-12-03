@@ -1,0 +1,19 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MajMusic.Presentation.ViewModels" xmlns:theme="using:MajMusic.Presentation.Theme"
+             xmlns:ac="using:Avalonia.Data.Converters" xmlns:converters="using:MajMusic.Presentation.Converters"
+             x:Class="MajMusic.Presentation.Views.TransportCaption" x:DataType="vm:ITransportReadout"
+             Focusable="False" IsHitTestVisible="False" VerticalContentAlignment="Center">
+    <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
+        <Border x:Name="TransportCover" Width="36" Height="36" Margin="0,0,9,0" CornerRadius="7" ClipToBounds="True"
+                IsVisible="{Binding $parent[theme:PlaybackGlass].Artwork, Converter={x:Static ac:ObjectConverters.IsNotNull}}">
+            <Image Source="{Binding $parent[theme:PlaybackGlass].Artwork}" Stretch="UniformToFill" />
+        </Border>
+        <StackPanel x:Name="TransportCaptionLines" Grid.Column="1" VerticalAlignment="Top">
+            <TextBlock x:Name="TransportCaptionTitle" Text="{Binding TransportTitle}" Foreground="{DynamicResource MusicTextBrush}"
+                       FontSize="15" FontWeight="SemiBold" LineHeight="18" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="TransportCaptionArtist" Text="{Binding TransportTrack, Converter={x:Static converters:MusicDisplayConverter.ChartCredit}}"
+                       IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static ac:StringConverters.IsNotNullOrEmpty}}"
+                       Foreground="{DynamicResource MusicPlayerSecondaryBrush}" FontSize="11" LineHeight="13" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+    </Grid>
+</UserControl>

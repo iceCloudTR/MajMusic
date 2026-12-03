@@ -29,9 +29,11 @@ namespace MajMusic.Presentation.Views
         private readonly MusicSurfaceHost _surface;
         private readonly BrowseCardListBox[] _lists;
         private readonly HomeBrowsePage?[] _pages = new HomeBrowsePage?[3];
+        private readonly long[] _navigationOnDetach = new long[3];
         private readonly BrowseRowsPresentation?[] _presentations = new BrowseRowsPresentation?[3];
         private readonly Grid _skeletonLayer;
-        private readonly TranslateTransform _skeletonMotion = new();
+        private readonly Grid _emptyLayer;
+        private readonly TranslateTransform _overlayMotion = new();
         private MainViewModel? _browseOwner;
         private HomeBrowseMode _residentMode;
         private Size _browseViewport;
@@ -67,7 +69,8 @@ namespace MajMusic.Presentation.Views
             _strip = this.FindControl<ResidentBrowseStrip>("BrowseStrip")!;
             _surface = this.FindControl<MusicSurfaceHost>("BrowseSurfaceTransition")!;
             _skeletonLayer = this.FindControl<Grid>("BrowseSkeletonPresentation")!;
-            _strip.PositionChanged += UpdateSkeletonPosition;
+            _emptyLayer = this.FindControl<Grid>("BrowseEmptyPresentation")!;
+            _strip.PositionChanged += UpdateOverlayPosition;
             _strip.InitializePages();
             _lists = [
                 this.FindControl<BrowseCardListBox>("RecommendationCardRows")!,
@@ -110,6 +113,13 @@ namespace MajMusic.Presentation.Views
         private void OnBrowseContextChanged(object? sender, EventArgs e)
         {
             StopObservingOwner();
+            for (var index = 0; index < _lists.Length; index++)
+            {
+                _lists[index].ItemsSource = null;
+                _presentations[index]?.Dispose();
+                _presentations[index] = null;
+                _pages[index] = null;
+            }
             _browseOwner = DataContext as MainViewModel;
             if (TopLevel.GetTopLevel(this) is not null)
             {
@@ -132,11 +142,18 @@ namespace MajMusic.Presentation.Views
             for (var index = 0; index < _lists.Length; index++)
             {
                 var page = owner.GetBrowsePage((HomeBrowseMode)index);
-                _pages[index] = page;
                 page.PropertyChanged += OnResidentPageChanged;
-                _presentations[index] = new BrowseRowsPresentation(owner, page.Rows);
                 _lists[index].CardLayout = CardLayout;
-                _lists[index].ItemsSource = _presentations[index];
+                if (_presentations[index] is null)
+                {
+                    _pages[index] = page;
+                    _presentations[index] = new BrowseRowsPresentation(owner, page.Rows);
+                    _lists[index].ItemsSource = _presentations[index];
+                }
+                else if (page.NavigationVersion != _navigationOnDetach[index])
+                {
+                    ResetNavigationOffset(_lists[index]);
+                }
             }
             UpdatePageVisibility();
             RefreshBrowseViewport();
@@ -159,12 +176,13 @@ namespace MajMusic.Presentation.Views
             _browseOwner.SetBrowseViewportSize(0, 0);
             for (var index = 0; index < _lists.Length; index++)
             {
-                _pages[index]!.PropertyChanged -= OnResidentPageChanged;
-                _pages[index] = null;
-                _lists[index].ItemsSource = null;
-                _presentations[index]!.Dispose();
-                _presentations[index] = null;
+                var page = _pages[index]!;
+                page.PropertyChanged -= OnResidentPageChanged;
+                _navigationOnDetach[index] = page.NavigationVersion;
             }
+            _emptyLayer.IsVisible = false;
+            _emptyLayer.DataContext = null;
+            _skeletonLayer.IsVisible = false;
             this.FindControl<BrowseSkeletonView>("BrowseSkeletonSurface")!.ClearPlaceholders();
         }
 
@@ -188,7 +206,8 @@ namespace MajMusic.Presentation.Views
             {
                 RegisterBrowseTransition(owner);
             }
-            else if (e.PropertyName is nameof(MainViewModel.IsBrowsePlaceholderVisible) or nameof(MainViewModel.BrowseColumns))
+            else if (e.PropertyName is nameof(MainViewModel.IsBrowsePlaceholderVisible) or nameof(MainViewModel.BrowseColumns)
+                or nameof(MainViewModel.IsBusy) or nameof(MainViewModel.SelectedAccountLabel))
             {
                 UpdatePageVisibility();
                 RefreshBrowseViewport();
@@ -217,29 +236,57 @@ namespace MajMusic.Presentation.Views
 
         private void UpdatePageVisibility()
         {
-            if (!_observing || _browseOwner is not { } owner)
+            // The next page can publish readiness before its navigation event captures the outgoing overlay.
+            if (!_observing || _browseOwner is not { } owner || owner.HomeMode != _residentMode)
             {
                 return;
             }
             var index = (int)_residentMode;
-            var placeholder = _pages[index]?.IsReady != true
-                || (owner.HomeMode == _residentMode && owner.IsBrowsePlaceholderVisible);
+            var placeholder = owner.IsBrowsePlaceholderVisible;
+            var prompt = owner.GetBrowseEmptyPrompt();
             for (var listIndex = 0; listIndex < _lists.Length; listIndex++)
             {
-                _lists[listIndex].IsVisible = _pages[listIndex]?.IsReady == true
-                    && (listIndex != index || !placeholder);
+                var page = _pages[listIndex];
+                var active = listIndex == index;
+                // An empty native list still measures the scrollbar lane for the next set of cards.
+                var showList = active && prompt is not null ? page?.CardTracks.Count == 0 : page?.IsReady == true;
+                _lists[listIndex].IsVisible = showList && !(active && placeholder);
+                _lists[listIndex].Focusable = !active || prompt is null;
             }
+            if (!Equals(_emptyLayer.DataContext, prompt))
+            {
+                _emptyLayer.DataContext = prompt;
+            }
+            _emptyLayer.IsVisible = prompt is not null;
             _skeletonLayer.IsVisible = placeholder;
-            UpdateSkeletonPosition();
+            UpdateOverlayPosition();
         }
 
-        private void UpdateSkeletonPosition()
+        private void UpdateOverlayPosition()
         {
-            if (_skeletonLayer.IsVisible)
+            var overlay = _skeletonLayer.IsVisible ? _skeletonLayer : _emptyLayer;
+            if (overlay.IsVisible)
             {
-                _skeletonMotion.X = _strip.OffsetFor(_residentMode);
-                _skeletonLayer.RenderTransform = _skeletonMotion.X == 0 ? null : _skeletonMotion;
-                _skeletonLayer.Opacity = _strip.Children[(int)_residentMode].Opacity;
+                _overlayMotion.X = _strip.OffsetFor(_residentMode);
+                overlay.RenderTransform = _overlayMotion.X == 0 ? null : _overlayMotion;
+                overlay.Opacity = _strip.Children[(int)_residentMode].Opacity;
+                _emptyLayer.IsHitTestVisible = Math.Abs(_strip.Position - (int)_residentMode) < 0.001;
+            }
+        }
+
+        private void OnBrowseEmptyActionClicked(object? sender, RoutedEventArgs e)
+        {
+            if (_browseOwner is { } owner && sender is TKCode.Arc.Button button && ReferenceEquals(button.Command, owner.NewDirectoryCommand)
+                && this.FindAncestorOfType<MainView>() is { } host)
+            {
+                // Let the button start a new music-directory draft before navigation detaches it.
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (ReferenceEquals(host.DataContext, owner))
+                    {
+                        host.NavigateToSection(2);
+                    }
+                }, DispatcherPriority.Input);
             }
         }
 
@@ -269,8 +316,10 @@ namespace MajMusic.Presentation.Views
             Task transition;
             if (nextMode != _residentMode)
             {
-                var useLivePages = _pages[(int)nextMode]?.IsReady == true && _surface.TransitionUpdate.IsCompleted
-                    || !_strip.TransitionUpdate.IsCompleted;
+                // Empty states and loading cards share one overlay. Preserve its painted frame before rebinding it.
+                var useLivePages = !_emptyLayer.IsVisible && !_skeletonLayer.IsVisible
+                    && (_pages[(int)nextMode]?.IsReady == true && _surface.TransitionUpdate.IsCompleted
+                        || !_strip.TransitionUpdate.IsCompleted);
                 if (!useLivePages)
                 {
                     StartSameSurfaceTransition(owner);
@@ -368,6 +417,25 @@ namespace MajMusic.Presentation.Views
             _browseViewport = presenter.Bounds.Size;
             owner.SetBrowseViewportWidth(_browseViewport.Width);
             owner.SetBrowseViewportSize(_browseViewport.Width, _browseViewport.Height);
+        }
+
+        /// <summary>Selects the exact song in the visible native list and reveals its virtual row in the current layout.</summary>
+        internal bool TryRevealPlaybackTrack(MainViewModel owner, MusicTrack target)
+        {
+            var index = owner.GetLocateTrackIndex(target);
+            if (index < 0 || !_observing || !ReferenceEquals(owner, _browseOwner) || _residentMode != owner.HomeMode
+                || !ActiveList.IsEffectivelyVisible || !owner.StillLocating(target))
+            {
+                return false;
+            }
+
+            _keyboardNavigationVersion++;
+            var row = owner.BrowseRows[index / owner.BrowseColumns];
+            owner.SelectedTrack = owner.Tracks[index];
+            ActiveList.SelectedItem = row;
+            ActiveList.Focus();
+            ActiveList.ScrollIntoView(row);
+            return true;
         }
 
         private async void OnBrowseKeyDown(object? sender, KeyEventArgs e)

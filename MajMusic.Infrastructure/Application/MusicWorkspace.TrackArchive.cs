@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Buffers;
 using System.IO.Compression;
 using System.Net;
 using MajMusic.Core.Abstractions;
@@ -12,6 +13,9 @@ namespace MajMusic.Infrastructure.Application
         /// <summary>Caps a full-size artwork response before it can be added to an archive.</summary>
         private const int MaximumArchiveCoverBytes = 32 * 1024 * 1024;
 
+        /// <summary>Preserves the document provider's cover size limit when streaming an imported original.</summary>
+        private const int MaximumDocumentCoverBytes = 64 * 1024 * 1024;
+
         /// <inheritdoc />
         public async Task WriteTrackArchiveAsync(MusicTrack track, Stream destination, CancellationToken cancellationToken = default)
         {
@@ -19,29 +23,74 @@ namespace MajMusic.Infrastructure.Application
             ArgumentNullException.ThrowIfNull(destination);
             await WithChartPreviewSourceAsync(track, true, async (source, token) =>
             {
-                string audio;
-                try
-                {
-                    audio = await ResolvePreviewAudioAsync(source, token).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is FileNotFoundException or InvalidOperationException
-                    && !IsOnline && source.Track.RemoteId is not null)
-                {
-                    throw new InvalidOperationException("这首歌尚未下载，请开启在线模式后再试。", exception);
-                }
-
-                var cover = await ResolveArchiveCoverAsync(source.Track, token).ConfigureAwait(false);
+                var audio = await ResolveArchiveAudioAsync(source, token).ConfigureAwait(false);
                 await using (var archive = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true))
                 {
                     await WriteArchiveEntryAsync(archive, "track", audio, token).ConfigureAwait(false);
                     await WriteArchiveEntryAsync(archive, "maidata", source.ChartPath, token).ConfigureAwait(false);
-                    await WriteArchiveEntryAsync(archive, "bg", cover, token).ConfigureAwait(false);
+                    await WriteArchiveCoverAsync(archive, source.Track, token).ConfigureAwait(false);
                     await WriteArchiveEntryAsync(archive, "pv", source.VideoPath, token).ConfigureAwait(false);
                 }
 
                 await ValidatePreviewSourceAsync(source, token).ConfigureAwait(false);
                 return true;
             }, cancellationToken, allowMissingChart: track.RemoteId is null || !IsOnline).ConfigureAwait(false);
+        }
+
+        /// <summary>Uses an imported original directly and resolves managed audio through its owning cache or endpoint.</summary>
+        /// <param name="source">The source captured for this archive.</param>
+        /// <param name="token">Cancels managed audio resolution.</param>
+        /// <returns>The original file or granted document reference to stream into the ZIP.</returns>
+        private async Task<string> ResolveArchiveAudioAsync(ChartPreviewSource source, CancellationToken token)
+        {
+            if (!RequiresManagedMedia(source.Track) && source.Track.Audio.LocalPath is { Length: > 0 } original)
+            {
+                return original;
+            }
+
+            try
+            {
+                return await ResolvePreviewAudioAsync(source, token).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or InvalidOperationException
+                && !IsOnline && source.Track.RemoteId is not null)
+            {
+                throw new InvalidOperationException("这首歌尚未下载，请开启在线模式后再试。", exception);
+            }
+        }
+
+        /// <summary>Streams imported artwork directly, using the usual managed or cached fallback when needed.</summary>
+        /// <param name="archive">The private ZIP receiving the optional cover.</param>
+        /// <param name="track">The source-scoped track being exported.</param>
+        /// <param name="token">Cancels cover resolution and copying.</param>
+        /// <returns>A task representing the optional cover entry.</returns>
+        private async Task WriteArchiveCoverAsync(ZipArchive archive, MusicTrack track, CancellationToken token)
+        {
+            if (!RequiresManagedMedia(track) && track.Cover?.LocalPath is { Length: > 0 } original)
+            {
+                Stream? input;
+                try
+                {
+                    input = await OpenArchiveAssetAsync(original, token).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // A previously cached display cover may still exist when its original is unavailable.
+                    input = null;
+                }
+
+                if (input is not null)
+                {
+                    await using (input)
+                    {
+                        await CopyArchiveEntryAsync(archive, "bg", original, input, token).ConfigureAwait(false);
+                    }
+                    return;
+                }
+            }
+
+            var cover = await ResolveArchiveCoverAsync(track, token).ConfigureAwait(false);
+            await WriteArchiveEntryAsync(archive, "bg", cover, token).ConfigureAwait(false);
         }
 
         /// <summary>Prefers original artwork from the current endpoint and falls back when the route is unavailable.</summary>
@@ -66,7 +115,7 @@ namespace MajMusic.Infrastructure.Application
                     return await _cache.GetPreviewAsync(ScopeResourceForCache(track, new MediaResource { RemoteUri = address }),
                         address, MaximumArchiveCoverBytes, connection.MediaClient, lifetime.Token).ConfigureAwait(false);
                 }
-                catch (HttpRequestException exception) when (IsMissingArchiveAsset(exception))
+                catch (Exception exception) when (IsMissingArchiveAsset(exception))
                 {
                 }
             }
@@ -75,11 +124,7 @@ namespace MajMusic.Infrastructure.Application
             {
                 return await ResolveCoverAsync(track, token).ConfigureAwait(false);
             }
-            catch (FileNotFoundException)
-            {
-                return null;
-            }
-            catch (HttpRequestException exception) when (IsMissingArchiveAsset(exception))
+            catch (Exception exception) when (IsMissingArchiveAsset(exception))
             {
                 return null;
             }
@@ -88,9 +133,10 @@ namespace MajMusic.Infrastructure.Application
         /// <summary>Checks whether this source does not provide an optional asset route.</summary>
         /// <param name="exception">The asset request failure.</param>
         /// <returns>Whether the request should be treated as absence.</returns>
-        private static bool IsMissingArchiveAsset(HttpRequestException exception)
+        private static bool IsMissingArchiveAsset(Exception exception)
         {
-            return exception.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented;
+            return exception is FileNotFoundException or EndOfStreamException
+                or HttpRequestException { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented };
         }
 
         /// <summary>Copies one available source into a conventional entry without re-encoding its bytes.</summary>
@@ -107,6 +153,18 @@ namespace MajMusic.Infrastructure.Application
             }
 
             await using var source = await OpenArchiveAssetAsync(reference, token).ConfigureAwait(false);
+            await CopyArchiveEntryAsync(archive, stem, reference, source, token).ConfigureAwait(false);
+        }
+
+        /// <summary>Copies an open source into a named ZIP entry, preserving its original bytes and format.</summary>
+        /// <param name="archive">The staged ZIP receiving the entry.</param>
+        /// <param name="stem">The conventional asset name without its extension.</param>
+        /// <param name="reference">The source path or document URI used to identify its format.</param>
+        /// <param name="source">The caller-owned stream positioned at the start of the asset.</param>
+        /// <param name="token">Cancels reading or writing the asset.</param>
+        /// <returns>A task that completes after the entry has been closed.</returns>
+        private async Task CopyArchiveEntryAsync(ZipArchive archive, string stem, string reference, Stream source, CancellationToken token)
+        {
             var prefix = new byte[12];
             var size = await source.ReadAtLeastAsync(prefix, prefix.Length, false, token).ConfigureAwait(false);
             if (size == 0)
@@ -124,7 +182,31 @@ namespace MajMusic.Infrastructure.Application
             var entry = archive.CreateEntry(stem + extension, compression);
             await using var output = await entry.OpenAsync(token).ConfigureAwait(false);
             await output.WriteAsync(prefix.AsMemory(0, size), token).ConfigureAwait(false);
-            await source.CopyToAsync(output, token).ConfigureAwait(false);
+            if (stem != "bg" || !DocumentReference.IsContentUri(reference))
+            {
+                await source.CopyToAsync(output, token).ConfigureAwait(false);
+                return;
+            }
+
+            var remaining = MaximumDocumentCoverBytes - size;
+            var buffer = ArrayPool<byte>.Shared.Rent(81920);
+            try
+            {
+                int count;
+                while ((count = await source.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
+                {
+                    if (count > remaining)
+                    {
+                        throw new InvalidDataException("歌曲封面文件过大。");
+                    }
+                    remaining -= count;
+                    await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
 
         /// <summary>Reads an original document through its grant, or a regular file through the filesystem.</summary>

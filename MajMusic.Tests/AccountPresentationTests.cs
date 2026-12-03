@@ -59,12 +59,9 @@ namespace MajMusic.Tests
             var view = harness.View!;
             TestAssert.True(!view.OnlineEnabled && harness.Transport.RequestCount == 0, "Opening the account editor starts offline without requests.");
             await SaveAccountAsync(view, "Alice", "Generated-Alice-fixture", true, true);
-            var aliceId = view.SelectedSavedAccount!.AccountId;
             await ExecuteAsync(view.NewAccountCommand, view);
             await SaveAccountAsync(view, "Alice alternate", "Generated-alternate-fixture", true, true);
-            TestAssert.Equal(2, view.SavedAccounts.Count(item => item.AccountId is not null), "One endpoint can remember multiple named accounts.");
-            view.SelectedSavedAccount = view.SavedAccounts.Single(item => item.AccountId == aliceId);
-            await view.CommitSavedAccountSelectionAsync();
+            TestAssert.Equal(1, view.SavedAccounts.Count(item => item.AccountId is not null), "One endpoint stores one remembered account.");
             view.AutoLogin = true;
             await ExecuteAsync(view.SaveAccountCommand, view);
             TestAssert.True(view.RememberPassword && view.AutoLogin && view.LoginPassword.Length == 0,
@@ -86,9 +83,9 @@ namespace MajMusic.Tests
             view = harness.View!;
             await view.AutomaticLogin.WaitAsync(TimeSpan.FromSeconds(4));
             TestAssert.True(view.OnlineEnabled && harness.Workspace!.IsOnline, "Restart must restore the saved online choice.");
-            TestAssert.Equal(readsBeforeRestart + 1, harness.Vault.ReadCount, "Restored online mode must retrieve only the selected automatic account password.");
+            TestAssert.Equal(readsBeforeRestart + 1, harness.Vault.ReadCount, "Restored online mode must retrieve the one selected automatic account password.");
             SelectEndpoint(view, "a");
-            TestAssert.Equal("Alice", view.LoginUsername, "The selected remembered account survives a restart.");
+            TestAssert.Equal("Alice alternate", view.LoginUsername, "The selected remembered account survives a restart.");
             TestAssert.True(view.RememberPassword && view.AutoLogin && view.LoginPassword.Length == 0,
                 "Remember and automatic flags survive restart without displaying the saved password.");
             SelectEndpoint(view, "b");
@@ -97,7 +94,7 @@ namespace MajMusic.Tests
             SelectEndpoint(view, "a");
             view.OnlineEnabled = true;
             await view.AutomaticLogin.WaitAsync(TimeSpan.FromSeconds(4));
-            TestAssert.Equal("Alice", string.Join(',', harness.Transport.Usernames),
+            TestAssert.Equal("Alice alternate", string.Join(',', harness.Transport.Usernames),
                 "Only the selected automatic account may log in; another endpoint's Guest selection must be respected.");
             TestAssert.True(harness.Workspace.GetEndpointSessions().Single(item => item.EndpointId == "a").IsLoggedIn,
                 "The automatic UI workflow must establish the selected endpoint session.");

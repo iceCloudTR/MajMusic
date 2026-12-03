@@ -125,7 +125,8 @@ namespace MajMusic.Presentation.ViewModels
                         ApplyTrackMetadata(updated, true);
                         if (_playbackSnapshot.Track is { } playing && SameMetadataOwner(playing, updated))
                         {
-                            _playbackSnapshot = WithDownloadedPlaybackMetadata(_playback.Snapshot);
+                            // A metadata read must not consume a track change still queued for the UI.
+                            _playbackSnapshot = WithDownloadedPlaybackMetadata(_playbackSnapshot);
                             NotifyTimeline();
                             OnPropertyChanged(nameof(AudioDetails));
                             OnPropertyChanged(nameof(HasAudioDetails));

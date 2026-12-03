@@ -6,7 +6,6 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 namespace MajMusic.Infrastructure.Downloads
 {
@@ -43,12 +42,6 @@ namespace MajMusic.Infrastructure.Downloads
         /// <summary>Limits a stalled response read without limiting a continuously advancing transfer.</summary>
         private readonly TimeSpan _bodyIdleTimeout;
 
-        /// <summary>Contains persisted lookup aliases and their retention decisions.</summary>
-        private Dictionary<string, CacheEntry>? _index;
-
-        /// <summary>Serializes only local cache metadata.</summary>
-        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-
         /// <summary>Creates an idle managed cache without issuing requests.</summary>
         /// <param name="root">The application's managed cache directory.</param>
         /// <param name="client">An anonymous or endpoint-isolated media client; the caller owns it.</param>
@@ -77,7 +70,7 @@ namespace MajMusic.Infrastructure.Downloads
 
         /// <summary>Resolves an imported file or a validated completed object, downloading only on an online cache miss.</summary>
         /// <param name="resource">The audio or cover descriptor.</param>
-        /// <param name="keepOffline">Whether to pin this object against automatic cache cleanup.</param>
+        /// <param name="keepOffline">Legacy retention preference. Completed downloads are retained for either value.</param>
         /// <param name="cancellationToken">Cancels waiting, transfer, validation and publication.</param>
         /// <param name="downloadClient">An optional endpoint-isolated transport for this cache miss; its caller retains ownership.</param>
         /// <param name="progress">An optional observer of actual response bytes, including an already running transfer for this resource.</param>
@@ -90,25 +83,25 @@ namespace MajMusic.Infrastructure.Downloads
         public async Task<string> GetAsync(MediaResource resource, bool keepOffline = false, CancellationToken cancellationToken = default, HttpClient? downloadClient = null,
             IProgress<MediaTransferProgress>? progress = null)
         {
-            return await GetCoreAsync(resource, keepOffline, cancellationToken, downloadClient, progress, true).ConfigureAwait(false)
+            return await GetCoreAsync(resource, cancellationToken, downloadClient, progress, true).ConfigureAwait(false)
                 ?? throw new FileNotFoundException("The resource is not available locally or remotely.");
         }
 
         internal async Task<string> GetPreviewAsync(MediaResource resource, Uri requestAddress, long maximumTransferLength,
             HttpClient client, CancellationToken token)
         {
-            return await GetCoreAsync(resource, true, token, client, null, true, maximumTransferLength, requestAddress).ConfigureAwait(false)
+            return await GetCoreAsync(resource, token, client, null, true, maximumTransferLength, requestAddress).ConfigureAwait(false)
                 ?? throw new FileNotFoundException("The preview file is unavailable.");
         }
 
         /// <summary>Reads or pins a completed local resource without requiring a session or allowing an HTTP request.</summary>
         /// <param name="resource">The complete descriptor, including its revision-scoped address alias.</param>
-        /// <param name="keepOffline">Whether a managed completed object should be retained against cleanup.</param>
+        /// <param name="keepOffline">Legacy retention preference. A verified managed object is retained for either value.</param>
         /// <param name="cancellationToken">Cancels validation and publication.</param>
         /// <returns>The validated local path, or null when no complete valid object is cached.</returns>
         public Task<string?> TryGetCachedAsync(MediaResource resource, bool keepOffline = false, CancellationToken cancellationToken = default)
         {
-            return GetCoreAsync(resource, keepOffline, cancellationToken, null, null, false);
+            return GetCoreAsync(resource, cancellationToken, null, null, false);
         }
 
         /// <summary>Checks the retention decision for an existing managed object without downloading or hashing audio again.</summary>
@@ -136,7 +129,7 @@ namespace MajMusic.Infrastructure.Downloads
             {
                 var index = await LoadIndexAsync(cancellationToken).ConfigureAwait(false);
                 hash ??= uriKey is null ? null : index.GetValueOrDefault(uriKey)?.ContentHash;
-                return hash is not null && File.Exists(GetObjectPath(hash)) && index.Values.Any(entry => entry.ContentHash == hash && entry.KeepOffline);
+                return hash is not null && File.Exists(GetObjectPath(hash)) && index.GetValueOrDefault("sha256:" + hash)?.KeepOffline == true;
             }
             finally
             {
@@ -146,7 +139,6 @@ namespace MajMusic.Infrastructure.Downloads
 
         /// <summary>Shares validation, alias identity and atomic publication between local-only reads and explicit transfers.</summary>
         /// <param name="resource">The audio or image descriptor.</param>
-        /// <param name="keepOffline">Whether to pin a completed managed object.</param>
         /// <param name="cancellationToken">Cancels the complete operation.</param>
         /// <param name="downloadClient">The optional borrowed authenticated media transport.</param>
         /// <param name="progress">The optional actual-transfer observer.</param>
@@ -154,12 +146,11 @@ namespace MajMusic.Infrastructure.Downloads
         /// <param name="maximumTransferLength">The optional ceiling on an uncached response body.</param>
         /// <param name="requestAddress">The optional transient preview URL, independent of the stable index alias.</param>
         /// <returns>The completed local path, or null for a local-only cache miss.</returns>
-        private async Task<string?> GetCoreAsync(MediaResource resource, bool keepOffline, CancellationToken cancellationToken, HttpClient? downloadClient,
+        private async Task<string?> GetCoreAsync(MediaResource resource, CancellationToken cancellationToken, HttpClient? downloadClient,
             IProgress<MediaTransferProgress>? progress, bool allowDownload, long? maximumTransferLength = null, Uri? requestAddress = null)
         {
             ArgumentNullException.ThrowIfNull(resource);
             var expectedHash = NormalizeHash(resource.Sha256);
-            keepOffline = true;
             if (_requireIndexOwnership && resource.LocalPath is { Length: > 0 } && !await IsOwnedResourceAsync(resource, cancellationToken).ConfigureAwait(false))
             {
                 resource = resource with { LocalPath = null };
@@ -202,7 +193,7 @@ namespace MajMusic.Infrastructure.Downloads
             {
                 await transfer.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 entered = true;
-                var cached = await TryGetCachedPathAsync(key, uriKey, expectedHash, resource.Length, keepOffline, cancellationToken).ConfigureAwait(false);
+                var cached = await TryGetCachedPathAsync(key, uriKey, expectedHash, resource.Length, cancellationToken).ConfigureAwait(false);
                 if (cached is not null)
                 {
                     return cached;
@@ -236,15 +227,18 @@ namespace MajMusic.Infrastructure.Downloads
                     }
 
                     MediaTransferProgress completed;
+                    string contentHash;
                     await using (var source = await response.Content.ReadAsStreamAsync(lifetime.Token).ConfigureAwait(false))
                     await using (var destination = new FileStream(partialPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
                     {
-                        completed = await CopyResponseAsync(source, destination, contentLength,
+                        (completed, contentHash) = await CopyResponseAsync(source, destination, contentLength,
                             transfer, lifetime.Token, maximumTransferLength).ConfigureAwait(false);
                     }
 
-                    var length = await ValidateFileAsync(partialPath, expectedHash, resource.Length, lifetime.Token).ConfigureAwait(false);
-                    var contentHash = expectedHash ?? await HashFileAsync(partialPath, lifetime.Token).ConfigureAwait(false);
+                    lifetime.Token.ThrowIfCancellationRequested();
+                    var length = completed.ReceivedBytes;
+                    ValidateLength(length, resource.Length);
+                    ValidateDigest(contentHash, expectedHash);
                     var finalPath = GetObjectPath(contentHash);
                     await _gate.WaitAsync(lifetime.Token).ConfigureAwait(false);
                     try
@@ -253,18 +247,18 @@ namespace MajMusic.Infrastructure.Downloads
                         lifetime.Token.ThrowIfCancellationRequested();
                         Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
                         var objectAlreadyExisted = File.Exists(finalPath);
-                        if (_requireIndexOwnership && objectAlreadyExisted && !index.Values.Any(entry => entry.ContentHash == contentHash))
+                        if (_requireIndexOwnership && objectAlreadyExisted && !index.ContainsKey("sha256:" + contentHash))
                         {
                             throw new IOException("The media directory contains an unmanaged file at the destination.");
                         }
                         File.Move(partialPath, finalPath, true);
                         try
                         {
-                            await PublishAliasesAsync(index, uriKey, contentHash, length, keepOffline, lifetime.Token).ConfigureAwait(false);
+                            await PublishAliasesAsync(index, uriKey, contentHash, length, lifetime.Token).ConfigureAwait(false);
                         }
                         catch
                         {
-                            if (!objectAlreadyExisted && !index.Values.Any(entry => entry.ContentHash == contentHash))
+                            if (!objectAlreadyExisted && !index.ContainsKey("sha256:" + contentHash))
                             {
                                 File.Delete(finalPath);
                             }
@@ -311,11 +305,10 @@ namespace MajMusic.Infrastructure.Downloads
         /// <param name="uriKey">The optional address alias to publish after validation.</param>
         /// <param name="expectedHash">The authoritative expected digest, when supplied.</param>
         /// <param name="expectedLength">The expected byte count, when supplied.</param>
-        /// <param name="keepOffline">Whether to retain the completed object against cleanup.</param>
         /// <param name="cancellationToken">Cancels validation and publication.</param>
         /// <returns>The validated object path, or null for an unavailable or damaged object.</returns>
         private async Task<string?> TryGetCachedPathAsync(string key, string? uriKey, string? expectedHash, long? expectedLength,
-            bool keepOffline, CancellationToken cancellationToken)
+            CancellationToken cancellationToken)
         {
             string? objectHash;
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -323,7 +316,7 @@ namespace MajMusic.Infrastructure.Downloads
             {
                 var index = await LoadIndexAsync(cancellationToken).ConfigureAwait(false);
                 objectHash = expectedHash ?? index.GetValueOrDefault(key)?.ContentHash;
-                if (objectHash is null || _requireIndexOwnership && !index.Values.Any(entry => entry.ContentHash == objectHash) || !File.Exists(GetObjectPath(objectHash)))
+                if (objectHash is null || _requireIndexOwnership && !index.ContainsKey("sha256:" + objectHash) || !File.Exists(GetObjectPath(objectHash)))
                 {
                     return null;
                 }
@@ -343,7 +336,7 @@ namespace MajMusic.Infrastructure.Downloads
                 {
                     length = await ValidateFileAsync(path, objectHash, expectedLength, cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception exception) when (exception is InvalidDataException or FileNotFoundException or DirectoryNotFoundException)
+                catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException or FileNotFoundException or DirectoryNotFoundException)
                 {
                     return null;
                 }
@@ -352,7 +345,12 @@ namespace MajMusic.Infrastructure.Downloads
                 try
                 {
                     var latest = await LoadIndexAsync(cancellationToken).ConfigureAwait(false);
-                    await PublishAliasesAsync(latest, uriKey, objectHash, length, keepOffline, cancellationToken).ConfigureAwait(false);
+                    // Only a transfer from the URI can replace its known revision. Replaying an old digest cannot.
+                    if (uriKey is not null && latest.TryGetValue(uriKey, out var alias) && alias.ContentHash != objectHash)
+                    {
+                        uriKey = null;
+                    }
+                    await PublishAliasesAsync(latest, uriKey, objectHash, length, cancellationToken).ConfigureAwait(false);
                     return path;
                 }
                 finally
@@ -389,10 +387,11 @@ namespace MajMusic.Infrastructure.Downloads
         /// <param name="transfer">The resource-specific progress subscribers.</param>
         /// <param name="cancellationToken">Cancels the current online request.</param>
         /// <param name="maximumTransferLength">The maximum allowed transfer size, when provided.</param>
-        /// <returns>The final received-byte snapshot, ready for a successful publication report.</returns>
-        private async Task<MediaTransferProgress> CopyResponseAsync(Stream source, Stream destination, long? totalBytes,
+        /// <returns>The final byte counters and SHA-256 digest of the bytes written.</returns>
+        private async Task<(MediaTransferProgress Progress, string ContentHash)> CopyResponseAsync(Stream source, Stream destination, long? totalBytes,
             ResourceTransfer transfer, CancellationToken cancellationToken, long? maximumTransferLength)
         {
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = ArrayPool<byte>.Shared.Rent(81920);
             var clock = Stopwatch.StartNew();
             var lastReport = TimeSpan.Zero;
@@ -425,6 +424,7 @@ namespace MajMusic.Infrastructure.Downloads
                     }
 
                     await destination.WriteAsync(buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+                    digest.AppendData(buffer, 0, count);
                     received += count;
                     if (clock.Elapsed - lastReport >= TimeSpan.FromMilliseconds(100))
                     {
@@ -438,7 +438,7 @@ namespace MajMusic.Infrastructure.Downloads
                     throw new InvalidDataException("The response body length does not match its descriptor.");
                 }
 
-                return TransferSnapshot(received, totalBytes, clock.Elapsed);
+                return (TransferSnapshot(received, totalBytes, clock.Elapsed), Convert.ToHexStringLower(digest.GetHashAndReset()));
             }
             finally
             {
@@ -631,8 +631,7 @@ namespace MajMusic.Infrastructure.Downloads
                     .Select(group => new { Hash = group.Key, Length = group.Max(entry => entry.Length), LastUse = group.Max(entry => entry.LastAccessUtc) })
                     .OrderBy(item => item.LastUse).ToArray();
                 var total = objects.Sum(item => item.Length);
-                var candidates = new Dictionary<string, CacheEntry>(index, StringComparer.Ordinal);
-                var removedObjects = new List<string>();
+                var removedObjects = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var item in objects)
                 {
                     if (maxBytes != 0 && total <= maxBytes)
@@ -647,14 +646,15 @@ namespace MajMusic.Infrastructure.Downloads
                     }
 
                     removedObjects.Add(item.Hash);
-                    foreach (var key in candidates.Where(pair => pair.Value.ContentHash == item.Hash).Select(pair => pair.Key).ToArray())
-                    {
-                        candidates.Remove(key);
-                    }
-
                     total -= item.Length;
                 }
 
+                if (removedObjects.Count == 0)
+                {
+                    return 0;
+                }
+
+                var candidates = index.Where(pair => !removedObjects.Contains(pair.Value.ContentHash)).ToDictionary(StringComparer.Ordinal);
                 // Keep the previous index and every file intact if persisting the cleanup decision fails.
                 await SaveIndexAsync(candidates, cancellationToken).ConfigureAwait(false);
                 var removed = 0;
@@ -680,115 +680,6 @@ namespace MajMusic.Infrastructure.Downloads
         public void Dispose()
         {
             _gate.Dispose();
-        }
-
-        /// <summary>Loads and validates persisted cache metadata without issuing network requests.</summary>
-        /// <param name="cancellationToken">Cancels the local read.</param>
-        /// <returns>The mutable in-memory index protected by the cache gate.</returns>
-        /// <exception cref="InvalidDataException">The local cache index is malformed.</exception>
-        private async Task<Dictionary<string, CacheEntry>> LoadIndexAsync(CancellationToken cancellationToken)
-        {
-            if (_index is not null)
-            {
-                return _index;
-            }
-
-            var indexPath = Path.Combine(_indexRoot, "index.json");
-            if (!File.Exists(indexPath) && File.Exists(Path.Combine(_root, "index.json")))
-            {
-                indexPath = Path.Combine(_root, "index.json");
-            }
-            if (!File.Exists(indexPath))
-            {
-                _index = new Dictionary<string, CacheEntry>(StringComparer.Ordinal);
-                return _index;
-            }
-
-            try
-            {
-                await using var stream = File.OpenRead(indexPath);
-                _index = await JsonSerializer.DeserializeAsync<Dictionary<string, CacheEntry>>(stream, JsonOptions, cancellationToken).ConfigureAwait(false)
-                    ?? throw new InvalidDataException("The cache index is empty.");
-                foreach (var entry in _index.Values)
-                {
-                    if (entry is null || NormalizeHash(entry.ContentHash) != entry.ContentHash || entry.Length < 0)
-                    {
-                        throw new InvalidDataException("The cache index contains an invalid object descriptor.");
-                    }
-                }
-
-                // Upgrade indexes created before canonical hash aliases were stored, preserving every existing pin.
-                foreach (var group in _index.Values.GroupBy(entry => entry.ContentHash, StringComparer.Ordinal).ToArray())
-                {
-                    _index[$"sha256:{group.Key}"] = new CacheEntry
-                    {
-                        ContentHash = group.Key,
-                        Length = group.Max(entry => entry.Length),
-                        KeepOffline = group.Any(entry => entry.KeepOffline),
-                        LastAccessUtc = group.Max(entry => entry.LastAccessUtc)
-                    };
-                }
-
-                return _index;
-            }
-            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidDataException)
-            {
-                _index = null;
-                throw new InvalidDataException("The cache index is invalid; existing files have been preserved.", exception);
-            }
-        }
-
-        /// <summary>Commits verified URI and hash aliases without mutating the previous index before persistence succeeds.</summary>
-        /// <param name="index">The previous validated index.</param>
-        /// <param name="uriKey">The optional hashed address alias.</param>
-        /// <param name="contentHash">The validated content digest.</param>
-        /// <param name="length">The completed file length.</param>
-        /// <param name="keepOffline">Whether this operation explicitly pins the object.</param>
-        /// <param name="cancellationToken">Cancels publication before the atomic commit.</param>
-        /// <returns>A task representing the durable alias update.</returns>
-        private async Task PublishAliasesAsync(Dictionary<string, CacheEntry> index, string? uriKey, string contentHash, long length, bool keepOffline, CancellationToken cancellationToken)
-        {
-            var updated = new Dictionary<string, CacheEntry>(index, StringComparer.Ordinal);
-            var entry = new CacheEntry
-            {
-                ContentHash = contentHash,
-                Length = length,
-                KeepOffline = keepOffline || index.Values.Any(value => value.ContentHash == contentHash && value.KeepOffline),
-                LastAccessUtc = DateTimeOffset.UtcNow
-            };
-            updated[$"sha256:{contentHash}"] = entry;
-            if (uriKey is not null)
-            {
-                // The URI alias is only the latest verified content; it does not override an explicit expected digest.
-                updated[uriKey] = entry;
-            }
-
-            await SaveIndexAsync(updated, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>Publishes a candidate index by replacing it only after a successful complete write.</summary>
-        /// <param name="candidate">The complete index to commit.</param>
-        /// <param name="cancellationToken">Cancels serialization before publication.</param>
-        /// <returns>A task representing the completed index publication.</returns>
-        private async Task SaveIndexAsync(Dictionary<string, CacheEntry> candidate, CancellationToken cancellationToken)
-        {
-            Directory.CreateDirectory(_indexRoot);
-            var temporary = Path.Combine(_indexRoot, $"index.{Guid.NewGuid():N}.tmp");
-            try
-            {
-                await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
-                {
-                    await JsonSerializer.SerializeAsync(stream, candidate, JsonOptions, cancellationToken).ConfigureAwait(false);
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                File.Move(temporary, Path.Combine(_indexRoot, "index.json"), true);
-                _index = candidate;
-            }
-            finally
-            {
-                File.Delete(temporary);
-            }
         }
 
         /// <summary>Builds a managed path only from a validated content digest.</summary>
@@ -827,33 +718,44 @@ namespace MajMusic.Infrastructure.Downloads
         /// <param name="expectedLength">The optional expected byte length.</param>
         /// <param name="cancellationToken">Cancels hashing.</param>
         /// <returns>The observed byte length.</returns>
+        /// <exception cref="EndOfStreamException">The media file contains no bytes.</exception>
         /// <exception cref="InvalidDataException">The file does not match its descriptor.</exception>
         private static async Task<long> ValidateFileAsync(string path, string? expectedHash, long? expectedLength, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var length = new FileInfo(path).Length;
-            if (expectedLength is not null && expectedLength != length)
+            ValidateLength(length, expectedLength);
+            if (expectedHash is not null)
             {
-                throw new InvalidDataException("The media file length does not match its descriptor.");
-            }
-
-            var normalized = NormalizeHash(expectedHash);
-            if (normalized is not null && await HashFileAsync(path, cancellationToken).ConfigureAwait(false) != normalized)
-            {
-                throw new InvalidDataException("The media file SHA-256 digest does not match its descriptor.");
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+                    81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                var digest = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+                ValidateDigest(Convert.ToHexStringLower(digest), expectedHash);
             }
 
             return length;
         }
 
-        /// <summary>Hashes file contents without loading the entire audio file into memory.</summary>
-        /// <param name="path">The completed file path.</param>
-        /// <param name="cancellationToken">Cancels reading and hashing.</param>
-        /// <returns>The lowercase content digest.</returns>
-        private static async Task<string> HashFileAsync(string path, CancellationToken cancellationToken)
+        /// <summary>Rejects empty or truncated media before either publication or reuse.</summary>
+        private static void ValidateLength(long length, long? expectedLength)
         {
-            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            return Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
+            if (length == 0)
+            {
+                throw new EndOfStreamException("The media file is empty.");
+            }
+            if (expectedLength is not null && expectedLength != length)
+            {
+                throw new InvalidDataException("The media file length does not match its descriptor.");
+            }
+        }
+
+        /// <summary>Compares an observed digest with the resource's normalized expected SHA-256.</summary>
+        private static void ValidateDigest(string actualHash, string? expectedHash)
+        {
+            if (expectedHash is not null && actualHash != expectedHash)
+            {
+                throw new InvalidDataException("The media file SHA-256 digest does not match its descriptor.");
+            }
         }
 
         /// <summary>Tracks only callers currently resolving the same resource identity.</summary>
@@ -895,22 +797,6 @@ namespace MajMusic.Infrastructure.Downloads
             public bool IsReporting { get; set; }
             /// <summary>Rejects pending delivery after the caller has left the resource gate.</summary>
             public bool IsDisposed { get; set; }
-        }
-
-        /// <summary>Stores one local lookup alias and its offline-retention decision.</summary>
-        private sealed record CacheEntry
-        {
-            /// <summary>Gets the validated SHA-256 object identity.</summary>
-            public required string ContentHash { get; init; }
-
-            /// <summary>Gets the validated completed length in bytes.</summary>
-            public long Length { get; init; }
-
-            /// <summary>Gets whether automatic cleanup must preserve this object.</summary>
-            public bool KeepOffline { get; init; }
-
-            /// <summary>Gets the latest successful access time for eviction ordering.</summary>
-            public DateTimeOffset LastAccessUtc { get; init; }
         }
     }
 }

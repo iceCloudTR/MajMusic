@@ -35,9 +35,15 @@ namespace MajMusic.Presentation.Views
         private void InitializeResponsiveShell()
         {
             _desktopContent = (Control)Content!;
-            SizeChanged += OnShellSizeChanged;
+            SizeChanged += (_, e) => UpdateResponsiveShell(e.NewSize.Width);
             var tabs = this.FindControl<TabControl>("MainTabs")!;
-            tabs.SelectionChanged += (_, _) => SelectedSectionIndex = tabs.SelectedIndex;
+            tabs.SelectionChanged += (_, args) =>
+            {
+                if (!IsMobileLayout && ReferenceEquals(args.Source, tabs))
+                {
+                    SelectedSectionIndex = tabs.SelectedIndex;
+                }
+            };
         }
 
         /// <inheritdoc />
@@ -50,7 +56,7 @@ namespace MajMusic.Presentation.Views
                 {
                     owner.CloseExpandedSongDetailsCommand.Execute(null);
                 }
-                if (_desktopContent is not null && this.FindControl<TabControl>("MainTabs") is { } tabs
+                if (!IsMobileLayout && _desktopContent is not null && this.FindControl<TabControl>("MainTabs") is { } tabs
                     && tabs.SelectedIndex != SelectedSectionIndex)
                 {
                     tabs.SelectedIndex = SelectedSectionIndex;
@@ -80,11 +86,10 @@ namespace MajMusic.Presentation.Views
         }
 
         /// <summary>Exchanges active presentation trees so hidden account and song controls cannot duplicate user actions.</summary>
-        /// <param name="sender">The shared root view.</param>
-        /// <param name="e">The current viewport dimensions.</param>
-        private void OnShellSizeChanged(object? sender, SizeChangedEventArgs e)
+        /// <param name="width">The current viewport width.</param>
+        private void UpdateResponsiveShell(double width)
         {
-            var mobile = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || e.NewSize.Width is > 0 and < 680;
+            var mobile = width is > 0 and < 680;
             if (mobile == IsMobileLayout || _desktopContent is null || DataContext is MainViewModel { IsChartFullscreen: true })
             {
                 return;
@@ -99,27 +104,40 @@ namespace MajMusic.Presentation.Views
                 this.FindControl<SharedSongCardFlight>("DesktopSongCardFlight")?.MoveTo(false);
             }
 
-            if (mobile && _mobileContent is null)
-            {
-                _mobileContent = new MobileMusicView { SelectedSectionIndex = SelectedSectionIndex };
-                _mobileContent.PropertyChanged += (_, change) =>
-                {
-                    if (change.Property == MobileMusicView.SelectedSectionIndexProperty)
-                    {
-                        SelectedSectionIndex = _mobileContent.SelectedSectionIndex;
-                    }
-                };
-                _mobileContent.BrowseDirectoryRequested += (_, _) => OnDirectoryBrowseClicked(this, new RoutedEventArgs());
-                _mobileContent.ImportCollectionRequested += (_, _) => OnCollectionImportClicked(this, new RoutedEventArgs());
-                _mobileContent.ExportCollectionRequested += (_, _) => OnCollectionExportClicked(this, new RoutedEventArgs());
-            }
-
             SetValue(IsMobileLayoutProperty, mobile);
-            Content = mobile ? _mobileContent : _desktopContent;
+            if (!mobile)
+            {
+                this.FindControl<TabControl>("MainTabs")!.SelectedIndex = SelectedSectionIndex;
+            }
+            Content = mobile ? GetMobileContent() : _desktopContent;
+            RestartDesktopPageWarmup();
             if (!mobile)
             {
                 NotifyPageViewports();
             }
+        }
+
+        /// <summary>Connects the touch shell to the existing platform pickers and navigation state once.</summary>
+        private MobileMusicView GetMobileContent()
+        {
+            if (_mobileContent is not null)
+            {
+                return _mobileContent;
+            }
+
+            var mobile = new MobileMusicView { SelectedSectionIndex = SelectedSectionIndex };
+            mobile.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == MobileMusicView.SelectedSectionIndexProperty)
+                {
+                    SelectedSectionIndex = mobile.SelectedSectionIndex;
+                }
+            };
+            mobile.CreateChartRequested += (_, _) => OnCreateLibraryChart(this, new RoutedEventArgs());
+            mobile.BrowseDirectoryRequested += (_, _) => OnDirectoryBrowseClicked(this, new RoutedEventArgs());
+            mobile.ImportCollectionRequested += (_, _) => OnCollectionImportClicked(this, new RoutedEventArgs());
+            mobile.ExportCollectionRequested += (_, _) => OnCollectionExportClicked(this, new RoutedEventArgs());
+            return _mobileContent = mobile;
         }
     }
 }

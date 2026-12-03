@@ -12,6 +12,7 @@ using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
 using MajMusic.Infrastructure.Application;
 using MajMusic.Infrastructure.Storage;
+using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Views;
 using Microsoft.Data.Sqlite;
@@ -68,6 +69,7 @@ namespace MajMusic.Tests
                     }
 
                     await ValidateShellOwnershipAsync(window, view, model, workspace, transport, timeout.Token);
+                    await ValidateMobilePageReuseAsync(window, model);
                     TestAssert.True(!workspace.IsOnline && transport.Requests == 0, "Rendering and touch controls must retain offline permission without remote calls.");
                 }
                 finally
@@ -119,6 +121,22 @@ namespace MajMusic.Tests
             Tap(window, Find<Control>(mobile, "MobileHomeNav"));
             await WaitAsync(() => view.SelectedSectionIndex == 0, token);
             Layout(window);
+            var picker = Find<TKCode.Arc.Select>(mobile, "MobileBrowseLayoutPicker");
+            AssertTouchTarget(picker, window);
+            TestAssert.Equal(SongCardLayout.Small, (picker.SelectedItem as CardLayoutOption)?.Value,
+                "The library toolbar must display the saved small layout when the phone page opens.");
+            TestAssert.Equal(2, model.BrowseColumns, "Small fits two cards across the tested phone widths.");
+            if (window.Width == 390)
+            {
+                picker.SelectedItem = model.CardLayoutChoices.Single(option => option.Value == SongCardLayout.Loose);
+                await model.CardLayoutSettingsUpdate;
+                Layout(window);
+                TestAssert.Equal(1, model.BrowseColumns, "Choosing loose directly in the library switches to one card per row.");
+                picker.SelectedItem = model.CardLayoutChoices.Single(option => option.Value == SongCardLayout.Small);
+                await model.CardLayoutSettingsUpdate;
+                Layout(window);
+                TestAssert.Equal(2, model.BrowseColumns, "Choosing small restores two cards per row immediately.");
+            }
             var search = Find<Control>(mobile, "MobileSearchButton");
             AssertTouchTarget(search, window);
             Tap(window, search);
@@ -153,33 +171,53 @@ namespace MajMusic.Tests
             var list = browser.ActiveList;
             var cards = list.GetVisualDescendants().OfType<SongCard>().Where(card => card.IsEffectivelyVisible && card.Bounds.Height > 0).ToArray();
             TestAssert.True(cards.Length > 0 && cards.Length < model.CardTracks.Count, "Phone artwork must remain virtualized instead of constructing the whole library.");
-            var card = cards.First(item => item.TranslatePoint(default, list) is { Y: >= 0 } origin && origin.Y + item.Bounds.Height <= list.Bounds.Height + 1);
+            var card = cards.First(item => ((SongCardViewModel)item.DataContext!).Track.Id != model.TransportTrack?.Id && item.TranslatePoint(default, list) is { Y: >= 0 } origin && origin.Y + item.Bounds.Height <= list.Bounds.Height + 1);
             Tap(window, card);
             Layout(window);
-            var sheet = Find<ArcSheet>(mobile, "MobileTrackSheet");
+            var sheet = Find<InterruptibleSongSheet>(mobile, "MobileTrackSheet");
             TestAssert.True(sheet.IsOpen && model.SelectedBrowseTrack is not null, "Touching a song must select it and open its actual detail sheet.");
+            await sheet.SheetUpdate.WaitAsync(token);
+            Layout(window);
+            await AssertInspectedCoverAsync(window, mobile, model.SelectedTrack!, token);
             var likedBefore = model.IsSelectedFavorite;
             var like = Find<Control>(window, "MobileDetailLikeButton");
             var play = Find<Control>(window, "MobileDetailPlayButton");
-            AssertTouchTarget(like, window);
-            AssertTouchTarget(play, window);
+            AssertSheetTouchTarget(like, window);
+            AssertSheetTouchTarget(play, window);
             TestAssert.True(play.TranslatePoint(new Point(0, play.Bounds.Height), window)!.Value.Y <= window.ClientSize.Height - 24 + 1,
                 "The detail sheet's primary action must remain above the home-indicator safe area.");
-            var shuffle = Find<Control>(window, "MobileShuffleButton");
-            var repeat = Find<Control>(window, "MobileRepeatButton");
-            AssertTouchTarget(shuffle, window);
-            AssertTouchTarget(repeat, window);
+            var more = Find<Control>(window, "MobileMoreSongActions");
+            var playlist = Find<Control>(window, "MobileDetailAddButton");
+            AssertSheetTouchTarget(more, window);
+            AssertSheetTouchTarget(playlist, window);
             var shuffledBefore = model.IsShuffle;
-            Tap(window, shuffle);
+            TapMenuCommand(window, more, item => item.Command == model.ToggleShuffleCommand);
             await WaitAsync(() => !model.IsBusy && model.IsShuffle != shuffledBefore, token);
             var repeatBefore = model.RepeatModeText;
-            Tap(window, repeat);
+            TapMenuCommand(window, more, item => item.Command == model.CycleRepeatModeCommand);
             await WaitAsync(() => !model.IsBusy && model.RepeatModeText != repeatBefore, token);
+            var selectedId = model.SelectedTrack!.Id;
+            TapMenuCommand(window, playlist, item => item.Header?.ToString()?.StartsWith("Practice ·", StringComparison.Ordinal) == true);
+            await WaitAsync(() => !model.IsBusy && model.Playlists.Single(list => list.Id == "phone-practice").TrackIds.Contains(selectedId), token);
             Tap(window, like);
             await WaitAsync(() => !model.IsBusy && model.IsSelectedFavorite != likedBefore, token);
             Tap(window, play);
             await model.TransportUpdate.WaitAsync(token);
             await WaitAsync(() => model.IsPlaying, token);
+            mobile.OpenTrackDetails();
+            Layout(window);
+            await sheet.SheetUpdate.WaitAsync(token);
+            Layout(window);
+            TestAssert.True(!play.IsEffectivelyVisible, "The inspected transport owner must have a single playback control in the player.");
+            TestAssert.True(!Find<Control>(mobile, "MobileSongIdentity").IsEffectivelyVisible
+                && !Find<Border>(mobile, "MobileDetailCover").IsEffectivelyVisible
+                && Find<TextBlock>(mobile, "TransportCaptionTitle").Text == model.SelectedTrack!.Title,
+                "Inspecting the loaded song keeps just the transport's title, artist and artwork.");
+            AssertSheetTouchTarget(like, window);
+            AssertSheetTouchTarget(Find<Control>(mobile, "MobilePlayPauseButton"), window);
+            backend.SetPosition(TimeSpan.FromSeconds(16));
+            await WaitAsync(() => model.PositionSeconds == 16, token);
+            await HeadlessTests.CheckRenderedPlayheadAsync(window, Find<TKCode.Arc.Slider>(mobile, "MobilePlaybackTimeline"), model, backend);
             SaveFrame(window, Path.Combine(output, $"ui-arc-phone-selected-{window.Width:0}.png"));
             sheet.IsOpen = false;
             Layout(window);
@@ -190,7 +228,7 @@ namespace MajMusic.Tests
             Tap(window, toggle);
             await model.TransportUpdate.WaitAsync(token);
             await WaitAsync(() => !model.IsPlaying, token);
-            await ValidateSelectedPlaybackAsync(window, mobile, model, playback, token);
+            await ValidateSelectedPlaybackAsync(window, mobile, model, playback, output, token);
             await ValidatePhoneSeekAsync(window, mobile, model, backend, token);
             AssertHorizontalBounds(mobile, window);
         }
@@ -200,14 +238,17 @@ namespace MajMusic.Tests
         /// <param name="mobile">The active mobile view.</param>
         /// <param name="model">The shared browsing and transport presentation.</param>
         /// <param name="playback">The authoritative loaded resource and queue.</param>
+        /// <param name="output">The generated screenshot directory.</param>
         /// <param name="token">Cancels a missing playback result.</param>
         /// <returns>A task representing paused-A to selected-B playback.</returns>
         private static async Task ValidateSelectedPlaybackAsync(Window window, MobileMusicView mobile, MainViewModel model,
-            PlaybackService playback, CancellationToken token)
+            PlaybackService playback, string output, CancellationToken token)
         {
             var paused = playback.Snapshot.Track!;
             TestAssert.Equal(PlaybackState.Paused, playback.Snapshot.State, "The selection regression must begin with a real paused queue entry.");
-            var next = model.CardTracks.First(card => card.Track.Id != paused.Id);
+            var glass = Find<PlaybackGlass>(mobile, "MobileMiniPlayer");
+            var original = new Rect(glass.TranslatePoint(default, window)!.Value, glass.Bounds.Size);
+            var next = model.CardTracks.First(card => card.Track.Cover?.LocalPath != paused.Cover?.LocalPath);
             var row = model.BrowseRows.Single(row => row.Tracks.Contains(next));
             var browser = Find<BrowseTracksView>(mobile, "MobileSongBrowser");
             var list = browser.ActiveList;
@@ -217,6 +258,15 @@ namespace MajMusic.Tests
             Tap(window, target);
             TestAssert.True(Find<ArcSheet>(mobile, "MobileTrackSheet").IsOpen && model.SelectedBrowseTrack?.Id == next.Track.Id,
                 "Selecting another song while paused must inspect that song without resuming the earlier entry.");
+            await Find<InterruptibleSongSheet>(mobile, "MobileTrackSheet").SheetUpdate.WaitAsync(token);
+            await AssertInspectedCoverAsync(window, mobile, next.Track, token);
+            await WaitAsync(() => glass.Artwork is not null, token);
+            AssertCoverPixels(window, Find<Border>(glass, "TransportCover"), paused);
+            var sheet = Find<InterruptibleSongSheet>(mobile, "MobileTrackSheet");
+            TestAssert.True(original == new Rect(glass.TranslatePoint(default, window)!.Value, glass.Bounds.Size)
+                && sheet.TranslatePoint(new Point(0, sheet.Bounds.Height), window)!.Value.Y <= original.Top,
+                "Inspecting another song must keep the glass player inside its original slot beneath a separate sheet.");
+            SaveFrame(window, Path.Combine(output, $"ui-arc-phone-other-song-{window.Width:0}.png"));
             Tap(window, Find<Control>(window, "MobileDetailPlayButton"));
             await model.TransportUpdate.WaitAsync(token);
             await WaitAsync(() => model.IsPlaying, token);
@@ -227,6 +277,40 @@ namespace MajMusic.Tests
             Tap(window, Find<Control>(mobile, "MobilePlayPauseButton"));
             await model.TransportUpdate.WaitAsync(token);
             await WaitAsync(() => !model.IsPlaying, token);
+        }
+
+        /// <summary>Checks the selected song's thumbnail, independently of the real or empty transport.</summary>
+        /// <param name="window">The rendered window.</param>
+        /// <param name="mobile">The active mobile view.</param>
+        /// <param name="selected">The inspected fixture song.</param>
+        /// <param name="token">The fixture timeout.</param>
+        /// <returns>A task that completes after the inspected artwork has rendered.</returns>
+        private static async Task AssertInspectedCoverAsync(Window window, MobileMusicView mobile, MusicTrack selected, CancellationToken token)
+        {
+            var image = Find<Image>(mobile, "MobileDetailCoverImage");
+            await WaitAsync(() => image.Source is not null, token);
+            Layout(window);
+            var cover = Find<Border>(mobile, "MobileDetailCover");
+            TestAssert.True(cover.IsEffectivelyVisible && image.IsEffectivelyVisible && cover.Bounds.Width is >= 28 and <= 44
+                && cover.Bounds.Width == cover.Bounds.Height && cover.CornerRadius.TopLeft > 0 && cover.ClipToBounds,
+                "The independently inspected song must show a small, rounded square cover.");
+            AssertCoverPixels(window, cover, selected);
+        }
+
+        /// <summary>Checks the artwork displayed in this layer against the fixture song's distinct source PNG.</summary>
+        /// <param name="window">The headless compositor's window.</param>
+        /// <param name="cover">The thumbnail to sample.</param>
+        /// <param name="track">The expected artwork owner.</param>
+        private static void AssertCoverPixels(Window window, Control cover, MusicTrack track)
+        {
+            using var source = SKBitmap.Decode(track.Cover!.LocalPath!);
+            using var display = HeadlessFrames.Capture(window);
+            var center = cover.TranslatePoint(new Point(cover.Bounds.Width / 2, cover.Bounds.Height / 2), window)!.Value;
+            var actual = display.GetPixel((int)(center.X * window.RenderScaling), (int)(center.Y * window.RenderScaling));
+            var expected = source.GetPixel(0, 0);
+            TestAssert.True(Math.Abs(actual.Red - expected.Red) <= 8 && Math.Abs(actual.Green - expected.Green) <= 8
+                && Math.Abs(actual.Blue - expected.Blue) <= 8,
+                $"{cover.Name} must paint the artwork for {track.Id}, expected {expected}, got {actual}.");
         }
 
         /// <summary>Preserves backend-clock, keyboard preview, pointer preview and cancellation behavior on the actual Arc phone slider.</summary>
@@ -304,6 +388,53 @@ namespace MajMusic.Tests
             TestAssert.Equal(0, transport.Requests, "Repeated shell transitions must not authenticate or synchronize implicitly.");
         }
 
+        /// <summary>Exercises all five pages in the mobile-only entry point, including revisits and workspace retirement.</summary>
+        private static async Task ValidateMobilePageReuseAsync(Window window, MainViewModel model)
+        {
+            model.ShowLibraryModeCommand.Execute(null);
+            await model.HomeUpdate;
+            window.Width = 390;
+            window.Height = 844;
+            var shell = new MainView(mobileOnly: true) { DataContext = model };
+            window.Content = shell;
+            Layout(window);
+            var mobile = (MobileMusicView)shell.Content!;
+            var host = Find<MusicSurfaceHost>(mobile, "MobileSectionHost");
+            TestAssert.True(shell.IsMobileLayout && host.CaptureCount == 0, "Cold mobile launch must paint home without transitioning from a blank page.");
+            var library = Find<BrowseTracksView>(mobile, "MobileSongBrowser").ActiveList;
+            library.ScrollIntoView(library.Items.Count / 2);
+            Layout(window);
+            var scroller = library.GetVisualDescendants().OfType<ScrollViewer>().First();
+            var scrollOffset = scroller.Offset.Y;
+            TestAssert.True(scrollOffset > 0, "The library fixture must start away from the first row.");
+            var pages = new Control[5];
+            for (var index = 0; index < pages.Length; index++)
+            {
+                shell.NavigateToSection(index);
+                Layout(window);
+                pages[index] = (Control)host.Content!;
+                TestAssert.True(mobile.SelectedSectionIndex == index && pages[index].IsVisible && pages[index].Bounds.Width > 0,
+                    "Each touch destination must have an arranged, visible page.");
+            }
+            TestAssert.Equal(pages.Length, pages.Distinct().Count(), "Each section must own a distinct page.");
+            for (var index = pages.Length - 2; index >= 0; index--)
+            {
+                shell.NavigateToSection(index);
+                Layout(window);
+                TestAssert.True(ReferenceEquals(host.Content, pages[index]), "Revisiting a mobile section must reuse its original controls.");
+            }
+            TestAssert.True(Math.Abs(scroller.Offset.Y - scrollOffset) < 1,
+                $"Returning to the touch library must keep its reading position ({scrollOffset} to {scroller.Offset.Y}).");
+            shell.DataContext = null;
+            Layout(window);
+            TestAssert.True(host.Content is null && pages.All(page => page.DataContext is null),
+                "A retired workspace must be released by every cached touch page.");
+            shell.DataContext = model;
+            Layout(window);
+            TestAssert.True(host.Content is Control home && !ReferenceEquals(home, pages[0]) && ReferenceEquals(home.DataContext, model),
+                "A replacement workspace must get its own home controls.");
+        }
+
         /// <summary>Seeds generated local files, metadata and a remembered nonsecret account choice.</summary>
         /// <param name="root">The explicit generated fixture directory.</param>
         /// <param name="workspace">The real local workspace.</param>
@@ -313,6 +444,7 @@ namespace MajMusic.Tests
         {
             var settings = await workspace.LoadSettingsAsync(token);
             await workspace.SavePlaylistAsync(new MusicPlaylist { Id = "phone-favorites", Name = "Favorites", IsFavorite = true }, token);
+            await workspace.SavePlaylistAsync(new MusicPlaylist { Id = "phone-practice", Name = "Practice" }, token);
             await workspace.SaveSettingsAsync(settings with
             {
                 Endpoints = [new EndpointConfiguration
@@ -323,12 +455,14 @@ namespace MajMusic.Tests
             }, token);
             var audio = Path.Combine(root, "generated-audio.mp3");
             await File.WriteAllTextAsync(audio, "Generated playback fixture", token);
-            var cover = Path.Combine(root, "generated-cover.png");
-            using (var bitmap = new SKBitmap(128, 128))
+            var covers = new[] { Path.Combine(root, "teal.png"), Path.Combine(root, "coral.png") };
+            var colors = new[] { new SKColor(46, 124, 146), new SKColor(223, 104, 91) };
+            for (var i = 0; i < covers.Length; i++)
             {
-                bitmap.Erase(new SKColor(46, 124, 146));
+                using var bitmap = new SKBitmap(128, 128);
+                bitmap.Erase(colors[i]);
                 using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-                await File.WriteAllBytesAsync(cover, data.ToArray(), token);
+                await File.WriteAllBytesAsync(covers[i], data.ToArray(), token);
             }
 
             var library = new SqliteLibraryRepository(Path.Combine(workspace.DataDirectory, "library.db"));
@@ -338,7 +472,7 @@ namespace MajMusic.Tests
                 Title = index % 2 == 0 ? "Local · 星の旅 " + index : "Local · A Journey Beyond the Horizon " + index,
                 Artist = "Generated artist",
                 Audio = new MediaResource { LocalPath = audio },
-                Cover = new MediaResource { LocalPath = cover },
+                Cover = new MediaResource { LocalPath = covers[index % 2] },
                 Duration = TimeSpan.FromMinutes(2),
                 AudioInfo = new AudioStreamInfo { BitrateBitsPerSecond = 320000, SampleRateHz = 44100 }
             }).ToArray(), token);
@@ -362,7 +496,21 @@ namespace MajMusic.Tests
             var origin = control.TranslatePoint(default, window)!.Value;
             TestAssert.True(control.IsEffectivelyVisible && control.Bounds.Width >= 44 && control.Bounds.Height >= 44
                 && origin.X >= -1 && origin.Y >= -1 && origin.X + control.Bounds.Width <= window.ClientSize.Width + 1
-                && origin.Y + control.Bounds.Height <= window.ClientSize.Height + 1, "A phone action must expose a visible 44-DIP touch target: " + control.Name);
+                && origin.Y + control.Bounds.Height <= window.ClientSize.Height + 1,
+                $"{control.Name} needs a visible 44-DIP touch target. Bounds {new Rect(origin, control.Bounds.Size)}, visible {control.IsEffectivelyVisible}, viewport {window.ClientSize}.");
+        }
+
+        /// <summary>Checks that the settled sheet receives input across the full 44-DIP target.</summary>
+        private static void AssertSheetTouchTarget(Control button, Window window)
+        {
+            AssertTouchTarget(button, window);
+            var center = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+            foreach (var offset in new[] { new Vector(-21, 0), new Vector(21, 0), new Vector(0, -21), new Vector(0, 21) })
+            {
+                var hit = window.InputHitTest(center + offset) as Visual;
+                TestAssert.True(hit == button || hit?.GetVisualAncestors().Contains(button) == true,
+                    $"{button.Name} must receive the touch at {center + offset} in {window.ClientSize}.");
+            }
         }
 
         /// <summary>Checks effective controls remain inside the phone width without a horizontal scroller.</summary>
@@ -396,6 +544,19 @@ namespace MajMusic.Tests
                         $"Song title and metadata must fit the phone information panel: {text.Text} at {textOrigin.X:0.##}+{text.Bounds.Width:0.##} within {pane.Bounds.Width:0.##}.");
                 }
             }
+        }
+
+        /// <summary>Opens the sheet action and taps a real row in its popup root.</summary>
+        private static void TapMenuCommand(Window window, Control trigger, Func<TKCode.Arc.MenuEntry, bool> match)
+        {
+            Tap(window, trigger);
+            var menu = MusicContextMenus.GetOpenMenu(trigger)!;
+            var entry = menu.Items.OfType<TKCode.Arc.MenuEntry>().Single(match);
+            var popup = TopLevel.GetTopLevel(entry)!;
+            var point = entry.TranslatePoint(new Point(entry.Bounds.Width / 2, entry.Bounds.Height / 2), popup)!.Value;
+            popup.MouseDown(point, MouseButton.Left);
+            popup.MouseUp(point, MouseButton.Left);
+            Layout(window);
         }
 
         /// <summary>Sends an actual left-button tap to a realized control's visual center.</summary>

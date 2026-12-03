@@ -13,6 +13,8 @@ namespace MajMusic.Presentation.ViewModels
     {
         /// <summary>Provides optional native output controls.</summary>
         private IAudioOutputControl? AudioOutput => _playback.AudioOutput;
+        /// <summary>Gets the independent output for a user-initiated companion voice.</summary>
+        internal IPlaybackCueOutput? CompanionVoice => _playback.CueOutput;
         /// <summary>Serializes ownership of the bounded output-settings worker.</summary>
         private readonly object _audioUpdateGate = new();
         /// <summary>Tracks the newest user edit without creating a task for each slider event.</summary>
@@ -33,6 +35,8 @@ namespace MajMusic.Presentation.ViewModels
         private bool _isMuted;
         /// <summary>Stores the device selected from the native route list.</summary>
         private AudioOutputDevice? _selectedOutputDevice;
+        /// <summary>Retains the last route notice published to the output settings.</summary>
+        private string _audioOutputNotice = string.Empty;
 
         /// <summary>Gets real output routes including the system default.</summary>
         public ObservableCollection<AudioOutputDevice> OutputDevices { get; } = new();
@@ -41,7 +45,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets the application volume label.</summary>
         public string VolumeText => $"{Math.Round(Volume):0}%";
         /// <summary>Gets an actionable native route fallback notice, or empty text.</summary>
-        public string AudioOutputNotice => AudioOutput?.OutputDeviceNotice ?? string.Empty;
+        public string AudioOutputNotice => _audioOutputNotice;
         /// <summary>Gets whether the output route currently has a notice.</summary>
         public bool HasAudioOutputNotice => !string.IsNullOrEmpty(AudioOutputNotice);
         /// <summary>Gets completion of the most recently scheduled merged audio update.</summary>
@@ -146,9 +150,7 @@ namespace MajMusic.Presentation.ViewModels
             _audioSettingsReady = false;
             if (AudioOutput is not { } output)
             {
-                OutputDevices.Clear();
-                OutputDevices.Add(new AudioOutputDevice { Name = "系统默认" });
-                SelectedOutputDevice = OutputDevices[0];
+                UpdateOutputDevices([]);
                 OnPropertyChanged(nameof(CanConfigureAudio));
                 return;
             }
@@ -194,16 +196,9 @@ namespace MajMusic.Presentation.ViewModels
             _suppressAudioEdits = true;
             try
             {
-                OutputDevices.Clear();
-                foreach (var device in devices)
-                {
-                    OutputDevices.Add(device);
-                }
-
-                if (!OutputDevices.Any(item => item.Id is null))
-                {
-                    OutputDevices.Insert(0, new AudioOutputDevice { Name = "系统默认" });
-                }
+                IReadOnlyList<AudioOutputDevice> choices = devices.Any(item => item.Id is null)
+                    ? devices : [new AudioOutputDevice { Name = "系统默认" }, .. devices];
+                UpdateChoiceRows(OutputDevices, choices, static item => item.Id);
 
                 SelectedOutputDevice = OutputDevices.FirstOrDefault(item => item.Id == selectedId)
                     ?? OutputDevices.First(item => item.Id is null);
@@ -217,19 +212,27 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Reflects an actual route fallback without overwriting an in-progress volume drag.</summary>
         private void SyncAudioOutputState()
         {
-            OnPropertyChanged(nameof(AudioOutputNotice));
-            OnPropertyChanged(nameof(HasAudioOutputNotice));
-            if (AudioOutput is not { } output || _audioWorkerRunning)
+            var output = AudioOutput;
+            if (SetField(ref _audioOutputNotice, output?.OutputDeviceNotice ?? string.Empty, nameof(AudioOutputNotice)))
+            {
+                OnPropertyChanged(nameof(HasAudioOutputNotice));
+            }
+            if (output is null || _audioWorkerRunning)
             {
                 return;
             }
 
+            var preferences = output.Preferences;
+            if (Volume == preferences.Volume && IsMuted == preferences.Muted && SelectedOutputDevice?.Id == preferences.DeviceId)
+            {
+                return;
+            }
             _suppressAudioEdits = true;
             try
             {
-                Volume = output.Preferences.Volume;
-                IsMuted = output.Preferences.Muted;
-                SelectedOutputDevice = OutputDevices.FirstOrDefault(item => item.Id == output.Preferences.DeviceId)
+                Volume = preferences.Volume;
+                IsMuted = preferences.Muted;
+                SelectedOutputDevice = OutputDevices.FirstOrDefault(item => item.Id == preferences.DeviceId)
                     ?? OutputDevices.FirstOrDefault(item => item.Id is null);
             }
             finally

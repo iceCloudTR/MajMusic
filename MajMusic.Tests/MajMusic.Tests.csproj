@@ -3,6 +3,8 @@
         <OutputType>Exe</OutputType>
     </PropertyGroup>
     <ItemGroup>
+        <Compile Include="../MajMusic.Android/Services/MediaSessionPublication.cs" Link="Android/MediaSessionPublication.cs" />
+        <Compile Include="../MajMusic.Android/Audio/MediaPlayerSeek.cs" Link="Android/MediaPlayerSeek.cs" />
         <ProjectReference Include="../MajMusic.Core/MajMusic.Core.csproj" />
         <ProjectReference Include="../MajMusic.Infrastructure/MajMusic.Infrastructure.csproj" />
         <ProjectReference Include="../MajMusic.Presentation/MajMusic.Presentation.csproj" />
@@ -11,5 +13,11 @@
         <PackageReference Include="Avalonia.Headless" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    </ItemGroup>
+    <ItemGroup>
+        <Compile Include="../Tools/Diagnostics/MajViewSync/Reference/*.cs" Link="Reference/%(Filename)%(Extension)" />
+        <EmbeddedResource Include="../Tools/Diagnostics/MajViewSync/Reference/Web/*" LogicalName="MajMusic.MajView.%(Filename)%(Extension)" />
+        <EmbeddedResource Include="../ThirdParty/SignalsmithStretch/SignalsmithStretch.js" LogicalName="MajMusic.MajView.tempo-worklet.js" />
+        <EmbeddedResource Include="../Tools/MajViewRuntime.json" LogicalName="MajMusic.MajView.runtime.json" />
     </ItemGroup>
 </Project>

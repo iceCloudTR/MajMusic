@@ -23,6 +23,26 @@ namespace MajMusic.Tests
             await ValidatePreparationShutdownAsync();
             await ValidateViewTransportAsync();
             await ValidateLatestSeekAsync();
+            await ValidateSeekDuringReplacementAsync();
+        }
+
+        /// <summary>An older native seek finishing cannot make a newer loading track look as if it is already playing.</summary>
+        private static async Task ValidateSeekDuringReplacementAsync()
+        {
+            await using var fixture = new Fixture();
+            await fixture.Service.PlayAsync(Track("a"));
+            fixture.Backend.BlockSeek = true;
+            var seeking = fixture.Service.SeekAsync(TimeSpan.FromSeconds(2), "a");
+            await fixture.Backend.SeekStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var blocked = fixture.Resolver.Block("b");
+            var replacing = fixture.Service.PlayAsync(Track("b"));
+            await blocked.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            fixture.Backend.ReleaseSeek.TrySetResult();
+            await seeking;
+            TestAssert.Equal(PlaybackState.Loading, fixture.Service.Snapshot.State,
+                "The newer track is still loading after the old track finishes seeking.");
+            blocked.Result.SetResult("b.mp3");
+            await replacing;
         }
 
         /// <summary>Recovers committed audio when resume or two rapid toggle actions supersede an unfinished native open.</summary>
@@ -488,7 +508,7 @@ namespace MajMusic.Tests
         }
 
         /// <summary>Records native-command intent without decoding audio or accessing any media file.</summary>
-        private sealed class ControlledBackend : IPlaybackBackend
+        internal sealed class ControlledBackend : IPlaybackBackend
         {
             /// <summary>Publishes immutable synthetic clock state.</summary>
             private PlaybackSnapshot _snapshot = new();

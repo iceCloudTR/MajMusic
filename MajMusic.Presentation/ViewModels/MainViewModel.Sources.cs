@@ -131,12 +131,13 @@ namespace MajMusic.Presentation.ViewModels
             selectedId ??= SelectedEndpointProfile?.Configuration.Id ?? _settings.ActiveEndpointId;
             var sessions = (_onlineWorkspace?.GetEndpointSessions() ?? Array.Empty<EndpointSession>())
                 .ToDictionary(item => item.EndpointId, StringComparer.Ordinal);
-            EndpointProfiles.Clear();
-            foreach (var endpoint in _settings.Endpoints)
-            {
-                sessions.TryGetValue(endpoint.Id, out var session);
-                EndpointProfiles.Add(new EndpointProfile(endpoint, session));
-            }
+            var orderedSettings = SearchPreferences.Normalize(_settings);
+            var endpointById = orderedSettings.Endpoints.ToDictionary(item => item.Id, StringComparer.Ordinal);
+            var profiles = orderedSettings.SearchEndpointOrder
+                .Where(endpointById.ContainsKey)
+                .Select(id => new EndpointProfile(endpointById[id], sessions.GetValueOrDefault(id)))
+                .ToArray();
+            UpdateChoiceRows(EndpointProfiles, profiles, static item => item.Configuration.Id, static (current, next) => current.Matches(next));
 
             SelectedEndpointProfile = EndpointProfiles.FirstOrDefault(item => item.Configuration.Id == selectedId)
                 ?? EndpointProfiles.FirstOrDefault();
@@ -153,17 +154,23 @@ namespace MajMusic.Presentation.ViewModels
                 return;
             }
 
-            var remaining = _settings.Endpoints.Where(item => item.Id != profile.Configuration.Id).ToArray();
-            var settings = _settings with
+            if (_workspace is IEndpointPreferencesWorkspace preferences)
             {
-                Endpoints = remaining,
-                ActiveEndpointId = remaining.FirstOrDefault()?.Id,
-                OnlineEnabled = OnlineEnabled
-            };
-            await _workspace.SaveSettingsAsync(settings, _lifetime.Token);
-            _settings = settings;
+                await preferences.RemoveEndpointAsync(profile.Configuration.Id, _lifetime.Token);
+                _settings = await _workspace.LoadSettingsAsync(_lifetime.Token);
+            }
+            else
+            {
+                var remaining = _settings.Endpoints.Where(item => item.Id != profile.Configuration.Id).ToArray();
+                var settings = _settings with
+                {
+                    Endpoints = remaining, ActiveEndpointId = remaining.FirstOrDefault()?.Id, OnlineEnabled = OnlineEnabled
+                };
+                await _workspace.SaveSettingsAsync(settings, _lifetime.Token);
+                _settings = settings;
+            }
             ClearAccountSnapshots(profile.Configuration.Id);
-            ReloadEndpointProfiles(settings.ActiveEndpointId);
+            ReloadEndpointProfiles(_settings.ActiveEndpointId);
             await ReloadPlaylistsAsync();
             await ReloadLibraryAsync();
             Status = "接入点已移除";
@@ -228,7 +235,7 @@ namespace MajMusic.Presentation.ViewModels
             await online.UseGuestAsync(endpoint, _lifetime.Token);
             if (_accountPreferences is not null)
             {
-                _settings = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+                _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
             }
 
             ClearAccountSnapshots(endpoint.Id);
@@ -248,7 +255,7 @@ namespace MajMusic.Presentation.ViewModels
             _cloudPlaylists[endpoint.Id] = lists;
             await ReloadPlaylistsAsync();
             await ReloadLibraryAsync();
-            Status = $"{endpoint.Name} · {lists.Count} 个云端列表";
+            ShowSyncConfirmation($"{endpoint.Name} · {lists.Count} 个云端列表");
         }
 
         /// <summary>Refreshes the first recommendation page for the selected account.</summary>
@@ -282,7 +289,14 @@ namespace MajMusic.Presentation.ViewModels
             _remoteMetadataChecked.Clear();
             ReloadEndpointProfiles();
             await ReloadLibraryAsync();
-            Status = $"已同步 {count} 首音乐" + (failures > 0 ? $"，{failures} 个接入点未完成" : string.Empty);
+            if (failures > 0)
+            {
+                Status = $"已同步 {count} 首音乐，{failures} 个接入点未完成";
+            }
+            else
+            {
+                ShowSyncConfirmation($"已同步 {count} 首音乐");
+            }
         }
 
         /// <summary>Removes private snapshots when their account changes.</summary>
@@ -396,6 +410,15 @@ namespace MajMusic.Presentation.ViewModels
 
         /// <summary>Gets the configured API source.</summary>
         public EndpointConfiguration Configuration { get; }
+        /// <summary>Compares all source and session fields, including independently deserialized account lists.</summary>
+        /// <param name="other">The current saved state of this source.</param>
+        /// <returns>Whether the existing profile can remain bound to the source selector.</returns>
+        internal bool Matches(EndpointProfile other)
+        {
+            return IsLoggedIn == other.IsLoggedIn && Username == other.Username
+                && Configuration == (other.Configuration with { Accounts = Configuration.Accounts })
+                && Configuration.Accounts.SequenceEqual(other.Configuration.Accounts);
+        }
         /// <summary>Gets whether this configuration has an active login.</summary>
         public bool IsLoggedIn { get; }
         /// <summary>Gets the current account name.</summary>

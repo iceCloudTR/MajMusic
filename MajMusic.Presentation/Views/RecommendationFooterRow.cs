@@ -3,6 +3,7 @@
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using Avalonia.Utilities;
 using MajMusic.Presentation.ViewModels;
 
 namespace MajMusic.Presentation.Views
@@ -22,7 +23,7 @@ namespace MajMusic.Presentation.Views
     }
 
     /// <summary>Adds one optional trailing footer without copying or materializing the underlying music rows.</summary>
-    internal sealed class BrowseRowsPresentation : IList, INotifyCollectionChanged, IDisposable
+    internal sealed class BrowseRowsPresentation : IList, INotifyCollectionChanged, IWeakEventSubscriber<NotifyCollectionChangedEventArgs>, IDisposable
     {
         /// <summary>References lightweight source rows independently of their lazily constructed cards.</summary>
         private readonly ObservableCollection<SongCardRow> _rows;
@@ -45,7 +46,7 @@ namespace MajMusic.Presentation.Views
         {
             _rows = rows;
             _footer = new RecommendationFooterRow(owner);
-            _rows.CollectionChanged += OnRowsChanged;
+            WeakEvents.CollectionChanged.Subscribe(_rows, this);
         }
 
         /// <inheritdoc />
@@ -87,13 +88,14 @@ namespace MajMusic.Presentation.Views
         /// <inheritdoc />
         public void Dispose()
         {
-            _rows.CollectionChanged -= OnRowsChanged;
+            WeakEvents.CollectionChanged.Unsubscribe(_rows, this);
         }
 
         /// <summary>Preserves source change ranges and indices because the optional footer always follows every music row.</summary>
         /// <param name="sender">The source's lightweight row collection.</param>
+        /// <param name="ev">The weak collection subscription that keeps the source from rooting a detached browser.</param>
         /// <param name="e">The unchanged indexed source notification, including any range of affected rows.</param>
-        private void OnRowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        void IWeakEventSubscriber<NotifyCollectionChangedEventArgs>.OnEvent(object? sender, WeakEvent ev, NotifyCollectionChangedEventArgs e)
         {
             CollectionChanged?.Invoke(this, e);
         }

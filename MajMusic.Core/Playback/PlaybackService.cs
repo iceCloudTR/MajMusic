@@ -72,6 +72,9 @@ namespace MajMusic.Core.Playback
         /// <summary>Gets optional application-volume and output-route controls exposed by the owned backend.</summary>
         public IAudioOutputControl? AudioOutput => _backend as IAudioOutputControl;
 
+        /// <summary>Gets the independent UI sound output when the platform supplies one.</summary>
+        public IPlaybackCueOutput? CueOutput => _backend as IPlaybackCueOutput;
+
         /// <summary>Gets the host backend's audio capabilities.</summary>
         public PlaybackCapabilities Capabilities => _backend.Capabilities;
 
@@ -272,12 +275,14 @@ namespace MajMusic.Core.Playback
 
             return ExecuteAsync(async token =>
             {
+                long generation;
                 lock (_transitionGate)
                 {
                     if (_preparation is not null)
                     {
                         return;
                     }
+                    generation = Interlocked.Read(ref _generation);
                 }
 
                 if (expectedTrackId is not null && _loadedTrack?.Id != expectedTrackId)
@@ -297,7 +302,13 @@ namespace MajMusic.Core.Playback
                 }
 
                 await _backend.SeekAsync(position, token).ConfigureAwait(false);
-                _stateOverride = null;
+                lock (_transitionGate)
+                {
+                    if (IsCurrentIntent(generation))
+                    {
+                        _stateOverride = null;
+                    }
+                }
             }, cancellationToken);
         }
 

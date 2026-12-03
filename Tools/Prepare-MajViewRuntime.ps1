@@ -35,7 +35,10 @@ function Read-RuntimeManifest($Path) {
 
 $defaultCustomDirectory = Join-Path $PSScriptRoot '../.work/majview-runtime-custom'
 if (!$ReleaseRuntime -and !$CustomDirectory -and !$SourceDirectory) {
-    if (Test-Path -LiteralPath (Join-Path $defaultCustomDirectory 'runtime.json') -PathType Leaf) {
+    $cachedManifest = Join-Path $defaultCustomDirectory 'runtime.json'
+    $patchId = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'MajViewEmbedded.patch')).Hash.Substring(0, 12).ToLowerInvariant()
+    if ((Test-Path -LiteralPath $cachedManifest -PathType Leaf) -and
+        (Read-RuntimeManifest $cachedManifest).revision.EndsWith("-$patchId", [StringComparison]::Ordinal)) {
         $CustomDirectory = $defaultCustomDirectory
     } else {
         $ReleaseRuntime = $true

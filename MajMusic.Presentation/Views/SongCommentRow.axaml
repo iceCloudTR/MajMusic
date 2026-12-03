@@ -7,32 +7,60 @@
     <UserControl.Resources><views:CommentIndentConverter x:Key="Indent" /></UserControl.Resources>
     <UserControl.Styles>
         <Style Selector="arc|Button.commentAction">
+            <Setter Property="Variant" Value="Ghost" />
+            <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
             <Setter Property="MinHeight" Value="44" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Padding" Value="10,6" />
             <Setter Property="LabelSwapMode" Value="None" />
         </Style>
         <Style Selector="arc|Button.liked"><Setter Property="Foreground" Value="{DynamicResource MusicAccentBrush}" /></Style>
+        <Style Selector="arc|Button.vote">
+            <Setter Property="ToolTip.Tip" Value="点赞评论" />
+            <Setter Property="AutomationProperties.Name" Value="点赞评论" />
+        </Style>
+        <Style Selector="arc|Button.vote.liked">
+            <Setter Property="ToolTip.Tip" Value="取消点赞评论" />
+            <Setter Property="AutomationProperties.Name" Value="取消点赞评论" />
+        </Style>
+        <Style Selector="arc|ArcGlyph.voteMark"><Setter Property="IsVisible" Value="False" /></Style>
+        <Style Selector="views|SongCommentRow.mobileActions arc|ArcGlyph.voteMark"><Setter Property="IsVisible" Value="True" /></Style>
+        <Style Selector="views|SongCommentRow.mobileActions StackPanel.voteWords"><Setter Property="IsVisible" Value="False" /></Style>
+        <Style Selector="views|SongCommentRow.mobileActions arc|Button.commentAction">
+            <Setter Property="MinWidth" Value="44" />
+            <Setter Property="Height" Value="44" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="CornerRadius" Value="12" />
+        </Style>
+        <Style Selector="views|SongCommentRow.mobileActions arc|Button.reply">
+            <Setter Property="ContentTemplate"><DataTemplate><arc:ArcGlyph Data="{x:Static arc:ArcIcons.Reply}" Size="18" /></DataTemplate></Setter>
+        </Style>
+        <Style Selector="views|SongCommentRow.mobileActions arc|Button.delete">
+            <Setter Property="ContentTemplate"><DataTemplate><arc:ArcGlyph Data="{x:Static arc:ArcIcons.Trash2}" Size="18" /></DataTemplate></Setter>
+        </Style>
     </UserControl.Styles>
     <Border x:Name="CommentCard" Classes="card" Background="{DynamicResource MusicRaisedBrush}"
-            BorderBrush="{DynamicResource MusicLineBrush}" Padding="10,9" Margin="{Binding Depth, Converter={StaticResource Indent}}">
+            BorderBrush="Transparent" Padding="10,9" Margin="{Binding Depth, Converter={StaticResource Indent}}">
         <StackPanel Spacing="8">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                <TextBlock Text="{Binding Author}" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Author}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
                 <TextBlock Grid.Column="1" Text="{Binding PostedAtText}" Foreground="{DynamicResource MusicMutedBrush}" FontSize="10" />
             </Grid>
-            <TextBlock Text="{Binding Content}" TextWrapping="Wrap" FontSize="13" />
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <arc:Button Classes="commentAction" Classes.liked="{Binding IsLiked}" Command="{Binding ToggleLikeCommand}" IsVisible="{Binding CanInteract}" AutomationProperties.Name="点赞评论">
+            <TextBlock Text="{Binding Content}" TextWrapping="Wrap" FontSize="14" />
+            <WrapPanel ItemSpacing="6">
+                <arc:Button Classes="commentAction vote" Classes.liked="{Binding IsLiked}" Command="{Binding ToggleLikeCommand}" IsVisible="{Binding CanInteract}">
                     <StackPanel Orientation="Horizontal" Spacing="5">
-                        <TextBlock Text="赞" IsVisible="{Binding !IsLiked}" />
-                        <TextBlock Text="已赞" IsVisible="{Binding IsLiked}" Foreground="{DynamicResource MusicAccentBrush}" />
-                        <TextBlock Text="{Binding ScoreText}" />
+                        <arc:ArcGlyph Classes="voteMark" Data="{x:Static arc:ArcIcons.ThumbsUp}" Size="18" VerticalAlignment="Center" />
+                        <StackPanel Classes="voteWords">
+                            <TextBlock Text="赞" IsVisible="{Binding !IsLiked}" />
+                            <TextBlock Text="已赞" IsVisible="{Binding IsLiked}" Foreground="{DynamicResource MusicAccentBrush}" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding ScoreText}" VerticalAlignment="Center" />
                     </StackPanel>
                 </arc:Button>
-                <arc:Button Classes="commentAction" Content="回复" Command="{Binding ReplyCommand}" IsVisible="{Binding CanInteract}" IsEnabled="{Binding CanReply}" />
-                <arc:Button Classes="commentAction" Content="删除" Command="{Binding DeleteCommand}" IsVisible="{Binding IsOwn}" IsEnabled="{Binding CanDelete}" />
-            </StackPanel>
+                <arc:Button Classes="commentAction reply" Content="回复" Command="{Binding ReplyCommand}" IsVisible="{Binding CanInteract}" IsEnabled="{Binding CanReply}" ToolTip.Tip="回复评论" AutomationProperties.Name="回复评论" />
+                <arc:Button Classes="commentAction delete" Content="删除" Command="{Binding DeleteCommand}" IsVisible="{Binding IsOwn}" IsEnabled="{Binding CanDelete}" ToolTip.Tip="删除评论" AutomationProperties.Name="删除评论" />
+            </WrapPanel>
         </StackPanel>
     </Border>
 </UserControl>

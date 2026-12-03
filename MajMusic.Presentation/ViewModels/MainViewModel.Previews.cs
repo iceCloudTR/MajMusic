@@ -212,8 +212,12 @@ namespace MajMusic.Presentation.ViewModels
         private static async Task<PreparedPreview?> PreparePreviewAsync(PreviewSpecification target, BrowseSnapshot? committed,
             IReadOnlyDictionary<string, string> sourceNames, CoverThumbnailCache cache, CancellationToken cancellationToken)
         {
-            var snapshot = committed ?? await Task.Run(() => BuildBrowseSnapshot(target.GetTracks(), sourceNames, cancellationToken), cancellationToken)
-                .ConfigureAwait(false);
+            var snapshot = committed;
+            if (snapshot is null)
+            {
+                var tracks = target.GetTracks();
+                snapshot = await Task.Run(() => BuildBrowseSnapshot(tracks, sourceNames, cancellationToken), cancellationToken).ConfigureAwait(false);
+            }
             var covers = await cache.PreloadAsync(snapshot.Tracks, ResidentCoverDeadline, cancellationToken, PreviewTrackLimit).ConfigureAwait(false);
             return new PreparedPreview(target, snapshot, covers);
         }
@@ -257,8 +261,8 @@ namespace MajMusic.Presentation.ViewModels
                 return null;
             }
 
-            var tracks = snapshot.Tracks.Skip(pageIndex * RecommendationPageSize).Take(RecommendationPageSize).ToArray();
-            return new PreviewSpecification(new PreviewKey(mode, null, owner, OnlineEnabled, pageIndex), snapshot.Tracks, null, () => tracks);
+            return new PreviewSpecification(new PreviewKey(mode, null, owner, OnlineEnabled, pageIndex), snapshot.Tracks, null,
+                () => snapshot.Tracks.Skip(pageIndex * RecommendationPageSize).Take(RecommendationPageSize).ToArray());
         }
 
         private static bool MatchesTarget(PreviewSpecification? first, PreviewSpecification? second)

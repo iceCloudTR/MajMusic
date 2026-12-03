@@ -569,7 +569,7 @@ namespace MajMusic.Tests
         }
 
         /// <summary>Captures playback queue ownership without opening files, requesting media or producing audio.</summary>
-        internal sealed class ExperienceBackend : IPlaybackBackend
+        internal class ExperienceBackend : IPlaybackBackend
         {
             /// <summary>Gets the number of explicitly prepared audio entries.</summary>
             public int OpenCount { get; private set; }

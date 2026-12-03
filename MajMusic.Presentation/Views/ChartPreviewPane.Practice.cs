@@ -12,6 +12,7 @@ using Avalonia.VisualTree;
 using Avalonia.Styling;
 using TKCode.Arc.Primitives;
 using TKCode.Arc.Motion;
+using MajMusic.Core.Models;
 using MajMusic.Presentation.ViewModels;
 using SettingsPopover = TKCode.Arc.Popover;
 
@@ -20,7 +21,10 @@ namespace MajMusic.Presentation.Views
     public partial class ChartPreviewPane
     {
         private TopLevel? _top;
+        private bool _ownsBackInput;
         private SettingsPopover? _settingsMenu;
+        private SettingsPopover? _speedMenu;
+        private Control? _speedAnchor;
         private (bool Full, bool Wide)? _layout;
         private bool? _previousSystemBars;
         private bool _ownsSystemBars;
@@ -67,12 +71,11 @@ namespace MajMusic.Presentation.Views
 
         private void ApplyAperture(double fraction)
         {
-            if (_surface.Content is IPracticeDisc renderer)
+            if (_surface.Child is IPracticeDisc renderer)
             {
                 renderer.SetAperture(fraction);
             }
-            PracticeDisc.Opacity = PracticeNavigation.Opacity = PracticeTools.Opacity = PracticeTransport.Opacity =
-                PracticeNotes.Opacity = PracticeRightNotes.Opacity = fraction;
+            Stage.Opacity = fraction;
         }
 
         private void ResetFullscreenMotion()
@@ -95,64 +98,79 @@ namespace MajMusic.Presentation.Views
             };
         }
 
-        private static readonly string[] NoteNames = ["TAP", "HOLD", "SLIDE", "TOUCH", "BREAK"];
+        private static readonly string[] NoteNames = ["TAP", "HOLD", "SLIDE", "EX", "TOUCH", "BREAK"];
+        private static readonly int[] InlineLeftNotes = [0, 1, 2];
+        private static readonly int[] InlineRightNotes = [3, 4, 5];
+        private static readonly int[] FullscreenNotes = [0, 1, 2, 3, 4, 5];
 
-        private readonly Run?[] _noteValues = new Run?[NoteNames.Length];
+        private const string PendingCount = "—/—";
+        private readonly Run[] _noteValues = Array.ConvertAll(NoteNames, _ => new Run(PendingCount));
         private readonly int[] _lastCounts = new int[NoteNames.Length];
         private IReadOnlyList<int>? _legendTotals;
+        private bool? _legendInline;
 
-        /// <summary>Builds each legend once per difficulty and updates only counts that actually change.</summary>
+        /// <summary>Keeps each category's live counter when regrouping its row for inline or fullscreen practice.</summary>
         private void UpdateNoteLegend()
         {
-            var totals = _owner?.NoteTotals;
-            if (totals is not { Count: 5 })
+            var owner = _owner;
+            var totals = owner?.NoteTotals;
+            var inline = owner?.IsChartFullscreen != true;
+            if (_legendInline != inline)
             {
-                _legendTotals = null;
+                _legendInline = inline;
+                // Detach both groups before placing the six existing counters in their new rows.
                 PracticeNotes.Inlines!.Clear();
-                PracticeRightNotes.Inlines!.Clear();
-                PracticeNotes.Inlines.Add(new Run("正在读取音符"));
-                return;
+                PracticeNotesRight.Inlines!.Clear();
+                PracticeNotesRight.IsVisible = inline;
+                BuildLegend(PracticeNotes, inline ? InlineLeftNotes : FullscreenNotes);
+                if (inline)
+                {
+                    BuildLegend(PracticeNotesRight, InlineRightNotes);
+                }
             }
             if (!ReferenceEquals(totals, _legendTotals))
             {
                 _legendTotals = totals;
-                PracticeNotes.Inlines!.Clear();
-                PracticeRightNotes.Inlines!.Clear();
                 Array.Fill(_lastCounts, -1);
-                for (var index = 0; index < NoteNames.Length; index++)
+                if (totals is not { Count: ChartNoteTimeline.TypeCount })
                 {
-                    var lines = index < 3 ? PracticeNotes.Inlines : PracticeRightNotes.Inlines;
-                    if (lines.Count > 0)
+                    foreach (var value in _noteValues)
                     {
-                        lines.Add(new LineBreak());
-                    }
-                    var dot = new Run("●") { Foreground = PracticeTimeline.Types[index] };
-                    if (index < 3)
-                    {
-                        lines.Add(dot);
-                        lines.Add(new Run(" "));
-                    }
-                    lines.Add(new Run(NoteNames[index] + " "));
-                    var value = new Run();
-                    _noteValues[index] = value;
-                    lines.Add(value);
-                    if (index >= 3)
-                    {
-                        lines.Add(new Run(" "));
-                        lines.Add(dot);
+                        value.Text = PendingCount;
                     }
                 }
             }
+            if (owner is null || totals is not { Count: ChartNoteTimeline.TypeCount })
+            {
+                return;
+            }
             for (var index = 0; index < NoteNames.Length; index++)
             {
-                var passed = _owner!.PassedNotes[index];
+                var passed = owner.PassedNotes[index];
                 if (passed != _lastCounts[index])
                 {
                     _lastCounts[index] = passed;
                     var total = totals[index].ToString(CultureInfo.InvariantCulture);
                     var current = passed.ToString(CultureInfo.InvariantCulture).PadLeft(total.Length, '\u2007');
-                    _noteValues[index]!.Text = $"{current}/{total}";
+                    _noteValues[index].Text = $"{current}/{total}";
                 }
+            }
+        }
+
+        private void BuildLegend(TextBlock target, IReadOnlyList<int> indexes)
+        {
+            var inlines = target.Inlines!;
+            for (var row = 0; row < indexes.Count; row++)
+            {
+                if (row > 0)
+                {
+                    inlines.Add(new LineBreak());
+                }
+
+                var index = indexes[row];
+                inlines.Add(new Run("●") { Foreground = PracticeTimeline.Types[index] });
+                inlines.Add(new Run(" " + NoteNames[index] + " "));
+                inlines.Add(_noteValues[index]);
             }
         }
 
@@ -167,16 +185,7 @@ namespace MajMusic.Presentation.Views
 
             _layout = (full, wide);
             Stage.SetLayout(wide ? PracticeLayout.Landscape : full ? PracticeLayout.Portrait : PracticeLayout.Inline);
-            PracticeGrid.RowDefinitions = new RowDefinitions(full && !wide ? "*,110" : "*");
-            PracticeGrid.ColumnDefinitions = new ColumnDefinitions("*");
-            if (wide)
-            {
-                PracticeGrid.ColumnDefinitions.Add(new ColumnDefinition(PracticeStage.TransportRail, GridUnitType.Pixel));
-            }
-            Grid.SetRow(PracticeTransport, full && !wide ? 1 : 0);
-            Grid.SetColumn(PracticeTransport, wide ? 1 : 0);
-            PracticeNavigation.Orientation = wide ? Orientation.Vertical : Orientation.Horizontal;
-            PracticeClock.Orientation = wide ? Orientation.Vertical : Orientation.Horizontal;
+            PracticeNavigation.Orientation = full ? Orientation.Horizontal : Orientation.Vertical;
             PracticeOverview.Vertical = wide;
             if (OperatingSystem.IsAndroid() && full && !_ownsSystemBars && _top?.InsetsManager is { } insets)
             {
@@ -188,6 +197,24 @@ namespace MajMusic.Presentation.Views
             {
                 RestoreSystemBars();
             }
+        }
+
+        private void UpdateSpeedPresetClasses()
+        {
+            var speed = _owner?.ChartOptions.Speed ?? 1;
+            var presetSelected = false;
+            foreach (var button in PracticeSpeedChoices.Children.OfType<Button>())
+            {
+                if (button == PracticeSpeedCustom)
+                {
+                    continue;
+                }
+                var selected = double.TryParse(button.Tag?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+                    && Math.Abs(value - speed) < 0.0001;
+                button.Classes.Set("latched", selected);
+                presetSelected |= selected;
+            }
+            PracticeSpeedCustom.Classes.Set("latched", !presetSelected);
         }
 
         private void RestoreSystemBars()
@@ -207,6 +234,84 @@ namespace MajMusic.Presentation.Views
             }
         }
 
+        private void OnSpeedClick(object? sender, RoutedEventArgs args)
+        {
+            if (_owner is not { IsPracticeLocked: false } owner || _top is null)
+            {
+                return;
+            }
+            if (_speedMenu is { } opened)
+            {
+                opened.Close();
+                return;
+            }
+            DismissPracticeSettings();
+            owner.PauseChart();
+            var menu = new SettingsPopover
+            {
+                TriggerMode = TKCode.Arc.PopoverTriggerMode.Manual,
+                Placement = TKCode.Arc.PopoverPlacement.Bottom,
+                Alignment = _layout?.Full == true
+                    ? TKCode.Arc.PopoverAlignment.End : TKCode.Arc.PopoverAlignment.Start,
+                Offset = 6,
+                HasShadow = true,
+                IsModal = true
+            };
+            menu.Content = new ChartSpeedPicker(owner, menu.Close);
+            Avalonia.Automation.AutomationProperties.SetName(menu, "播放速度");
+            var anchor = sender as Control ?? PracticeSpeedButton;
+            _speedAnchor = anchor;
+            SettingsPopover.SetAttach(anchor, menu);
+            _speedMenu = menu;
+            menu.ShowAt(anchor);
+            if (menu.Popup is { } popup)
+            {
+                popup.Closed += OnSpeedPopupClosed;
+            }
+        }
+
+        private async void OnSpeedPresetClick(object? sender, RoutedEventArgs args)
+        {
+            if (_owner is not { IsPracticeLocked: false } owner || sender is not Button button
+                || !double.TryParse(button.Tag?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var speed))
+            {
+                return;
+            }
+            button.IsEnabled = false;
+            try
+            {
+                await owner.TrySetChartSpeedAsync(speed);
+            }
+            finally
+            {
+                button.IsEnabled = true;
+            }
+        }
+
+        private void OnSpeedPopupClosed(object? sender, EventArgs args)
+        {
+            if (_speedMenu?.Popup == sender)
+            {
+                DismissPracticeSpeed();
+            }
+        }
+
+        private void DismissPracticeSpeed()
+        {
+            if (_speedMenu is not { } menu)
+            {
+                return;
+            }
+            _speedMenu = null;
+            if (menu.Popup is { } popup)
+            {
+                popup.Closed -= OnSpeedPopupClosed;
+            }
+            menu.Close();
+            SettingsPopover.SetAttach(_speedAnchor ?? PracticeSpeedButton, null);
+            _speedAnchor = null;
+        }
+
         private void OnSettingsClick(object? sender, RoutedEventArgs args)
         {
             if (_owner is not { IsPracticeLocked: false } owner || _top is null)
@@ -218,44 +323,36 @@ namespace MajMusic.Presentation.Views
                 opened.Close();
                 return;
             }
+            DismissPracticeSpeed();
             owner.PauseChart();
-            var menu = new SettingsPopover { TriggerMode = TKCode.Arc.PopoverTriggerMode.Manual,
-                Placement = _layout?.Wide == true ? TKCode.Arc.PopoverPlacement.Right : TKCode.Arc.PopoverPlacement.Bottom,
-                Alignment = _layout?.Wide == true ? TKCode.Arc.PopoverAlignment.Start : TKCode.Arc.PopoverAlignment.End,
-                Offset = 6, HasShadow = true, IsModal = true };
-            var content = new ChartPracticeDialog(owner, menu.Close);
-            menu.Content = content;
+            var menu = new SettingsPopover
+            {
+                TriggerMode = TKCode.Arc.PopoverTriggerMode.Manual,
+                Placement = _layout?.Full == true ? TKCode.Arc.PopoverPlacement.Right : TKCode.Arc.PopoverPlacement.Bottom,
+                Alignment = _layout?.Full == true ? TKCode.Arc.PopoverAlignment.Start : TKCode.Arc.PopoverAlignment.End,
+                Offset = 6,
+                HasShadow = true,
+                IsModal = true
+            };
+            menu.Content = new ChartPracticeDialog(owner, menu.Close);
             Avalonia.Automation.AutomationProperties.SetName(menu, "谱面设置");
             SettingsPopover.SetAttach(PracticeSettings, menu);
-            // A separate Windows popup can stack above WebView2's child window.
-            if (OperatingSystem.IsWindows() && _surface.Content is IMajViewNavigator)
-            {
-                menu.Styles.Add(new Style(selector => selector.Is<ArcPopup>())
-                {
-                    Setters = { new Setter(Popup.ShouldUseOverlayLayerProperty, false) }
-                });
-            }
             _settingsMenu = menu;
             SizeSettingsMenu();
             menu.ShowAt(PracticeSettings);
             if (menu.Popup is { } popup)
             {
                 popup.Closed += OnSettingsPopupClosed;
-                // Overlay-hosted controls share the app's drawing layer. Park the native pixels
-                // until the exit animation has finished, keeping the renderer and clock mounted.
-                if (popup.Child is null || TopLevel.GetTopLevel(popup.Child) is not PopupRoot)
-                {
-                    PreviewSurface.IsVisible = false;
-                }
             }
         }
+
 
         private void SizeSettingsMenu()
         {
             if (_settingsMenu?.Content is ChartPracticeDialog content && _top is not null)
             {
-                content.Width = Math.Clamp(_top.ClientSize.Width - 64, 160, 286);
-                content.MaxHeight = Math.Clamp(_top.ClientSize.Height - 88, 140, 452);
+                content.Width = Math.Clamp(_top.ClientSize.Width - 64, 220, 326);
+                content.MaxHeight = Math.Clamp(_top.ClientSize.Height - 88, 180, 620);
             }
         }
 
@@ -280,7 +377,6 @@ namespace MajMusic.Presentation.Views
             }
             menu.Close();
             SettingsPopover.SetAttach(PracticeSettings, null);
-            PreviewSurface.IsVisible = _displayedAddress is not null;
         }
 
         private void ConnectPracticeInput()
@@ -293,7 +389,12 @@ namespace MajMusic.Presentation.Views
 
             _aperture = new MotionValue<double>(this, 1, MotionVectors.Double);
             _aperture.Changed += ApplyAperture;
-            _top.BackRequested += OnPracticeBack;
+            // The mobile shell asks the active pane first when routing a back press through its layers.
+            _ownsBackInput = this.FindAncestorOfType<MobileMusicView>() is null;
+            if (_ownsBackInput)
+            {
+                _top.BackRequested += OnPracticeBack;
+            }
             _top.SizeChanged += OnPracticeResize;
             _top.AddHandler(PointerPressedEvent, FilterPointer, RoutingStrategies.Tunnel);
             _top.AddHandler(PointerReleasedEvent, FilterPointer, RoutingStrategies.Tunnel);
@@ -304,6 +405,7 @@ namespace MajMusic.Presentation.Views
 
         private void DisconnectPracticeInput()
         {
+            DismissPracticeSpeed();
             DismissPracticeSettings();
             RestoreSystemBars();
             if (_top is null)
@@ -319,7 +421,10 @@ namespace MajMusic.Presentation.Views
                 _aperture = null;
             }
             _layout = null;
-            _top.BackRequested -= OnPracticeBack;
+            if (_ownsBackInput)
+            {
+                _top.BackRequested -= OnPracticeBack;
+            }
             _top.SizeChanged -= OnPracticeResize;
             _top.RemoveHandler(PointerPressedEvent, FilterPointer);
             _top.RemoveHandler(PointerReleasedEvent, FilterPointer);
@@ -335,9 +440,11 @@ namespace MajMusic.Presentation.Views
             SizeSettingsMenu();
         }
 
-        private bool HandleBack()
+        /// <summary>Consumes a practice lock, the pane’s own foreground menu, or a fullscreen transition.</summary>
+        internal bool TryHandlePracticeBack(Popup? foregroundPopup = null)
         {
-            if (!IsEffectivelyVisible || _owner is null)
+            if (!IsEffectivelyVisible || _owner is null ||
+                (foregroundPopup is not null && foregroundPopup != _settingsMenu?.Popup && foregroundPopup != _speedMenu?.Popup))
             {
                 return false;
             }
@@ -352,18 +459,26 @@ namespace MajMusic.Presentation.Views
                 menu.Close();
                 return true;
             }
+            if (_speedMenu is { } speed)
+            {
+                speed.Close();
+                return true;
+            }
             if (!_owner.IsChartFullscreen && _fullscreenTarget is null)
             {
                 return false;
             }
 
-            RequestFullscreen(false);
+            if (_fullscreenTarget != false)
+            {
+                RequestFullscreen(false);
+            }
             return true;
         }
 
         private void OnPracticeBack(object? sender, RoutedEventArgs args)
         {
-            if (HandleBack())
+            if (TryHandlePracticeBack())
             {
                 args.Handled = true;
             }
@@ -379,7 +494,11 @@ namespace MajMusic.Presentation.Views
         }
         private void FilterKey(object? sender, KeyEventArgs args)
         {
-            if ((args.Key == Key.Escape && HandleBack()) || OutsideLock(args.Source) ||
+            if (args.Key == Key.Escape && !_ownsBackInput)
+            {
+                return;
+            }
+            if ((args.Key == Key.Escape && TryHandlePracticeBack()) || OutsideLock(args.Source) ||
                 _owner?.IsPracticeLocked == true && args.Key is not (Key.Space or Key.Enter))
             {
                 args.Handled = true;

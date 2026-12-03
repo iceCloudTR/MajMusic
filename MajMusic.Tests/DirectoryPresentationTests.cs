@@ -85,6 +85,7 @@ namespace MajMusic.Tests
                 var edited = imported with { Name = "Locally edited list", TrackIds = Array.Empty<string>() };
                 await workspace.SavePlaylistAsync(edited);
 
+                await ValidatePendingFolderEditAsync(viewModel, Path.Combine(music, "nested"));
                 viewModel.SelectedDirectory = viewModel.DirectorySources.Single(item => item.Id == indexId);
                 viewModel.SelectedDirectoryKind = viewModel.DirectoryKinds.Single(item => item.Kind == LocalDirectoryKind.MusicLibrary);
                 await ExecuteAsync(viewModel, viewModel.SaveDirectoryCommand);
@@ -129,6 +130,51 @@ namespace MajMusic.Tests
                 "Directory configuration, scans, edits and removals leave original source bytes, paths, timestamps and attributes unchanged.");
             TestAssert.Equal(0, handler.RequestCount, "The complete directory UI workflow must send zero HTTP requests.");
             TestAssert.Equal(0, vault.CallCount, "Directory configuration cannot access an account credential vault.");
+        }
+
+        /// <summary>Preserves the edited row and the later selection while platform authorization is pending.</summary>
+        /// <param name="view">The initialized editor containing a music source followed by an index.</param>
+        /// <param name="path">The new location of the first source.</param>
+        /// <returns>A task representing the delayed save and scan.</returns>
+        private static async Task ValidatePendingFolderEditAsync(MainViewModel view, string path)
+        {
+            var edited = view.DirectorySources[0];
+            var other = view.DirectorySources[1];
+            var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var allowed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var playlistCounts = new List<int>();
+            void OnPlaylistsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args)
+                => playlistCounts.Add(view.Playlists.Count);
+            view.Playlists.CollectionChanged += OnPlaylistsChanged;
+            view.EnsureFileAccessAsync = _ =>
+            {
+                requested.TrySetResult();
+                return allowed.Task;
+            };
+            try
+            {
+                view.SetDirectoryViewportHeight(55);
+                view.SelectedDirectory = edited;
+                view.DirectoryPath = path;
+                var save = ExecuteAsync(view, view.SaveDirectoryCommand);
+                await requested.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                view.SelectedDirectory = other;
+                allowed.SetResult(true);
+                await save;
+                TestAssert.True(view.DirectorySources[0].Id == edited.Id && view.DirectorySources[0].Path == path,
+                    "Permission must apply the captured path to the original directory without moving it.");
+                TestAssert.True(ReferenceEquals(view.DirectorySources[1], other) && ReferenceEquals(view.SelectedDirectory, other)
+                    && view.VisibleDirectorySources.Single().Id == other.Id,
+                    "The later selection and its visible directory page must survive the earlier save.");
+                TestAssert.True(playlistCounts.Count > 0 && playlistCounts.All(count => count > 0),
+                    "Refreshing playlist contents after a scan must never expose a transient empty catalog.");
+            }
+            finally
+            {
+                allowed.TrySetResult(true);
+                view.EnsureFileAccessAsync = null;
+                view.Playlists.CollectionChanged -= OnPlaylistsChanged;
+            }
         }
 
         /// <summary>Binds a list configured before its music through the same public directory controls.</summary>

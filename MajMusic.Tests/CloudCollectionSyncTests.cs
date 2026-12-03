@@ -32,6 +32,7 @@ namespace MajMusic.Tests
                 await ValidateLostCreationAsync(Path.Combine(root, "lost"));
                 await ValidateRejectedCreationAsync(Path.Combine(root, "rejected"));
                 await ValidateAccountCancellationAsync(Path.Combine(root, "accounts"));
+                await ValidatePendingRevocationAsync(Path.Combine(root, "revocation"));
                 await ValidatePresentationAsync(Path.Combine(root, "presentation"));
             }
             finally
@@ -257,6 +258,39 @@ namespace MajMusic.Tests
             await TestAssert.ThrowsAsync<OperationCanceledException>(() => canceled);
         }
 
+        /// <summary>Blocks new uploads while an opt-out is being written and restores durable permission on failure.</summary>
+        /// <param name="root">The isolated application-data directory.</param>
+        /// <returns>The revocation concurrency checks.</returns>
+        private static async Task ValidatePendingRevocationAsync(string root)
+        {
+            using var transport = new FixtureTransport();
+            var store = new CloudCollectionPreferenceTests.GateStore(Path.Combine(root, "settings.json"));
+            using var harness = new SyncHarness(root, transport, store);
+            await harness.InitializeAsync();
+            await harness.EnableAccountAsync("first", "Alice");
+            await harness.Workspace.SavePlaylistAsync(List("one", ["first-track"]));
+            var endpoint = await harness.EndpointAsync("first");
+            store.PauseNext();
+            store.FailNextSave();
+            var revoke = harness.Workspace.SetCloudCollectionUsageAsync(endpoint, "Alice", false);
+            try
+            {
+                await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(4));
+                var results = await harness.Workspace.SynchronizeCloudCollectionsAsync().WaitAsync(TimeSpan.FromSeconds(4));
+                TestAssert.True(results.Count == 0 && transport.Writes.IsEmpty, "A fresh sync cannot use the old true flag during a pending revocation.");
+            }
+            finally
+            {
+                store.Release.TrySetResult();
+            }
+
+            await TestAssert.ThrowsAsync<IOException>(() => revoke);
+            var retry = await harness.Workspace.SynchronizeCloudCollectionsAsync();
+            TestAssert.True(retry.Single().Succeeded && !transport.Writes.IsEmpty, "A failed settings write cannot leave the saved permission permanently blocked.");
+            await harness.Workspace.SetCloudCollectionUsageAsync(endpoint, "Alice", false);
+            TestAssert.True((await harness.Workspace.SynchronizeCloudCollectionsAsync()).Count == 0, "A successful opt-out rejects all later batches.");
+        }
+
         /// <summary>Exercises the real favorite command, coalesced worker and Play-compatible GET, including final-list deletion.</summary>
         /// <param name="root">The generated application-data directory.</param>
         /// <returns>A task representing user-action integration.</returns>
@@ -339,12 +373,13 @@ namespace MajMusic.Tests
             /// <summary>Creates the workspace and transports without making requests.</summary>
             /// <param name="root">The generated application-data directory.</param>
             /// <param name="transport">The synthetic remote service state.</param>
-            public SyncHarness(string root, FixtureTransport transport)
+            /// <param name="settingsStore">An optional controlled settings writer.</param>
+            public SyncHarness(string root, FixtureTransport transport, ISettingsStore? settingsStore = null)
             {
                 _root = root;
                 Transport = transport;
                 Client = new HttpClient(transport, false);
-                Workspace = new MusicWorkspace(root, Client, Client, credentialStore: new MemoryCredentials());
+                Workspace = new MusicWorkspace(root, Client, Client, settingsStore, new MemoryCredentials());
             }
             /// <summary>Gets the real workspace under test.</summary>
             public MusicWorkspace Workspace { get; }

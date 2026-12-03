@@ -11,10 +11,15 @@ namespace MajMusic.Infrastructure.Import
     public sealed class LocalMusicScanner
     {
         /// <summary>Lists supported track filenames in preference order.</summary>
-        private static readonly string[] AudioExtensions = [".mp3", ".ogg", ".opus", ".wav", ".aac", ".flac"];
+        private static readonly string[] AudioExtensions = [".mp3", ".ogg", ".opus", ".wav", ".aac", ".flac", ".m4a"];
 
         /// <summary>Compares paths according to the platform's ordinary case behavior.</summary>
         private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+        /// <summary>Checks the audio formats used by local song folders.</summary>
+        /// <param name="name">The source filename or display name.</param>
+        /// <returns>Whether this extension is recognized by the local catalog.</returns>
+        internal static bool SupportsAudio(string name) => AudioExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Reads a local directory tree and references original song files.</summary>
         /// <param name="directory">The root selected by the user.</param>
@@ -137,20 +142,12 @@ namespace MajMusic.Infrastructure.Import
         /// <exception cref="InvalidDataException">The original audio is empty.</exception>
         private static async Task<MusicTrack> ReadTrackAsync(string directory, List<string> files, string audioPath, CancellationToken cancellationToken)
         {
-            var title = new DirectoryInfo(directory).Name;
-            var artist = string.Empty;
-            string? chartHash = null;
             var metadataPath = files.FirstOrDefault(file => string.Equals(Path.GetFileName(file), "maidata.txt", StringComparison.OrdinalIgnoreCase));
+            MaidataHeader? header = null;
             if (metadataPath is not null)
             {
-                var metadata = await ReadMetadataAsync(metadataPath, cancellationToken).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(metadata.Title))
-                {
-                    title = metadata.Title;
-                }
-
-                artist = metadata.Artist ?? string.Empty;
-                chartHash = metadata.Hash;
+                await using var stream = File.OpenRead(metadataPath);
+                header = await MaidataHeader.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
             }
 
             var audio = new FileInfo(audioPath);
@@ -159,16 +156,17 @@ namespace MajMusic.Infrastructure.Import
                 throw new InvalidDataException("The original audio file is empty.");
             }
 
-            var coverPath = FindNamedFile(files, "bg", [".png", ".jpg", ".jpeg"]);
+            var coverPath = FindNamedFile(files, "bg", [".png", ".jpg", ".jpeg", ".webp"]);
             var videoPath = FindNamedFile(files, "pv", [".mp4"]) ?? FindNamedFile(files, "mv", [".mp4"]) ?? FindNamedFile(files, "bg", [".mp4"]);
             var normalizedAudioPath = Path.GetFullPath(audioPath);
             var identityPath = OperatingSystem.IsWindows() ? normalizedAudioPath.ToUpperInvariant() : normalizedAudioPath;
             return new MusicTrack
             {
                 Id = "local-path:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identityPath))),
-                Title = title,
-                Artist = artist,
-                MajChartHash = chartHash,
+                Title = header is { Title.Length: > 0 } ? header.Title : new DirectoryInfo(directory).Name,
+                Artist = header?.Artist ?? string.Empty,
+                Designer = header?.Designer ?? string.Empty,
+                MajChartHash = header?.Hash,
                 SourceId = "local/reference",
                 Revision = $"{audio.Length}:{audio.LastWriteTimeUtc.Ticks}",
                 Audio = new MediaResource { LocalPath = normalizedAudioPath, Length = audio.Length },
@@ -176,55 +174,6 @@ namespace MajMusic.Infrastructure.Import
                 Chart = metadataPath is null ? null : new MediaResource { LocalPath = metadataPath },
                 Video = videoPath is null ? null : new MediaResource { LocalPath = videoPath }
             };
-        }
-
-        /// <summary>Reads canonical title and artist fields without parsing gameplay notes.</summary>
-        /// <param name="metadataPath">The original metadata file.</param>
-        /// <param name="cancellationToken">Cancels text reading.</param>
-        /// <returns>The text title and artist together with the original metadata bytes' MD5 Base64 identity.</returns>
-        private static async Task<(string? Title, string? Artist, string Hash)> ReadMetadataAsync(string metadataPath, CancellationToken cancellationToken)
-        {
-            string? title = null;
-            string? artist = null;
-            await using var stream = new FileStream(metadataPath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var digest = await MD5.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
-            stream.Position = 0;
-            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), true);
-            while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
-            {
-                var separator = line.IndexOf('=');
-                if (separator < 0)
-                {
-                    continue;
-                }
-
-                var key = line.AsSpan(0, separator).Trim();
-                if (key.StartsWith("&inote_", StringComparison.OrdinalIgnoreCase))
-                {
-                    break;
-                }
-
-                if (key.Equals("&title", StringComparison.OrdinalIgnoreCase))
-                {
-                    var value = line[(separator + 1)..].Trim();
-                    if (value.Length > 0)
-                    {
-                        title = value;
-                    }
-                }
-                else if (key.Equals("&artist", StringComparison.OrdinalIgnoreCase))
-                {
-                    artist = line[(separator + 1)..].Trim();
-                }
-
-                if (title is not null && artist is not null)
-                {
-                    break;
-                }
-            }
-
-            return (title, artist, Convert.ToBase64String(digest));
         }
 
         /// <summary>Finds a portable standard filename using extension priority.</summary>

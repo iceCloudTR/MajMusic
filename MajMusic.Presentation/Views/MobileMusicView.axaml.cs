@@ -9,6 +9,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MajMusic.Core.Models;
@@ -25,10 +26,18 @@ namespace MajMusic.Presentation.Views
         /// <summary>Identifies the active shared section without creating hidden duplicate account editors.</summary>
         public static readonly StyledProperty<int> SelectedSectionIndexProperty = AvaloniaProperty.Register<MobileMusicView, int>(
             nameof(SelectedSectionIndex), 0, defaultBindingMode: BindingMode.TwoWay, coerce: (_, value) => Math.Clamp(value, 0, 4));
+        /// <summary>Identifies the transport currently shown at the drawer's visible height.</summary>
+        public static readonly DirectProperty<MobileMusicView, ITransportReadout?> DisplayedTransportProperty =
+            AvaloniaProperty.RegisterDirect<MobileMusicView, ITransportReadout?>(nameof(DisplayedTransport), view => view.DisplayedTransport);
+        private ITransportReadout? _displayedTransport;
+        /// <summary>Gets the readout shared by the footer artwork, title, play glyph and timeline.</summary>
+        public ITransportReadout? DisplayedTransport => _displayedTransport;
         /// <summary>Names the lazily instantiated section templates in navigation order.</summary>
         private static readonly string[] SectionTemplates = ["MobileHomeTemplate", "MobilePlaylistsTemplate", "MobileDirectoriesTemplate", "MobileAccountsTemplate", "MobileSettingsTemplate"];
         /// <summary>Names the section currently presented in the navigation bar.</summary>
         private static readonly string[] SectionTitles = ["MajMusic", "歌单管理", "本地目录", "账号", "设置"];
+        /// <summary>Keeps visited page controls and their local state for this attachment and workspace.</summary>
+        private readonly Control?[] _sections = new Control?[SectionTemplates.Length];
         /// <summary>Observes browsing changes while this view is attached to its responsive host.</summary>
         private MainViewModel? _owner;
         /// <summary>Prevents restoring a segment selection from issuing another browsing command.</summary>
@@ -55,6 +64,7 @@ namespace MajMusic.Presentation.Views
         private long _miniPlayerLastMovement;
         /// <summary>Retains vertical pointer velocity in logical pixels per second.</summary>
         private double _miniPlayerVelocityY;
+        private readonly RotateTransform _detentRotation = new();
 
         /// <summary>Initializes the mobile shell and its existing seek gesture boundary.</summary>
         public MobileMusicView()
@@ -62,9 +72,33 @@ namespace MajMusic.Presentation.Views
             InitializeComponent();
             var sheet = this.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!;
             sheet.CompactContent = this.FindControl<StackPanel>("MobileSongHeader");
+            sheet.MeasureRevealedFooter = () => (MobileAudioReveal.IsVisible ? MobileAudioReveal.Bounds.Height : 0)
+                + (MobileTimingReveal.IsVisible ? MobileTimingReveal.Bounds.Height : 0);
             sheet.PropertyChanged += OnSongSheetChanged;
+            sheet.PositionChanged += UpdatePlayerExpansion;
+            MobileSongDetails.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == SongDetailsView.IsChartPaneVisibleProperty)
+                {
+                    UpdateDrawerTransport();
+                }
+            };
+            MobileDetailDetentButton.TemplateApplied += (_, args) =>
+            {
+                if (args.NameScope.Find<Control>("PART_Icon") is { } icon)
+                {
+                    icon.RenderTransform = _detentRotation;
+                }
+            };
             DataContextChanged += OnOwnerChanged;
             SizeChanged += OnMobileSizeChanged;
+            MobilePage.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == TKCode.Arc.Mobile.Page.KeyboardInsetProperty)
+                {
+                    UpdatePlayerDensity();
+                }
+            };
             var timeline = this.FindControl<ArcSlider>("MobilePlaybackTimeline")!;
             timeline.AddHandler(PointerPressedEvent, OnSeekPressed, RoutingStrategies.Tunnel, true);
             timeline.AddHandler(PointerReleasedEvent, OnSeekReleased, RoutingStrategies.Bubble, true);
@@ -88,25 +122,55 @@ namespace MajMusic.Presentation.Views
                 return;
             }
 
-            var detentChanged = e.Property == InterruptibleSongSheet.IsExpandedProperty;
-            var contentChanged = e.Property == InterruptibleSongSheet.ShowsExpandedContentProperty;
-            if (detentChanged || e.Property == BoundsProperty)
+            if (e.Property == InterruptibleSongSheet.IsOpenProperty)
             {
-                this.FindControl<Grid>("MobileExpandedMetadata")!.IsVisible = !sheet.IsExpanded || sheet.Bounds.Height is not (> 0 and < 310);
-                this.FindControl<StackPanel>("MobileSongQuickActions")!.IsVisible =
-                    !sheet.IsExpanded || sheet.Bounds.Height is not (> 0 and < 460);
+                GlassLighting.Find(this)?.SetSheetOpen(sheet.IsOpen);
+                if (sheet.IsOpen)
+                {
+                    _owner?.PrepareDrawerSource(retryMissing: true);
+                }
+                else
+                {
+                    MusicContextMenus.Close(MobileMoreSongActions);
+                    MusicContextMenus.Close(MobileDetailAddButton);
+                }
             }
-
+            var detentChanged = e.Property == InterruptibleSongSheet.IsExpandedProperty;
+            if (detentChanged)
+            {
+                UpdatePlayerExpansion();
+            }
+            var contentChanged = e.Property == InterruptibleSongSheet.ShowsExpandedContentProperty;
             if (_owner is { } owner)
             {
-                if (detentChanged && sheet.IsExpanded)
+                if (detentChanged && sheet.IsExpanded && !owner.IsSongDetailsExpanded && owner.SelectedTrack is not null)
                 {
-                    owner.IsSongDetailsExpanded = true;
+                    _ = owner.OpenDefaultMajViewAsync();
                 }
                 else if ((detentChanged || contentChanged) && !sheet.IsExpanded && !sheet.ShowsExpandedContent)
                 {
                     owner.IsSongDetailsExpanded = false;
+                    owner.EndDrawerPreview();
                 }
+            }
+        }
+
+        /// <summary>Opens the eligible destinations for the inspected track without changing the browsed playlist.</summary>
+        private void OnAddToPlaylistClicked(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is MainViewModel { SelectedTrack: { } track } owner)
+            {
+                MusicContextMenus.OpenSongPlaylists(MobileDetailAddButton, owner, track);
+            }
+        }
+
+        /// <summary>Opens the current playback ordering and repeat options.</summary>
+        private void OnMoreSongActionsClicked(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is MainViewModel owner)
+            {
+                MusicContextMenus.OpenPlaybackModes(MobileMoreSongActions, owner,
+                    (Avalonia.Media.Geometry)Resources["MobileShuffleIcon"]!, (Avalonia.Media.Geometry)Resources["MobileRepeatIcon"]!);
             }
         }
 
@@ -132,6 +196,12 @@ namespace MajMusic.Presentation.Views
         public event EventHandler? ImportCollectionRequested;
         /// <summary>Requests the responsive host's existing Maj collection export picker.</summary>
         public event EventHandler? ExportCollectionRequested;
+
+        /// <summary>Opens a fresh chart or resumes the unsaved chart from the library.</summary>
+        public event EventHandler? CreateChartRequested;
+
+        private void OnCreateChartFromLibrary(object? sender, RoutedEventArgs e) =>
+            CreateChartRequested?.Invoke(this, EventArgs.Empty);
 
         /// <summary>Opens the inspected song's cover, metadata and existing music actions.</summary>
         public void OpenTrackDetails()
@@ -163,6 +233,8 @@ namespace MajMusic.Presentation.Views
         {
             base.OnAttachedToVisualTree(e);
             _attached = true;
+            GlassLighting.Find(this)?.SetSheetOpen(this.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!.IsOpen);
+            ConnectBackInput();
             LayoutUpdated += OnMobileLayoutUpdated;
             ObserveOwner();
             PresentSection();
@@ -173,17 +245,21 @@ namespace MajMusic.Presentation.Views
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             _attached = false;
+            GlassLighting.Find(this)?.SetSheetOpen(false);
+            DisconnectBackInput();
             _sectionPresentationRequest++;
             _homeModeRequest++;
             LayoutUpdated -= OnMobileLayoutUpdated;
             ReleaseMiniPlayerGesture();
-            ReleaseSection();
+            ReleaseSections();
             if (_owner is not null)
             {
                 _owner.PropertyChanged -= OnOwnerPropertyChanged;
                 _owner.IsSongDetailsExpanded = false;
+                _owner.EndDrawerPreview();
                 _owner.CancelSeek();
                 _owner = null;
+                SetAndRaise(DisplayedTransportProperty, ref _displayedTransport, null);
             }
 
             this.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!.IsOpen = false;
@@ -196,6 +272,7 @@ namespace MajMusic.Presentation.Views
         private void OnOwnerChanged(object? sender, EventArgs e)
         {
             ReleaseMiniPlayerGesture();
+            ReleaseSections();
             ObserveOwner();
             if (_attached)
             {
@@ -209,51 +286,51 @@ namespace MajMusic.Presentation.Views
             if (_owner is not null)
             {
                 _owner.PropertyChanged -= OnOwnerPropertyChanged;
+                if (!ReferenceEquals(DataContext, _owner))
+                {
+                    _owner.EndDrawerPreview();
+                }
             }
 
             _owner = _attached ? DataContext as MainViewModel : null;
             this.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!.IsExpanded = _owner?.IsSongDetailsExpanded == true;
+            UpdatePlayerExpansion();
             if (_owner is not null)
             {
                 _owner.PropertyChanged += OnOwnerPropertyChanged;
             }
         }
 
-        /// <summary>Creates just the active page and restores its browsing segment without navigating again.</summary>
+        /// <summary>Builds each visited page once and changes the live surface only after its destination is ready.</summary>
         private void PresentSection()
         {
             _sectionPresentationRequest++;
-            this.FindControl<Navbar>("MobileNavbar")!.Title = SectionTitles[SelectedSectionIndex];
+            var index = SelectedSectionIndex;
+            MobileNavbar.Title = SectionTitles[index];
             if (DataContext is not MainViewModel owner)
             {
-                ReleaseSection();
                 return;
             }
 
             _restoringMode = true;
             try
             {
-                var host = this.FindControl<MusicSurfaceHost>("MobileSectionHost")!;
-                var previous = host.Content as Control;
-                if (previous is not null && host.ChangeVersion == SelectedSectionIndex
-                    && ReferenceEquals(previous.DataContext, owner))
+                if (_sections[index] is not { } section)
+                {
+                    var template = (IDataTemplate)Resources[SectionTemplates[index]]!;
+                    section = template.Build(owner)!;
+                    section.DataContext = owner;
+                    _sections[index] = section;
+                }
+                if (!ReferenceEquals(MobileSectionHost.Content, section))
+                {
+                    MobileSectionHost.ChangeVersion = index;
+                    MobileSectionHost.Content = section;
+                }
+                if (index == 0)
                 {
                     RestoreBrowsingMode();
-                    UpdateBrowseViewport();
-                    return;
                 }
-
-                host.ChangeVersion = SelectedSectionIndex;
-                var template = (IDataTemplate)Resources[SectionTemplates[SelectedSectionIndex]]!;
-                var section = template.Build(owner)!;
-                section.DataContext = owner;
-                host.Content = section;
-                if (previous is not null)
-                {
-                    previous.DataContext = null;
-                }
-                RestoreBrowsingMode();
-                UpdateBrowseViewport();
             }
             finally
             {
@@ -277,38 +354,48 @@ namespace MajMusic.Presentation.Views
             }, DispatcherPriority.Background);
         }
 
-        /// <summary>Detaches the inactive page's inherited bindings and browse subscriptions.</summary>
-        private void ReleaseSection()
+        /// <summary>Releases all visited pages together when their workspace or mobile shell goes away.</summary>
+        private void ReleaseSections()
         {
-            var host = this.FindControl<ContentControl>("MobileSectionHost");
-            if (host?.Content is Control previous)
+            MobileSectionHost.Content = null;
+            foreach (var section in _sections)
             {
-                previous.DataContext = null;
-                host.Content = null;
+                if (section is not null)
+                {
+                    section.DataContext = null;
+                }
             }
+            Array.Clear(_sections);
         }
 
-        /// <summary>Keeps phone artwork in one column while wider touch hosts use the shared tablet grouping.</summary>
+        /// <summary>Adapts the mini player and drawer to the available touch viewport.</summary>
         /// <param name="sender">The touch shell.</param>
         /// <param name="e">The updated touch viewport size.</param>
         private void OnMobileSizeChanged(object? sender, SizeChangedEventArgs e)
         {
             ReleaseMiniPlayerGesture();
-            SetShortPlayerLayout(e.NewSize.Height is > 0 and < 540);
+            UpdatePlayerDensity();
             UpdateSheetViewport();
-            UpdateBrowseViewport();
         }
 
         private bool _shortPlayer;
+
+        private void UpdatePlayerDensity() => SetShortPlayerLayout(Bounds.Height is > 0 and < 540 || MobilePage.KeyboardInset > 0);
 
         private void SetShortPlayerLayout(bool compact)
         {
             if (compact == _shortPlayer) return;
             _shortPlayer = compact;
-            MobilePlayerRows.RowDefinitions = new RowDefinitions(compact ? "44" : "44,44,14");
+            MobileNavigationBar.Height = compact ? 48 : 60;
+            MobileSongHeader.Margin = new Thickness(8, 0, 8, compact ? 2 : 8);
+            MobilePlayerRows.RowDefinitions = new RowDefinitions(compact ? "Auto,Auto,Auto,0,0" : "Auto,Auto,44,Auto,Auto");
             MobilePlayerRows.ColumnDefinitions = new ColumnDefinitions(compact ? "1.3*,*" : "*");
-            Grid.SetRow(MobileSeekRow, compact ? 0 : 1);
+            Grid.SetRow(MobileSeekRow, compact ? 0 : 2);
             Grid.SetColumn(MobileSeekRow, compact ? 1 : 0);
+            Grid.SetRow(MobileTimingReveal, compact ? 1 : 3);
+            Grid.SetRow(MobileAudioReveal, compact ? 2 : 1);
+            DockPanel.SetDock(MobileDetailCaption, compact ? Dock.Left : Dock.Top);
+            MobileDetailCaption.MaxWidth = compact ? 100 : double.PositiveInfinity;
             MobilePlayerStatus.IsVisible = !compact;
         }
 
@@ -317,28 +404,111 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The completed layout notification.</param>
         private void OnMobileLayoutUpdated(object? sender, EventArgs e)
         {
-            UpdateSheetViewport();
+            if (MobileTrackSheet.IsOpen || _miniPlayerDragging || !MobileTrackSheet.SheetUpdate.IsCompleted)
+            {
+                UpdateSheetViewport();
+            }
+            PositionPlayerGrabber(GetDrawerLift(MobileTrackSheet.VisiblePanelHeight));
         }
 
-        /// <summary>Measures the navigation bar in the overlay parent's coordinates without using a fixed bar height.</summary>
+        /// <summary>Grows the player's glass up to the drawer handle while the transport stays anchored in its slot.</summary>
+        private void UpdatePlayerExpansion()
+        {
+            var sheet = MobileTrackSheet;
+            var sameSong = _owner is { IsChartFullscreen: false, SelectedTrack: { } selected, MusicTransportTrack: { } music }
+                && selected.Id == music.Id;
+            MobileSongDetails.SetDrawerPreview(sheet.ExpansionProgress > 0 && _owner is { IsSongDetailsExpanded: false });
+            UpdateDrawerTransport();
+            UpdateDrawerHeader(sheet.ExpansionProgress, sameSong);
+            var visible = sheet.VisiblePanelHeight;
+            var lift = GetDrawerLift(visible);
+            PositionPlayerGrabber(lift);
+            var joined = sameSong && visible > 0;
+            var gap = MobilePlayerSlot.Margin.Top;
+            MobilePlayerSlot.SetExtension(joined ? lift : 0);
+            sheet.SetPlayerBackdrop(joined, lift - gap, MobileMiniPlayer.CornerRadius.TopLeft);
+        }
+
+        private double GetDrawerLift(double visible) => visible + MobilePlayerSlot.Margin.Top * Math.Clamp(visible / 12, 0, 1);
+
+        /// <summary>Keeps one grip at the leading edge of the player and drawer throughout the gesture.</summary>
+        private void PositionPlayerGrabber(double lift)
+        {
+            var show = _owner is { IsChartFullscreen: false } owner && (lift > 0 || owner.MusicTransportTrack is not null);
+            MobilePlayerGrabber.IsVisible = show;
+            if (!show || MobilePlayerSlot.TranslatePoint(default, MobileDrawerOverlay) is not { } playerTop)
+            {
+                return;
+            }
+
+            var grip = (TranslateTransform)MobilePlayerGrabber.RenderTransform!;
+            grip.X = playerTop.X + (MobilePlayerSlot.Bounds.Width - MobileDrawerOverlay.Bounds.Width) / 2;
+            grip.Y = playerTop.Y - lift;
+        }
+
+        private void UpdateDrawerTransport()
+        {
+            var showChart = _owner?.IsChartFullscreen == true ||
+                (MobileTrackSheet.ExpansionProgress >= .5 && MobileSongDetails.IsChartPaneVisible);
+            var readout = _owner?.ReadDrawerTransport(showChart, _displayedTransport);
+            SetAndRaise(DisplayedTransportProperty, ref _displayedTransport, readout);
+            MobilePlayerRows.IsHitTestVisible = ReferenceEquals(readout, _owner);
+        }
+
+        private double _compactUtilityHeight;
+
+        /// <summary>Keeps the primary actions anchored and moves the secondary actions between their two slots while faded out.</summary>
+        private void UpdateDrawerHeader(double expansion, bool sameSong)
+        {
+            var compact = 1 - expansion;
+            // The inspected song's artwork and its secondary actions share the leading column at full height.
+            const double handoff = .68;
+            var expandedSlot = sameSong ? expansion >= 1 : expansion >= handoff;
+            MobileSongActions.Classes.Set("joined", sameSong && !expandedSlot);
+            MobileSongActions.Classes.Set("expanded", expandedSlot);
+            _detentRotation.Angle = 180 * expansion;
+            var fadingOut = Math.Max(0, 1 - expansion / handoff);
+            MobileSongIdentity.Opacity = fadingOut;
+            MobileJoinedSourceAudio.Opacity = Math.Max(0, 1 - expansion * 2);
+            MobileExpandedMetadata.Opacity = fadingOut;
+            MobileSongSecondaryActions.Opacity = sameSong ? 1 : expandedSlot ? (expansion - handoff) / (1 - handoff) : fadingOut;
+            MobileSongSecondaryActions.IsHitTestVisible = MobileSongSecondaryActions.Opacity > .2;
+
+            var row = MobileSongActions.RowDefinitions[1];
+            if (expansion <= 0)
+            {
+                row.Height = GridLength.Auto;
+                return;
+            }
+            if (row.Height.IsAuto)
+            {
+                _compactUtilityHeight = row.ActualHeight;
+            }
+            row.Height = new GridLength(_compactUtilityHeight * compact);
+        }
+
+        /// <summary>Measures from the resting slot so growing the glass does not move the drawer's anchor.</summary>
         private void UpdateSheetViewport()
         {
-            var sheet = this.FindControl<InterruptibleSongSheet>("MobileTrackSheet");
-            var player = this.FindControl<Border>("MobileMiniPlayer");
-            if (!_attached || sheet?.GetVisualParent() is not Visual overlay || overlay.Bounds.Height <= 0)
+            var sheet = MobileTrackSheet;
+            var player = MobilePlayerSlot;
+            if (!_attached || sheet.GetVisualParent() is not Visual overlay || overlay.Bounds.Height <= 0)
             {
                 return;
             }
             var inset = 0d;
             var safeTop = 0d;
+            var panelGutter = default(Thickness);
             if (_owner?.IsChartFullscreen != true)
             {
-                if (player is null || player.Bounds.Height <= 0 || player.TranslatePoint(default, overlay) is not { } top || !double.IsFinite(top.Y))
+                if (player.Bounds.Height <= 0 || player.TranslatePoint(default, overlay) is not { } top || !double.IsFinite(top.Y))
                 {
                     return;
                 }
                 inset = Math.Clamp(overlay.Bounds.Height - top.Y + player.Margin.Top, 0, overlay.Bounds.Height);
-                if (this.FindControl<Navbar>("MobileNavbar")?.TranslatePoint(default, overlay) is { } navbarTop)
+                panelGutter = new Thickness(Math.Max(0, top.X), player.Margin.Left,
+                    Math.Max(0, overlay.Bounds.Width - top.X - player.Bounds.Width), 0);
+                if (MobileNavbar.TranslatePoint(default, overlay) is { } navbarTop)
                 {
                     safeTop = Math.Clamp(navbarTop.Y, 0, overlay.Bounds.Height);
                 }
@@ -346,6 +516,10 @@ namespace MajMusic.Presentation.Views
             if (Math.Abs(sheet.Margin.Top - safeTop) > 0.1)
             {
                 sheet.Margin = new Thickness(sheet.Margin.Left, safeTop, sheet.Margin.Right, sheet.Margin.Bottom);
+            }
+            if (sheet.PanelGutter != panelGutter)
+            {
+                sheet.PanelGutter = panelGutter;
             }
             if (Math.Abs(sheet.BottomInset - inset) > 0.1)
             {
@@ -358,7 +532,7 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The initial pointer contact.</param>
         private void OnMiniPlayerPressed(object? sender, PointerPressedEventArgs e)
         {
-            if (sender is not Border player || !_attached || _miniPlayerPointer is not null
+            if (sender is not Border player || !_attached || _miniPlayerPointer is not null || !ReferenceEquals(_displayedTransport, _owner)
                 || DataContext is not MainViewModel { IsSongChartPreviewSelected: false, TransportTrack: { } playing } owner
                 || e.Pointer.Type == PointerType.Mouse && !e.GetCurrentPoint(player).Properties.IsLeftButtonPressed)
             {
@@ -367,7 +541,7 @@ namespace MajMusic.Presentation.Views
 
             for (var source = e.Source as Visual; source is not null && !ReferenceEquals(source, player); source = source.GetVisualParent())
             {
-                if (source is Avalonia.Controls.Button or TextBox or ArcSlider or Thumb)
+                if (source is Avalonia.Controls.Button or TextBox or ArcSlider or Thumb or ChartSourceStrip)
                 {
                     return;
                 }
@@ -427,6 +601,7 @@ namespace MajMusic.Presentation.Views
                 }
 
                 _miniPlayerDragging = true;
+                owner.BeginDrawerPreview();
                 started = true;
             }
 
@@ -466,6 +641,10 @@ namespace MajMusic.Presentation.Views
                 var sheet = this.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!;
                 sheet.UpdateInteractiveOpen(-movement.Y);
                 sheet.EndInteractiveOpen(velocity, reachedUpperHalf: e.GetPosition(this).Y <= Bounds.Height * 0.5);
+                if (!sheet.IsExpanded && !sheet.ShowsExpandedContent)
+                {
+                    owner.EndDrawerPreview();
+                }
                 _miniPlayerDragging = false;
                 ReleaseMiniPlayerGesture();
                 e.Handled = true;
@@ -558,6 +737,7 @@ namespace MajMusic.Presentation.Views
             if (dragging)
             {
                 this.FindControl<InterruptibleSongSheet>("MobileTrackSheet")?.EndInteractiveOpen(0, true);
+                _owner?.EndDrawerPreview();
             }
 
             if (pointer is not null && pointer.Captured == this.FindControl<Border>("MobileMiniPlayer"))
@@ -566,22 +746,13 @@ namespace MajMusic.Presentation.Views
             }
         }
 
-        /// <summary>Applies only a viewport grouping change without recreating the active page or its song presentations.</summary>
-        private void UpdateBrowseViewport()
-        {
-            if (FindSectionControl<BrowseTracksView>("MobileSongBrowser") is { } browser)
-            {
-                browser.ForceSingleColumn = false;
-            }
-        }
-
-        /// <summary>Finds a named control within the one instantiated section template.</summary>
+        /// <summary>Finds a named control within the currently presented page template.</summary>
         /// <typeparam name="T">The expected section control.</typeparam>
         /// <param name="name">The template-local name.</param>
         /// <returns>The current page's matching control, or null on another page.</returns>
         private T? FindSectionControl<T>(string name) where T : Control
         {
-            return this.FindControl<ContentControl>("MobileSectionHost")?.Content is Control section
+            return MobileSectionHost.Content is Control section
                 ? section.GetVisualDescendants().OfType<T>().FirstOrDefault(control => control.Name == name) : null;
         }
 
@@ -590,6 +761,15 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The changed property.</param>
         private void OnOwnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(MainViewModel.SelectedTrack) && MobileTrackSheet.IsOpen)
+            {
+                _owner?.PrepareDrawerSource();
+            }
+            if (e.PropertyName is nameof(MainViewModel.SelectedTrack) or nameof(MainViewModel.MusicTransportTrack)
+                or nameof(MainViewModel.IsSongChartPreviewSelected) or nameof(MainViewModel.IsChartFullscreen))
+            {
+                UpdatePlayerExpansion();
+            }
             if (_miniPlayerPointer is not null && e.PropertyName == nameof(MainViewModel.PlaybackTitle) &&
                 !HasCurrentPlayerGestureOwner())
             {
@@ -607,7 +787,14 @@ namespace MajMusic.Presentation.Views
             }
             else if (e.PropertyName == nameof(MainViewModel.IsSongDetailsExpanded) && sender is MainViewModel owner)
             {
-                this.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!.IsExpanded = owner.IsSongDetailsExpanded;
+                if (!owner.IsSongDetailsExpanded && owner.SelectedTrack is null)
+                {
+                    MobileTrackSheet.IsOpen = false;
+                }
+                else
+                {
+                    MobileTrackSheet.IsExpanded = owner.IsSongDetailsExpanded;
+                }
             }
         }
 
@@ -732,17 +919,6 @@ namespace MajMusic.Presentation.Views
             }
         }
 
-        /// <summary>Submits the existing search command when the soft keyboard's Search key is pressed.</summary>
-        /// <param name="sender">The mobile search field.</param>
-        /// <param name="e">The submit notification.</param>
-        private void OnSearchSubmitted(object? sender, RoutedEventArgs e)
-        {
-            if (DataContext is MainViewModel owner && owner.SearchCommand.CanExecute(null))
-            {
-                owner.SearchCommand.Execute(null);
-            }
-        }
-
         /// <summary>Returns to the home browser after opening the selected playlist.</summary>
         /// <param name="sender">The playlist open action.</param>
         /// <param name="e">The click notification.</param>
@@ -829,7 +1005,7 @@ namespace MajMusic.Presentation.Views
         {
             if (DataContext is MainViewModel owner)
             {
-                if (e.Key == Key.Escape)
+                if (e.Key == Key.Escape && owner.IsSeeking)
                 {
                     owner.CancelSeek();
                     e.Handled = true;

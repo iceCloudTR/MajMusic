@@ -73,6 +73,7 @@ namespace MajMusic
             {
                 if (DataContext is MainViewModel viewModel)
                 {
+                    DataContext = null;
                     await viewModel.DisposeAsync();
                 }
             }

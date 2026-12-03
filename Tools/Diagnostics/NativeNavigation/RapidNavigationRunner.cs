@@ -26,7 +26,8 @@ namespace MajMusic.Diagnostics.NativeNavigation
         private static readonly MethodInfo? GetBrowsePage = typeof(MainViewModel).GetMethod("GetBrowsePage", [typeof(HomeBrowseMode)]);
         private static readonly MethodInfo? GetResidentList = typeof(BrowseTracksView).GetMethod("GetResidentList", [typeof(HomeBrowseMode)]);
         private static readonly PropertyInfo? ResidentUpdate = typeof(BrowseTracksView).GetProperty("ResidentTransitionUpdate");
-        private static readonly MethodInfo QuickPlayInitialPose = typeof(CoverPlayGesture).GetMethod("InitialButton", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        private delegate (Point, double) PoseWithCover(CoverPlayGesture icon, out Rect cover);
+        private static readonly Func<CoverPlayGesture, (Point Center, double HalfSize)> ReadQuickPlayPose = BindQuickPlayPose();
 
         /// <summary>Runs finite warmed comparisons with a populated synthetic feed and writes the measured geometry and timings.</summary>
         public static async Task RunAsync(Window window, string output)
@@ -313,12 +314,12 @@ namespace MajMusic.Diagnostics.NativeNavigation
         private static QuickPlaySample? QuickPlayInk(QuickPlayProbe probe, Window window, Rect clip)
         {
             var icon = probe.Icon;
-            if (!icon.IsEffectivelyVisible || icon.Bounds.Width <= 0 || icon.Bounds.Height <= 0 || icon.Progress != 0
-                || QuickPlayInitialPose.Invoke(icon, null) is not ValueTuple<Point, double> initial)
+            if (!icon.IsEffectivelyVisible || icon.Bounds.Width <= 0 || icon.Bounds.Height <= 0 || icon.Progress != 0)
             {
                 return null;
             }
-            var point = new Point(initial.Item1.X + initial.Item2 / 10 * .65, initial.Item1.Y);
+            var (center, halfSize) = ReadQuickPlayPose(icon);
+            var point = new Point(center.X + halfSize / 10 * .65, center.Y);
             return icon.TranslatePoint(point, window) is { } translated
                 ? new QuickPlaySample(probe.Mode, RuntimeHelpers.GetHashCode(icon), (icon.DataContext as SongCardViewModel)?.Track.Id,
                     probe.Artwork?.Source is { } source ? RuntimeHelpers.GetHashCode(source) : null,
@@ -341,8 +342,7 @@ namespace MajMusic.Diagnostics.NativeNavigation
 
         private static bool HoverQuickPlay(CoverPlayGesture icon, Window window)
         {
-            if (QuickPlayInitialPose.Invoke(icon, null) is not ValueTuple<Point, double> pose
-                || icon.TranslatePoint(pose.Item1, window) is not { } point)
+            if (icon.TranslatePoint(ReadQuickPlayPose(icon).Center, window) is not { } point)
             {
                 return false;
             }
@@ -351,6 +351,18 @@ namespace MajMusic.Diagnostics.NativeNavigation
         }
 
         private static int PackPoint(Point point, double scaling) => (int)Math.Round(point.X * scaling) | ((int)Math.Round(point.Y * scaling) << 16);
+
+        // The current skin also returns the cover bounds; older baselines expose the pose alone.
+        private static Func<CoverPlayGesture, (Point, double)> BindQuickPlayPose()
+        {
+            var method = typeof(CoverPlayGesture).GetMethod("InitialButton", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            if (method.GetParameters().Length == 0)
+            {
+                return method.CreateDelegate<Func<CoverPlayGesture, (Point, double)>>();
+            }
+            var read = method.CreateDelegate<PoseWithCover>();
+            return icon => read(icon, out _);
+        }
 
         [DllImport("user32.dll", EntryPoint = "SendMessageW")]
         private static extern nint SendMessage(nint window, uint message, nuint wParam, nint lParam);

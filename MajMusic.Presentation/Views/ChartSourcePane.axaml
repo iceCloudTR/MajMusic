@@ -1,0 +1,107 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:edit="using:AvaloniaEdit"
+             xmlns:conv="using:Avalonia.Data.Converters"
+             xmlns:vm="using:MajMusic.Presentation.ViewModels"
+             xmlns:theme="using:MajMusic.Presentation.Theme"
+             xmlns:views="using:MajMusic.Presentation.Views"
+             x:Class="MajMusic.Presentation.Views.ChartSourcePane" x:DataType="vm:MainViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="SourceEditorTemplate" x:DataType="vm:MainViewModel">
+            <edit:TextEditor FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="12"
+                             Background="Transparent" Foreground="{DynamicResource MusicTextBrush}"
+                             LineNumbersForeground="{DynamicResource MusicMutedBrush}" ShowLineNumbers="True"
+                             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                             IsEnabled="{Binding !IsChartSourceSaving}" AutomationProperties.Name="Simai 谱面源码">
+                <edit:TextEditor.Styles>
+                    <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+                </edit:TextEditor.Styles>
+            </edit:TextEditor>
+        </DataTemplate>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="Path.chartSourceGlyph">
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="Stretch" Value="Uniform" />
+            <Setter Property="Stroke" Value="{DynamicResource MusicTextBrush}" />
+            <Setter Property="StrokeThickness" Value="1.6" />
+            <Setter Property="StrokeJoin" Value="Round" />
+            <Setter Property="StrokeLineCap" Value="Round" />
+        </Style>
+        <Style Selector="arc|Button.chartSourceAction">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="MinWidth" Value="26" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="arc|Button.following, arc|Button.sourceFocused">
+            <Setter Property="Background" Value="{DynamicResource MusicSelectionBrush}" />
+        </Style>
+        <Style Selector="arc|Button.following Path.chartSourceGlyph">
+            <Setter Property="Stroke" Value="{DynamicResource MusicAccentBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="*,Auto" RowSpacing="6">
+        <theme:DetailPaneTransition x:Name="SourceModeMotion">
+            <Panel>
+                <Grid x:Name="ReaderPage" RowDefinitions="Auto,*" RowSpacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                        <TextBlock Text="谱面时序" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                            <arc:Button x:Name="FollowPlayback" Classes="icon chartSourceAction following" Click="OnFollowClicked"
+                                        ToolTip.Tip="暂停跟随" AutomationProperties.Name="暂停跟随">
+                                <Path Classes="chartSourceGlyph" Data="M 8,2 L 8,5 M 8,11 L 8,14 M 2,8 L 5,8 M 11,8 L 14,8 M 12.5,8 A 4.5,4.5 0 1 1 3.5,8 A 4.5,4.5 0 1 1 12.5,8" />
+                            </arc:Button>
+                            <arc:Button x:Name="FocusSelection" Classes="icon chartSourceAction" Width="44" Classes.sourceFocused="{Binding IsChartSourceFocused}"
+                                        Command="{Binding ToggleChartSourceFocusCommand}" AutomationProperties.Name="聚焦所选音符"
+                                        ToolTip.Tip="聚焦所选音符，Shift 点击或长按可多选">
+                                <TextBlock Text="聚焦" FontSize="12" FontWeight="SemiBold" />
+                            </arc:Button>
+                            <arc:Button Classes="icon chartSourceAction" Click="OnCreateChartClicked" IsEnabled="{Binding CanCreateChartSource}"
+                                        ToolTip.Tip="{Binding NewChartActionText}" AutomationProperties.Name="{Binding NewChartActionText}">
+                                <Path Classes="chartSourceGlyph" Data="M 8,2 L 8,14 M 2,8 L 14,8" />
+                            </arc:Button>
+                            <arc:Button Classes="icon chartSourceAction" Command="{Binding BeginChartSourceEditCommand}"
+                                        ToolTip.Tip="编辑谱面" AutomationProperties.Name="编辑谱面">
+                                <Path Classes="chartSourceGlyph" Data="M 2,14 L 3,10 L 11,2 L 14,5 L 6,13 Z M 9.5,3.5 L 12.5,6.5" />
+                            </arc:Button>
+                        </StackPanel>
+                    </Grid>
+                    <theme:DetailPaneTransition x:Name="ReaderDifficultyMotion" Grid.Row="1">
+                        <views:ChartSourceReader x:Name="SourceReader" AutomationProperties.Name="Simai 谱面时序"
+                                                 AutomationProperties.HelpText="点击音符定位，Shift 点击或长按可多选" />
+                    </theme:DetailPaneTransition>
+                </Grid>
+                <Grid x:Name="EditorPage" IsVisible="False" RowDefinitions="Auto,Auto,*" RowSpacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                        <TextBlock Text="谱面源码" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                            <arc:Button Classes="icon chartSourceAction" Click="OnLocateCaretClicked" IsEnabled="{Binding CanSeek}"
+                                        ToolTip.Tip="定位到光标处的音符" AutomationProperties.Name="定位到光标">
+                                <Path Classes="chartSourceGlyph" Data="M 2,8 L 5,8 M 11,8 L 14,8 M 8,2 L 8,5 M 8,11 L 8,14 M 12,8 A 4,4 0 1 1 4,8 A 4,4 0 1 1 12,8" />
+                            </arc:Button>
+                            <arc:Button Classes="icon" Command="{Binding SaveChartSourceCopyCommand}"
+                                        ToolTip.Tip="另存谱面" AutomationProperties.Name="另存谱面">
+                                <Path Classes="chartSourceGlyph" Data="M 2,2 L 11,2 L 14,5 L 14,14 L 2,14 Z M 5,2 L 5,6 L 10,6 L 10,2 M 5,14 L 5,10 L 11,10 L 11,14" />
+                            </arc:Button>
+                            <arc:Button Classes="icon" Command="{Binding CancelChartSourceEditCommand}"
+                                        ToolTip.Tip="取消编辑" AutomationProperties.Name="取消编辑">
+                                <Path Classes="chartSourceGlyph" Data="M 3,3 L 13,13 M 13,3 L 3,13" />
+                            </arc:Button>
+                        </StackPanel>
+                    </Grid>
+                    <TextBox Grid.Row="1" Text="{Binding ChartSourceCopyName, Mode=TwoWay}" MaxLength="128"
+                             PlaceholderText="另存名称" AutomationProperties.Name="另存名称" IsEnabled="{Binding !IsChartSourceSaving}" />
+                    <Border x:Name="SourceEditorHost" Grid.Row="2" CornerRadius="10" BorderThickness="1"
+                            BorderBrush="{DynamicResource MusicHairlineBrush}" Background="{DynamicResource MusicWellBrush}" ClipToBounds="True" />
+                </Grid>
+            </Panel>
+        </theme:DetailPaneTransition>
+        <TextBlock Grid.Row="1" Text="{Binding ChartSourceStatus}" Foreground="{DynamicResource MusicMutedBrush}"
+                   FontSize="12" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+                   IsVisible="{Binding ChartSourceStatus, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" />
+    </Grid>
+</UserControl>

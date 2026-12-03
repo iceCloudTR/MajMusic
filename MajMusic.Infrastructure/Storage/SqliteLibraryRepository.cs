@@ -8,7 +8,7 @@ using Microsoft.Data.Sqlite;
 namespace MajMusic.Infrastructure.Storage
 {
     /// <summary>Persists music metadata and playlists in a local SQLite database.</summary>
-    public sealed class SqliteLibraryRepository : ILibraryRepository
+    public sealed partial class SqliteLibraryRepository : ILibraryRepository, ILibrarySearchSuggestions
     {
         /// <summary>Stores the absolute database file path.</summary>
         private readonly string _databasePath;
@@ -48,7 +48,7 @@ namespace MajMusic.Infrastructure.Storage
                 await using var versionCommand = connection.CreateCommand();
                 versionCommand.CommandText = "PRAGMA user_version;";
                 var version = Convert.ToInt32(await versionCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
-                if (version > 2)
+                if (version > 3)
                 {
                     throw new InvalidDataException("The music database was created by a newer version of MajMusic.");
                 }
@@ -73,9 +73,14 @@ namespace MajMusic.Infrastructure.Storage
                     CREATE TABLE IF NOT EXISTS deleted_playlists (
                         id TEXT PRIMARY KEY NOT NULL
                     );
-                    PRAGMA user_version = 2;
                     """;
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                if (version < 3)
+                {
+                    command.CommandText = CreateSearchIndexSql;
+                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                 _initialized = true;
             }
@@ -92,7 +97,7 @@ namespace MajMusic.Infrastructure.Storage
         }
 
         /// <summary>Runs synchronous SQLite I/O and document decoding on a worker with an independently owned connection.</summary>
-        /// <param name="query">The optional literal keyword.</param>
+        /// <param name="query">The optional keyword or field expression.</param>
         /// <param name="cancellationToken">Cancels the query before or between decoded rows.</param>
         /// <returns>The matching metadata in the repository's stable title order.</returns>
         private async Task<IReadOnlyList<MusicTrack>> SearchCoreAsync(string? query, CancellationToken cancellationToken)
@@ -101,17 +106,7 @@ namespace MajMusic.Infrastructure.Storage
             await InitializeAsync(cancellationToken).ConfigureAwait(false);
             await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
-            command.CommandText = """
-                SELECT document FROM tracks
-                WHERE $all = 1 OR title LIKE $query ESCAPE '\' COLLATE NOCASE
-                    OR artist LIKE $query ESCAPE '\' COLLATE NOCASE
-                    OR description LIKE $query ESCAPE '\' COLLATE NOCASE
-                    OR tags LIKE $query ESCAPE '\' COLLATE NOCASE
-                ORDER BY title COLLATE NOCASE, id;
-                """;
-            var keyword = query?.Trim() ?? string.Empty;
-            command.Parameters.AddWithValue("$all", keyword.Length == 0 ? 1 : 0);
-            command.Parameters.AddWithValue("$query", $"%{EscapeLike(keyword)}%");
+            ConfigureTrackSearch(command, LibrarySearchQuery.Parse(query));
             return await ReadTracksAsync(command, cancellationToken).ConfigureAwait(false);
         }
 
@@ -225,7 +220,15 @@ namespace MajMusic.Infrastructure.Storage
         }
 
         /// <inheritdoc />
-        public async Task<IReadOnlyList<MusicPlaylist>> GetPlaylistsAsync(CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<MusicPlaylist>> GetPlaylistsAsync(CancellationToken cancellationToken = default)
+        {
+            return Task.Run(() => ReadPlaylistsAsync(cancellationToken), cancellationToken);
+        }
+
+        /// <summary>Reads SQLite documents and decodes the portable playlist membership on a worker.</summary>
+        /// <param name="cancellationToken">Cancels reading between playlist documents.</param>
+        /// <returns>Playlists in the stable name and identity order used by the catalog.</returns>
+        private async Task<IReadOnlyList<MusicPlaylist>> ReadPlaylistsAsync(CancellationToken cancellationToken)
         {
             await InitializeAsync(cancellationToken).ConfigureAwait(false);
             await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -235,6 +238,7 @@ namespace MajMusic.Infrastructure.Storage
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 playlists.Add(Deserialize<MusicPlaylist>(reader.GetString(0)));
             }
 

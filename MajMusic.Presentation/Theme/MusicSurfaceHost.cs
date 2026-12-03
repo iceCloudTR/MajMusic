@@ -72,6 +72,7 @@ namespace MajMusic.Presentation.Theme
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
             VerticalContentAlignment = VerticalAlignment.Stretch;
             ClipToBounds = true;
+            MusicMotion.SettleTravelWhenReduced(this, () => _motion?.Jump(1));
             Template = new FuncControlTemplate<MusicSurfaceHost>((_, _) =>
             {
                 _live = new ContentPresenter
@@ -160,7 +161,7 @@ namespace MajMusic.Presentation.Theme
         {
             var contentChanged = change.Property == ContentProperty || change.Property == ContentTemplateProperty;
             var transitionChanged = contentChanged || change.Property == ChangeVersionProperty;
-            var canAnimate = transitionChanged && _live is not null && _motion is not null && IsLoaded
+            var canAnimate = transitionChanged && _live?.Child is not null && _motion is not null && IsLoaded
                 && IsEffectivelyVisible && ArcMotion.GetEffectiveLevel(this) == ArcMotionLevel.Full
                 && !(change.Property == ContentProperty && change.NewValue is null);
             var joinVersionContent = canAnimate && HasSnapshot && contentChanged && _awaitingVersionContent;

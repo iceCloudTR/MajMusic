@@ -40,6 +40,12 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Prevents duplicate focus work while the first close frame is awaiting layout.</summary>
         private bool _focusReturnQueued;
 
+        /// <summary>Creates a toolbar that also responds to motion preference changes during a reveal.</summary>
+        public SearchRevealPanel()
+        {
+            MusicMotion.SettleTravelWhenReduced(this, () => _motion?.Jump(IsExpanded ? 1 : 0));
+        }
+
         /// <summary>Gets or sets whether the search input should be expanded.</summary>
         public bool IsExpanded
         {

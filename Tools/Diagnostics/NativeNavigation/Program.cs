@@ -160,7 +160,7 @@ namespace MajMusic.Diagnostics.NativeNavigation
             {
                 ArcMotion.SetLevel(window, pass == "warm-off" ? ArcMotionLevel.Off : ArcMotionLevel.Full);
                 await Task.Delay(180, token);
-                foreach (var target in new[] { 4, 0, 2, 0 })
+                foreach (var target in new[] { 4, 0, 2, 0, 1, 3, 0 })
                 {
                     samples.Add(await MeasureAsync(observer, window, pageHost, pass + ":" + names[target],
                         () => view.NavigateToSection(target), () => view.SelectedSectionIndex == target, token));

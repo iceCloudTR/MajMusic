@@ -26,6 +26,7 @@ namespace MajMusic.Tests
             await ValidateCompletionDisposalAsync();
             await ValidateTrackScopedSeekAsync();
             await ValidateRetainedAudioDetailsAsync();
+            await ValidateClearedQueueAsync();
             await ValidateReplacementAudioDetailsAsync();
         }
 
@@ -47,6 +48,17 @@ namespace MajMusic.Tests
             await stopped;
             TestAssert.True(ReferenceEquals(info, service.Snapshot.AudioInfo), "Natural queue completion must retain the final audio details.");
             TestAssert.Equal(TimeSpan.FromMinutes(3), service.Snapshot.Duration, "Natural queue completion must retain the final duration.");
+        }
+
+        /// <summary>Clearing the queue drops its audio owner as well as its membership.</summary>
+        private static async Task ValidateClearedQueueAsync()
+        {
+            await using var service = new PlaybackService(new FakePlaybackBackend());
+            await service.PlayAsync(Track("cleared"));
+            await service.SetQueueAsync([]);
+            TestAssert.True(service.Snapshot is { State: PlaybackState.Stopped, Track: null, Duration: null },
+                "Clearing the queue must clear the old song and its duration.");
+            await TestAssert.ThrowsAsync<InvalidOperationException>(() => service.ResumeAsync());
         }
 
         /// <summary>Checks that a parsed replacement which fails to start cannot lend its metadata to the previous track.</summary>

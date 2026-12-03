@@ -78,8 +78,10 @@ sessions.json
 # Music and video resources
 *.mp3
 *.wav
+!/MajMusicView/Assets/Audio/*.wav
 *.flac
 *.ogg
+!/MajMusic.Presentation/Assets/Xxlb/voice-[1-7].ogg
 *.opus
 *.aac
 *.m4a

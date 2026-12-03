@@ -21,7 +21,7 @@ if (!(Test-Path -LiteralPath $platform -PathType Container)) {
 New-Item -ItemType Directory -Path $workspace -Force | Out-Null
 
 if (!(Test-Path -LiteralPath $source)) {
-    git clone --no-checkout --filter=blob:none https://github.com/TeamMajdata/MajdataView_web.git $source
+    git clone --config core.autocrlf=false --no-checkout --filter=blob:none https://github.com/TeamMajdata/MajdataView_web.git $source
     if ($LASTEXITCODE -ne 0) { throw 'Could not clone MajdataView_web.' }
 
     git -C $source checkout --detach $revision
@@ -37,7 +37,7 @@ if (Test-Path -LiteralPath (Join-Path $source 'Assets/Scripts/UI/EmbeddedViewpor
     git -C $source apply --reverse --check $patch
     if ($LASTEXITCODE -ne 0) { throw 'The MajMusic layout patch has changed. Use a fresh source checkout.' }
 } else {
-    git -C $source apply $patch
+    git -C $source -c core.autocrlf=false apply $patch
     if ($LASTEXITCODE -ne 0) { throw 'Could not apply the MajMusic layout patch.' }
 }
 

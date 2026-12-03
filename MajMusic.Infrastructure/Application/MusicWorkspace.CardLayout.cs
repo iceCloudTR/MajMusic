@@ -2,7 +2,6 @@
 
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
-using MajMusic.Infrastructure.Storage;
 
 namespace MajMusic.Infrastructure.Application
 {
@@ -17,32 +16,7 @@ namespace MajMusic.Infrastructure.Application
                 throw new ArgumentOutOfRangeException(nameof(layout));
             }
 
-            await _settingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                AppSettings candidate;
-                lock (_stateGate)
-                {
-                    ObjectDisposedException.ThrowIf(_disposed, this);
-                    if (!_settingsLoaded)
-                    {
-                        throw new InvalidOperationException("Load preferences before updating the card layout.");
-                    }
-
-                    candidate = _settings with { CardLayout = layout };
-                }
-
-                JsonSettingsStore.Validate(candidate);
-                await PersistSettingsAsync(candidate, null, cancellationToken).ConfigureAwait(false);
-                lock (_stateGate)
-                {
-                    return _settings;
-                }
-            }
-            finally
-            {
-                _settingsGate.Release();
-            }
+            return await UpdatePreferencesAsync(settings => settings with { CardLayout = layout }, cancellationToken).ConfigureAwait(false);
         }
     }
 }

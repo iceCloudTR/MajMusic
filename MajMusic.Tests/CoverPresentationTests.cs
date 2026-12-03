@@ -1,9 +1,11 @@
 #nullable enable
 
+using Avalonia.Controls;
 using Avalonia.Headless;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
+using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 using SkiaSharp;
 
@@ -29,6 +31,8 @@ namespace MajMusic.Tests
                     await ValidateLoadedReuseAsync(first);
                     await ValidatePendingReuseAsync(first);
                     await ValidateVersionReplacementAsync(first, second);
+                    await ValidateTransportCoverHandoffAsync(first, second, timeout.Token);
+                    await ValidateInspectedTransportCoverAsync(first, second);
                     await ValidateRemovedCoverAsync(first);
                     await ValidateRetryAsync(first);
                     await ValidateStaleSelectionAsync(first, second);
@@ -181,6 +185,98 @@ namespace MajMusic.Tests
             finally
             {
                 release.TrySetResult(secondPath);
+            }
+        }
+
+        /// <summary>Switches between the player and chart descriptors while the same song's cached cover is decoded.</summary>
+        /// <param name="musicPath">The generated cover used by the music transport.</param>
+        /// <param name="chartPath">The replacement cover used by the preview transport.</param>
+        /// <param name="token">Limits waits for the attached player's image decoder.</param>
+        /// <returns>A task completed after the player has handed off both artwork leases.</returns>
+        private static async Task ValidateTransportCoverHandoffAsync(string musicPath, string chartPath, CancellationToken token)
+        {
+            var replacement = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var workspace = new CoverWorkspace((track, _) => track.Cover?.LocalPath == chartPath
+                ? replacement.Task : Task.FromResult(track.Cover?.LocalPath == musicPath ? musicPath : null));
+            await using var view = CreateView(workspace);
+            var music = Track("shared-song", musicPath);
+            var glass = new PlaybackGlass { DataContext = view, Track = music };
+            var window = new Window { Content = glass };
+            var displayed = Signal();
+            glass.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == PlaybackGlass.ArtworkProperty && glass.Artwork is not null)
+                {
+                    displayed.TrySetResult();
+                }
+            };
+            try
+            {
+                window.Show();
+                await displayed.Task.WaitAsync(token);
+                var original = glass.Artwork;
+                displayed = Signal();
+                glass.Track = music with { Cover = new MediaResource { LocalPath = chartPath } };
+                TestAssert.True(ReferenceEquals(original, glass.Artwork),
+                    "A chart descriptor of the playing song must keep its visible cover until the replacement is ready.");
+                replacement.SetResult(chartPath);
+                await displayed.Task.WaitAsync(token);
+                TestAssert.True(!ReferenceEquals(original, glass.Artwork), "The decoded chart artwork must replace the old lease.");
+                glass.Track = music;
+                TestAssert.True(ReferenceEquals(original, glass.Artwork), "Returning to the same song must recover its cached cover.");
+                var unavailable = music with { Cover = new MediaResource { LocalPath = "unavailable.png" } };
+                glass.Track = unavailable;
+                TestAssert.True(ReferenceEquals(original, glass.Artwork), "An unavailable alternate descriptor must keep this song's valid cover.");
+                glass.Track = unavailable with { Id = "different-song" };
+                TestAssert.True(glass.Artwork is null, "Another song with the same failed descriptor cannot inherit the previous song's fallback.");
+                glass.Track = music;
+                glass.Track = music with { Cover = null };
+                TestAssert.True(glass.Artwork is null, "An explicitly removed cover must clear the transport image.");
+                glass.Track = music;
+                glass.Track = null;
+                TestAssert.True(glass.Artwork is null, "An empty transport must release its artwork.");
+            }
+            finally
+            {
+                replacement.TrySetResult(null);
+                window.Close();
+            }
+        }
+
+        /// <summary>Adopts a first-visit inspector image synchronously and keeps the thumbnail alive across reverse drags.</summary>
+        private static async Task ValidateInspectedTransportCoverAsync(string firstPath, string secondPath)
+        {
+            var workspace = new CoverWorkspace((track, _) => Task.FromResult(track.Cover?.LocalPath));
+            await using var view = CreateView(workspace);
+            var first = Track("playing", firstPath);
+            var second = Track("inspected", secondPath);
+            var glass = new PlaybackGlass { DataContext = view };
+            var window = new Window { Content = glass };
+            try
+            {
+                window.Show();
+                view.SelectedTrack = first;
+                await view.LoadCoverAsync();
+                glass.Track = first;
+                var original = glass.Artwork ?? throw new InvalidOperationException("The player must immediately adopt the inspected artwork.");
+                view.SelectedTrack = second;
+                await view.LoadCoverAsync();
+                glass.Track = second;
+                var inspected = glass.Artwork;
+                TestAssert.True(inspected is not null && !ReferenceEquals(original, inspected),
+                    "Dragging over the midpoint must synchronously display the other song's decoded cover.");
+                view.SelectedTrack = null;
+                await view.LoadCoverAsync();
+                glass.Track = first;
+                TestAssert.True(ReferenceEquals(original, glass.Artwork), "Reversing a drag must immediately restore the playing song's cover.");
+                using var readable = original.CreateScaledBitmap(new Avalonia.PixelSize(1, 1));
+                glass.Track = second;
+                TestAssert.True(ReferenceEquals(inspected, glass.Artwork), "The preview cover must survive an inspection change and another drag.");
+                TestAssert.Equal(2, workspace.ResolveCount, "Adopting inspected artwork must not resolve either file a second time.");
+            }
+            finally
+            {
+                window.Close();
             }
         }
 

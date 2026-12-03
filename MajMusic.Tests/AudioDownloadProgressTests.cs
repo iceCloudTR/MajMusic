@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
@@ -27,6 +28,7 @@ namespace MajMusic.Tests
                 await ValidateUnknownLengthAsync(Path.Combine(root, "unknown"));
                 await ValidateCancelledAsync(Path.Combine(root, "cancelled"));
                 await ValidateFailedAsync(Path.Combine(root, "failed"));
+                await ValidateEmptyDownloadRetryAsync(Path.Combine(root, "empty"));
                 await ValidateIndependentSourcesAsync(Path.Combine(root, "sources"));
                 await ValidatePlaybackProgressAsync(Path.Combine(root, "playback"));
                 await ValidateUnknownPlaybackAndCancellationAsync(Path.Combine(root, "unknown-playback"));
@@ -161,6 +163,84 @@ namespace MajMusic.Tests
             AssertLifecycle(events.ToArray(), track, AudioDownloadState.Failed);
             TestAssert.True(events.All(item => item.Title == track.Title && item.TrackId == track.Id),
                 "Failure observations must retain only requested-track ownership instead of source exception text.");
+        }
+
+        /// <summary>Rejects empty audio, repairs previously recorded availability and retries the same online revision.</summary>
+        /// <param name="root">The isolated library and managed cache.</param>
+        /// <returns>A task representing download, cache and retry checks.</returns>
+        private static async Task ValidateEmptyDownloadRetryAsync(string root)
+        {
+            var attempts = 0;
+            var bytes = "retried audio"u8.ToArray();
+            const string details = """{"metadata":{"id":"empty","title":"Title empty","hash":"v1"},"resources":{"track":{},"thumbnail":{}}}""";
+            using var transport = new FixtureTransport((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
+            {
+                "/api/info" => SourceInfoResponse(),
+                "/api/maichart/empty/info" => Response(new StringContent(details, Encoding.UTF8, "application/json")),
+                "/api/maichart/empty/image" => Response(new ByteArrayContent([])),
+                "/api/maichart/empty/track" => Response((++attempts) switch
+                {
+                    1 => new ByteArrayContent([]),
+                    2 => new UnknownLengthContent([]),
+                    _ => new ByteArrayContent(bytes)
+                }),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+            }));
+            var cacheRoot = Path.Combine(root, "Cache");
+            var emptyHash = Convert.ToHexStringLower(SHA256.HashData(Array.Empty<byte>()));
+            var legacyPath = Path.Combine(cacheRoot, "Objects", emptyHash[..2], emptyHash);
+            Directory.CreateDirectory(Path.GetDirectoryName(legacyPath)!);
+            await File.WriteAllBytesAsync(legacyPath, []);
+            var indexPath = Path.Combine(root, "Runtime", "MajMusicCache", "index.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
+            var originalIndex = JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["sha256:" + emptyHash] = new { contentHash = emptyHash, length = 0, keepOffline = true, lastAccessUtc = DateTimeOffset.UnixEpoch }
+            });
+            await File.WriteAllTextAsync(indexPath, originalIndex);
+
+            using var client = new HttpClient(transport);
+            using var workspace = await CreateWorkspaceAsync(root, client);
+            await ConfigurePlaybackEndpointAsync(workspace);
+            var track = Track("empty", "source", "https://audio.example.invalid/api/maichart/empty/track") with { RemoteId = "empty", Revision = "v1" };
+            var library = new SqliteLibraryRepository(Path.Combine(root, "library.db"));
+            await library.UpsertTracksAsync([track]);
+            var events = new ConcurrentQueue<AudioDownloadProgress>();
+            workspace.AudioDownloadProgressChanged += (_, progress) => events.Enqueue(progress);
+            for (var index = 0; index < 2; index++)
+            {
+                events.Clear();
+                await TestAssert.ThrowsAsync<EndOfStreamException>(() => workspace.ResolveAudioAsync(track, true));
+                AssertLifecycle(events.ToArray(), track, AudioDownloadState.Failed);
+                var stored = await library.FindTrackAsync(track.Id);
+                TestAssert.True(stored is { Audio.LocalPath: null, LocalMediaSavedAt: null }
+                    && Directory.EnumerateFiles(cacheRoot, "*", SearchOption.AllDirectories).SequenceEqual([legacyPath])
+                    && await File.ReadAllTextAsync(indexPath) == originalIndex,
+                    "An empty response must leave the original cache and index intact and the library entry available to retry.");
+            }
+
+            var legacy = track with
+            {
+                Audio = track.Audio with { LocalPath = legacyPath, Sha256 = emptyHash, Length = 0 },
+                LocalMediaSavedAt = DateTimeOffset.UtcNow
+            };
+            await library.UpsertTracksAsync([legacy]);
+            var missing = await workspace.ResolveLocalTrackAsync(legacy);
+            TestAssert.True(missing.Audio is { LocalPath: null, Sha256: null, Length: null } && missing.LocalMediaSavedAt is null,
+                "A previously completed empty response must release its invalid digest so a retry can use the source descriptor.");
+            events.Clear();
+            var downloaded = await workspace.ResolveAudioAsync(track, true);
+            AssertLifecycle(events.ToArray(), track, AudioDownloadState.Completed);
+            TestAssert.True((await File.ReadAllBytesAsync(downloaded)).SequenceEqual(bytes) && attempts == 3,
+                "A valid retry must issue a fresh audio request and publish its actual bytes.");
+            var completed = await workspace.ResolveLocalTrackAsync(track);
+            TestAssert.True(completed.LocalMediaSavedAt is not null && completed.Cover is { LocalPath: null },
+                "An empty optional thumbnail must leave the successfully downloaded audio available.");
+            await File.WriteAllBytesAsync(downloaded, []);
+            var truncated = await workspace.ResolveLocalTrackAsync(completed);
+            TestAssert.True(truncated.Audio.LocalPath is null && truncated.LocalMediaSavedAt is null
+                && truncated.Audio.Sha256 == Convert.ToHexStringLower(SHA256.HashData(bytes)),
+                "A truncated managed object must lose its availability and saved date while retaining its known good digest.");
         }
 
         /// <summary>Keeps operation identities and byte counts independent while different sources finish out of order.</summary>

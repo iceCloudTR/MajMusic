@@ -8,13 +8,13 @@ using MajMusic.Infrastructure.Downloads;
 using MajMusic.Infrastructure.Credentials;
 using MajMusic.Infrastructure.Import;
 using MajMusic.Infrastructure.Network;
-using MajMusic.Infrastructure.Preview;
 using MajMusic.Infrastructure.Storage;
 
 namespace MajMusic.Infrastructure.Application
 {
     /// <summary>Composes local persistence and optional sources without contacting them at startup.</summary>
-    public sealed partial class MusicWorkspace : IMusicWorkspace, IOnlineMusicWorkspace, IAccountPreferencesWorkspace, IDisposable
+    public sealed partial class MusicWorkspace : IMusicWorkspace, IOnlineMusicWorkspace, IAccountPreferencesWorkspace,
+        ISearchPreferencesWorkspace, IDisposable
     {
         /// <summary>Stores library metadata and playlists.</summary>
         private readonly SqliteLibraryRepository _library;
@@ -59,14 +59,14 @@ namespace MajMusic.Infrastructure.Application
         /// <param name="credentialStore">An optional system-vault adapter; tests may inject an isolated store.</param>
         /// <param name="documentStorage">An optional read-only provider-tree adapter for mobile local sources.</param>
         /// <param name="mediaStorageAccess">An optional read/write adapter for an explicitly granted Music media directory.</param>
-        /// <param name="openMajViewAsset">An optional opener for the renderer files in a platform package.</param>
+        /// <param name="createNativePreview">An optional native chart preview factory with access to granted media.</param>
         public MusicWorkspace(string? dataDirectory = null, HttpClient? apiClient = null,
             HttpClient? resourceClient = null, ISettingsStore? settingsStore = null, ICredentialStore? credentialStore = null,
             IReadOnlyDocumentStorage? documentStorage = null, IMediaStorageAccess? mediaStorageAccess = null,
-            Func<string, Stream>? openMajViewAsset = null)
+            Func<ChartPreviewAssets, Func<string, CancellationToken, Task<Stream>>, IMajViewPreviewSession>? createNativePreview = null)
         {
             DataDirectory = Path.GetFullPath(dataDirectory ?? GetDefaultDataDirectory());
-            _majViewRuntime = new MajViewRuntime(DataDirectory, openMajViewAsset);
+            _createNativePreview = createNativePreview;
             _library = new SqliteLibraryRepository(Path.Combine(DataDirectory, "library.db"));
             _settingsStore = settingsStore ?? new JsonSettingsStore(Path.Combine(DataDirectory, "settings.json"));
             _credentialStore = credentialStore ?? CredentialStoreFactory.Create();
@@ -96,12 +96,23 @@ namespace MajMusic.Infrastructure.Application
             try
             {
                 var loaded = await _settingsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+                var normalized = SearchPreferences.Normalize(NormalizeSingleAccountSettings(loaded));
+                if (AccountShapeChanged(loaded, normalized))
+                {
+                    // Delete only unselected legacy keys, without reading passwords. Keeping their IDs on disk
+                    // until cleanup completes lets a later startup retry any interrupted, idempotent deletions.
+                    foreach (var discarded in RetiredCredentials(loaded, normalized))
+                    {
+                        await _credentialStore.DeleteAsync(discarded.Key, cancellationToken).ConfigureAwait(false);
+                    }
+                    await _settingsStore.SaveAsync(normalized, cancellationToken).ConfigureAwait(false);
+                }
                 lock (_stateGate)
                 {
                     ObjectDisposedException.ThrowIf(_disposed, this);
                     var firstLoad = !_settingsLoaded && _permissionRevision == 0;
                     var previousSettings = _settings;
-                    _settings = loaded with { OnlineEnabled = firstLoad ? loaded.OnlineEnabled : _settings.OnlineEnabled };
+                    _settings = normalized with { OnlineEnabled = firstLoad ? normalized.OnlineEnabled : _settings.OnlineEnabled };
                     ReconcileConnections(previousSettings);
                     _settingsLoaded = true;
                     if (firstLoad)
@@ -122,6 +133,7 @@ namespace MajMusic.Infrastructure.Application
         public async Task SaveSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(settings);
+            settings = SearchPreferences.Normalize(NormalizeSingleAccountSettings(settings));
             long permissionRevision;
             lock (_stateGate)
             {
@@ -134,10 +146,16 @@ namespace MajMusic.Infrastructure.Application
             {
                 JsonSettingsStore.Validate(settings);
                 ValidateMediaStorageLocation(settings);
-                settings = NormalizeAccountAddressChanges(settings);
+                AppSettings? previous;
+                lock (_stateGate)
+                {
+                    previous = _settingsLoaded ? _settings : null;
+                }
+                previous ??= await _settingsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+                settings = NormalizeAccountAddressChanges(settings, previous);
                 JsonSettingsStore.Validate(settings);
-                await RemoveUnusedCredentialsAsync(settings, cancellationToken).ConfigureAwait(false);
-                await PersistSettingsAsync(settings, permissionRevision, cancellationToken).ConfigureAwait(false);
+                await ApplyCredentialEditsAsync(RetiredCredentials(previous, settings), settings,
+                    () => PersistSettingsAsync(settings, permissionRevision, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -161,6 +179,17 @@ namespace MajMusic.Infrastructure.Application
         public async Task<IReadOnlyList<MusicTrack>> SearchAsync(string? query, CancellationToken cancellationToken = default)
         {
             var tracks = await _library.SearchAsync(query, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(query))
+            {
+                AppSettings settings;
+                lock (_stateGate)
+                {
+                    settings = _settings;
+                }
+
+                tracks = SearchPreferences.OrderSearchResults(tracks, settings, cancellationToken);
+            }
+
             return await PrepareMusicMediaAsync(tracks, cancellationToken).ConfigureAwait(false);
         }
 
@@ -482,10 +511,10 @@ namespace MajMusic.Infrastructure.Application
                 lock (_stateGate)
                 {
                     ObjectDisposedException.ThrowIf(_disposed, this);
-                    candidate = settings with
+                    candidate = SearchPreferences.Normalize(settings with
                     {
                         OnlineEnabled = permissionRevision == _permissionRevision ? settings.OnlineEnabled : _settings.OnlineEnabled
-                    };
+                    });
                 }
 
                 await _settingsStore.SaveAsync(candidate, cancellationToken).ConfigureAwait(false);
@@ -572,6 +601,10 @@ namespace MajMusic.Infrastructure.Application
                         throw new InvalidOperationException("接入点的音乐来源已更改，请重新同步音乐库。");
                     }
 
+                    if (SameRevision(detailed, resolved) || string.IsNullOrWhiteSpace(detailed.Revision))
+                    {
+                        detailed = FillMissingChartCredits(detailed, resolved);
+                    }
                     detailed = detailed with
                     {
                         Id = resolved.Id,

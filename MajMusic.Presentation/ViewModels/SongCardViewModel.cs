@@ -3,6 +3,7 @@
 using System.ComponentModel;
 using Avalonia.Media.Imaging;
 using MajMusic.Core.Models;
+using MajMusic.Core.Playback;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -29,6 +30,8 @@ namespace MajMusic.Presentation.ViewModels
         private int _generation;
         /// <summary>Stores the current selection highlight.</summary>
         private bool _isSelected;
+        /// <summary>Stores the visible state of the music player for this song.</summary>
+        private PlaybackState _playbackState;
         /// <summary>Rejects activation after the card leaves the owning view.</summary>
         private bool _disposed;
         private bool _retainCoverWhileDetached;
@@ -66,6 +69,8 @@ namespace MajMusic.Presentation.ViewModels
         public MusicTrack Track => _track;
         /// <summary>Gets the shared decoded thumbnail, or null for an empty placeholder.</summary>
         public Bitmap? Cover => _lease?.Bitmap;
+
+        internal CoverThumbnailCache.Lease? RetainArtwork() => _lease?.Retain();
         /// <summary>Gets completion of current and superseded visible-resource reads.</summary>
         internal Task ResourceCompletion => _resourceCompletion;
         /// <summary>Gets whether this card represents the selected music entry.</summary>
@@ -80,6 +85,33 @@ namespace MajMusic.Presentation.ViewModels
                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
                 }
             }
+        }
+
+        /// <summary>Gets whether this song owns playing or paused audio.</summary>
+        public bool HasPlaybackBadge => _playbackState is PlaybackState.Playing or PlaybackState.Paused;
+        /// <summary>Gets whether the artwork should show the pause glyph.</summary>
+        public bool IsPlaybackPaused => _playbackState == PlaybackState.Paused;
+        /// <summary>Gets the accessible transport status without replacing the song title.</summary>
+        public string PlaybackStatus => _playbackState switch
+        {
+            PlaybackState.Playing => "正在播放",
+            PlaybackState.Paused => "已暂停",
+            _ => string.Empty
+        };
+
+        /// <summary>Updates the artwork indicator only on an actual change of playback state.</summary>
+        /// <param name="state">The player state for this song, or empty when it does not own audio.</param>
+        internal void SetPlaybackState(PlaybackState state)
+        {
+            var next = state is PlaybackState.Playing or PlaybackState.Paused ? state : PlaybackState.Empty;
+            if (_playbackState == next)
+            {
+                return;
+            }
+            _playbackState = next;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasPlaybackBadge)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPlaybackPaused)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PlaybackStatus)));
         }
 
         /// <summary>Requests only the cover while a control displays this card.</summary>

@@ -3,6 +3,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
@@ -18,14 +19,45 @@ namespace MajMusic.Presentation.Views
         private Border? _desktopSongCard;
         /// <summary>Coalesces pane requests until inherited visibility and layout bindings have reached the destination slot.</summary>
         private long _desktopDetailsRequest;
+        private bool _pickingLibraryChartAudio;
+
+        private async void OnCreateLibraryChart(object? sender, RoutedEventArgs e)
+        {
+            if (_pickingLibraryChartAudio || DataContext is not MainViewModel { CanStartChartSource: true } owner
+                || TopLevel.GetTopLevel(this) is not { } topLevel)
+            {
+                return;
+            }
+            _pickingLibraryChartAudio = true;
+            try
+            {
+                if (await owner.ResumeNewChartSourceAsync())
+                {
+                    return;
+                }
+                await ChartSourcePane.PickChartAudioAsync(topLevel, path =>
+                    ReferenceEquals(owner, DataContext) && owner.CanStartChartSource ? owner.CreateBlankChartAsync(path) : Task.CompletedTask);
+            }
+            catch (Exception exception)
+            {
+                owner.ReportError(exception);
+            }
+            finally
+            {
+                _pickingLibraryChartAudio = false;
+            }
+        }
 
         /// <summary>Installs one reusable inspector flight after both XAML name scopes have been created.</summary>
         private void InitializeDesktopSongDetails()
         {
             _desktopSongCard = this.FindControl<Border>("LibraryDetails")!;
             var source = this.FindControl<ContentControl>("DesktopSidebarDetailsSlot")!;
-            var destination = this.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!.FindControl<ContentControl>("DesktopSongSummarySlot")!;
+            var library = this.FindControl<DesktopLibraryGrid>("LibraryLayout")!;
+            var details = this.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!;
+            var destination = details.FindControl<ContentControl>("DesktopSongSummarySlot")!;
             this.FindControl<SharedSongCardFlight>("DesktopSongCardFlight")!.Configure(source, destination, _desktopSongCard);
+            library.SizeChanged += (_, args) => details.SetCompactWidth(DesktopLibraryGrid.GetCompactInspectorWidth(args.NewSize.Width));
             DataContextChanged += OnDesktopDetailsContextChanged;
             AttachedToVisualTree += OnDesktopDetailsAttached;
             DetachedFromVisualTree += OnDesktopDetailsDetached;
@@ -85,6 +117,12 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The changed detail state.</param>
         private void OnDesktopDetailsStateChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(MainViewModel.IsSongDetailsExpanded) && _desktopDetailsOwner?.IsSongDetailsExpanded == false
+                && Bounds.Width > 0 && IsMobileLayout != (Bounds.Width < 680))
+            {
+                // Fullscreen rotation keeps its host. Reconcile the shell after leaving details.
+                Dispatcher.UIThread.Post(() => UpdateResponsiveShell(Bounds.Width), DispatcherPriority.Loaded);
+            }
             if (e.PropertyName == nameof(MainViewModel.IsSongDetailsExpanded) && !IsMobileLayout)
             {
                 QueueDesktopDetailsMove();

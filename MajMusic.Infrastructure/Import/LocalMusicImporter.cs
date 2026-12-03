@@ -23,7 +23,7 @@ namespace MajMusic.Infrastructure.Import
             _libraryRoot = Path.GetFullPath(libraryRoot);
         }
 
-        /// <summary>Imports a standard song directory, reading only title and artist metadata when available.</summary>
+        /// <summary>Imports a standard song directory, including the original chart credits when available.</summary>
         /// <param name="sourceDirectory">The directory containing a supported track and optional cover.</param>
         /// <param name="cancellationToken">Cancels copying and prevents publishing an incomplete file.</param>
         /// <returns>The local music entry; its files are managed copies and the source remains unchanged.</returns>
@@ -40,39 +40,22 @@ namespace MajMusic.Infrastructure.Import
                 ?? throw new FileNotFoundException("The selected directory has no supported track audio file.");
             var coverPath = FindNamedFile(files, "bg", [".png", ".jpg", ".jpeg"]);
             var metadataPath = files.FirstOrDefault(path => string.Equals(Path.GetFileName(path), "maidata.txt", StringComparison.OrdinalIgnoreCase));
-            var title = new DirectoryInfo(directory).Name;
-            var artist = string.Empty;
+            MaidataHeader? header = null;
             if (metadataPath is not null)
             {
-                using var reader = new StreamReader(metadataPath, detectEncodingFromByteOrderMarks: true);
-                while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
-                {
-                    var separator = line.IndexOf('=');
-                    if (separator < 0)
-                    {
-                        continue;
-                    }
-
-                    var key = line.AsSpan(0, separator).Trim();
-                    if (key.Equals("&title", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var value = line[(separator + 1)..].Trim();
-                        if (value.Length > 0)
-                        {
-                            title = value;
-                        }
-                    }
-                    else if (key.Equals("&artist", StringComparison.OrdinalIgnoreCase))
-                    {
-                        artist = line[(separator + 1)..].Trim();
-                    }
-                }
+                await using var stream = File.OpenRead(metadataPath);
+                header = await MaidataHeader.ReadAsync(stream, cancellationToken, System.Text.Encoding.UTF8, headerOnly: false).ConfigureAwait(false);
             }
 
             var audio = await CopyResourceAsync(audioPath, cancellationToken).ConfigureAwait(false);
             var cover = coverPath is null ? null : await CopyResourceAsync(coverPath, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return CreateTrack(audio, cover, title, artist);
+            var title = header is { Title.Length: > 0 } ? header.Title : new DirectoryInfo(directory).Name;
+            return CreateTrack(audio, cover, title, header?.Artist ?? string.Empty) with
+            {
+                Designer = header?.Designer ?? string.Empty,
+                MajChartHash = header?.Hash
+            };
         }
 
         /// <summary>Imports one supported audio file with its filename as the initial title.</summary>

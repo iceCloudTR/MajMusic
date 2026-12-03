@@ -2,6 +2,7 @@
 
 using System.Collections.Specialized;
 using Avalonia;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
@@ -121,7 +122,9 @@ namespace MajMusic.Presentation.Theme
         public Task<bool> TransitionUpdate => _transitionUpdate;
         /// <summary>Gets the full-motion duration for this fixed region.</summary>
         protected virtual TimeSpan FullDuration => TimeSpan.FromMilliseconds(180);
-        /// <summary>Gets the maximum horizontal text entrance; artwork and glyphs keep a fixed center.</summary>
+        /// <summary>Gets the curve used when full motion is enabled.</summary>
+        protected virtual Easing FullEasing => ArcEasings.Standard;
+        /// <summary>Gets the signed horizontal entrance distance in logical pixels.</summary>
         protected virtual double TextTravel => 0;
         /// <summary>Gets whether full motion includes a restrained local glyph rotation and scale.</summary>
         protected virtual bool IsGlyph => false;
@@ -214,8 +217,10 @@ namespace MajMusic.Presentation.Theme
             }
 
             _motion.Jump(0);
-            _transitionUpdate = _motion.AnimateTo(1,
-                MotionSpec.Tween(_level == ArcMotionLevel.Reduced ? TimeSpan.FromMilliseconds(80) : FullDuration, ArcEasings.Standard));
+            var spec = _level == ArcMotionLevel.Reduced
+                ? MotionSpec.Tween(TimeSpan.FromMilliseconds(80), ArcEasings.Standard)
+                : MotionSpec.Tween(FullDuration, FullEasing);
+            _transitionUpdate = _motion.AnimateTo(1, spec);
         }
 
         /// <summary>Shows source initialization and disabled motion directly without retaining outgoing pixels.</summary>

@@ -23,7 +23,7 @@ using ArcPage = TKCode.Arc.Mobile.Page;
 namespace MajMusic.Tests
 {
     /// <summary>Renders real desktop and phone song details with synthetic comments and no remote service.</summary>
-    internal static class SongDetailsLayoutTests
+    internal static partial class SongDetailsLayoutTests
     {
         /// <summary>Runs the complete details view in its own isolated headless application.</summary>
         /// <returns>A task representing real pointer, geometry and image checks.</returns>
@@ -38,6 +38,14 @@ namespace MajMusic.Tests
             await session.Dispatch<bool>(async () =>
             {
                 var workspace = new DetailsWorkspace();
+                workspace.Library[1] = workspace.Library[1] with
+                {
+                    Title = "Starlight Navigation — Extended Festival Arrangement feat. 星の観測者",
+                    Artist = "Orchestra of the Midnight Coast & 夜行列车",
+                    SourceName = "MajNet · 音乐与创作交流社区",
+                    Duration = TimeSpan.FromSeconds(134),
+                    AudioInfo = new AudioStreamInfo { BitrateBitsPerSecond = 128000, SampleRateHz = 44100 }
+                };
                 workspace.CommentsOverride = (track, account, page, _) => Task.FromResult(SocialPresentationTests.SocialWorkspace.Page(track, account, page) with { Total = 21 });
                 var backend = new LibraryExperienceTests.ExperienceBackend();
                 var playback = new PlaybackService(backend, resolveAudioPath: (track, token) => workspace.ResolveAudioAsync(track, false, token));
@@ -55,6 +63,8 @@ namespace MajMusic.Tests
                 ArcMotion.SetLevel(window, ArcMotionLevel.Off);
                 var output = Path.Combine(Environment.CurrentDirectory, "artifacts", "social-details");
                 Directory.CreateDirectory(output);
+                var originalFactory = ChartPreviewPane.CreateChartSurface;
+                ChartPreviewPane.CreateChartSurface = _ => new Border();
                 try
                 {
                     window.Show();
@@ -71,6 +81,9 @@ namespace MajMusic.Tests
                         "The ordinary details action must sit below the song information and playlist controls instead of covering artwork.");
                     Tap(window, expand);
                     await flight.MoveUpdate.WaitAsync(timeout.Token);
+                    TestAssert.True(model.IsSongChartPreviewSelected && model.SelectedMajViewDifficulty == 7,
+                        "Opening desktop details must select the highest playable slot.");
+                    TapTab(window, Find(main, "DesktopExpandedSongDetails"), "DesktopSongPreviewTabs", 0);
                     await model.SongSocialUpdate.WaitAsync(timeout.Token);
                     Layout(window);
                     var desktop = Find(main, "DesktopExpandedSongDetails");
@@ -81,7 +94,9 @@ namespace MajMusic.Tests
                         && source.Content is null && card.TranslatePoint(default, window)!.Value.X < originalX - 100,
                         "Expansion must move the original information Border into the left slot rather than constructing a second card.");
                     ValidateDesktopPanes(window, desktop);
-                    AssertPlaybackUnchanged(playback, backend, playing, queue);
+                    TestAssert.True(!Find(desktop, "ChartPreviewHost").IsEffectivelyVisible,
+                        "Explicitly choosing comments hides the practice controls.");
+                    AssertPlaybackUnchanged(playback, backend, playing, queue, PlaybackState.Paused);
                     SaveFrame(window, Path.Combine(output, "ui-social-desktop-expanded.png"));
                     ValidateDesktopComments(window, desktop, model);
                     SaveFrame(window, Path.Combine(output, "ui-social-desktop-comments.png"));
@@ -141,7 +156,47 @@ namespace MajMusic.Tests
                     var compactHeight = VisiblePanelHeight(panel, sheet);
                     var compactHeader = BoundsIn(header, panel);
                     AssertCompactPanel(sheet, panel, header);
+                    var compactMetadata = Find(header, "MobileExpandedMetadata");
+                    AssertMetadataFits(compactMetadata);
+                    TestAssert.Equal($"{model.SelectedTrack!.SourceName} · 128 kbps · 44.1 kHz",
+                        ((TextBlock)Find(compactMetadata, "MobileDetailSourceAudio")).Text,
+                        "Source and audio format belong to the same line in the compact drawer.");
+                    var sheetActions = new[] { "MobileDetailLikeButton", "MobileDetailDownloadButton", "MobileDetailAddButton",
+                        "MobileDetailDetentButton" }.Select(name => Find(header, name))
+                        .Where(control => control.IsEffectivelyVisible)
+                        .Select(control => (Control: control, Bounds: BoundsIn(control, header))).ToArray();
+                    var iconActions = sheetActions.Where(action => action.Control is TKCode.Arc.Mobile.IconButton).ToArray();
+                    TestAssert.True(iconActions.Length == 4 && iconActions.All(action => action.Bounds.Width >= 44
+                        && action.Bounds.Height >= 44 && !string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(action.Control))),
+                        "The shared icon actions retain accessible names and comfortable touch targets.");
+                    TestAssert.Equal("展开歌曲详情", Avalonia.Automation.AutomationProperties.GetName(Find(header, "MobileDetailDetentButton")),
+                        "The compact sheet has one clearly identified expand action.");
+                    var identity = Find(header, "MobileSongIdentity");
+                    var thumbnail = Find(identity, "MobileDetailCover");
+                    TestAssert.True(thumbnail.IsEffectivelyVisible && Find(thumbnail, "MobileDetailCoverPlaceholder").IsEffectivelyVisible
+                        && ((Image)Find(thumbnail, "MobileDetailCoverImage")).Source is null,
+                        "An inspected song without artwork keeps a distinct placeholder separate from the playing song's thumbnail.");
+                    var disclosureBounds = BoundsIn(Find(header, "MobileDetailDetentButton"), header);
+                    TestAssert.True(disclosureBounds.Y <= BoundsIn(identity, header).Y && disclosureBounds.Bottom <= BoundsIn(compactMetadata, header).Y + 1
+                        && BoundsIn(identity, header).Right <= sheetActions[0].Bounds.Left,
+                        "The title and artist lead the first row with disclosure at the trailing edge and technical metadata below.");
+                    var playerBounds = BoundsIn(Find(mobile, "MobileMiniPlayer"), window);
+                    var sheetBounds = BoundsIn(panel, window);
+                    TestAssert.True(Math.Abs(playerBounds.Left - sheetBounds.Left) <= 1
+                        && Math.Abs(playerBounds.Right - sheetBounds.Right) <= 1,
+                        $"The compact sheet and player must share their horizontal edges: sheet {sheetBounds}, player {playerBounds}.");
                     SaveFrame(window, Path.Combine(output, "ui-social-phone-compact.png"));
+                    window.Width = 320;
+                    Layout(window);
+                    var thumbnailRight = BoundsIn(thumbnail, header).Right;
+                    var actionsLeft = BoundsIn(Find(header, "MobileDetailLikeButton"), header).Left;
+                    foreach (var label in identity.GetVisualDescendants().OfType<TextBlock>().Where(label => label.IsEffectivelyVisible))
+                    {
+                        var bounds = BoundsIn(label, header);
+                        TestAssert.True(bounds.Width > 0 && bounds.Left >= thumbnailRight && bounds.Right <= actionsLeft,
+                            $"The long title and artist must each fit between the thumbnail and actions on a narrow phone: {bounds}.");
+                    }
+                    window.Width = 390;
                     window.Height = 940;
                     Layout(window);
                     await sheet.SheetUpdate.WaitAsync(timeout.Token);
@@ -153,27 +208,63 @@ namespace MajMusic.Tests
                     Layout(window);
                     await sheet.SheetUpdate.WaitAsync(timeout.Token);
                     Layout(window);
-                    var dragStart = header.TranslatePoint(new Point(24, 24), window)!.Value;
+                    var handle = Find(sheet, "PART_Handle");
+                    var dragStart = handle.TranslatePoint(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2), window)!.Value;
                     using (var drag = window.TouchBegin(dragStart, RawInputModifiers.None))
                     {
                         window.TouchMove(drag, dragStart + new Vector(0, -12), RawInputModifiers.None);
-                        window.TouchMove(drag, dragStart + new Vector(0, -48), RawInputModifiers.None);
-                        window.TouchEnd(drag, dragStart + new Vector(0, -48), RawInputModifiers.None);
+                        var mid = dragStart + new Vector(0, -sheet.PanelOffset * .5);
+                        window.TouchMove(drag, mid, RawInputModifiers.None);
+                        Layout(window);
+                        var opacity = identity.GetSelfAndVisualAncestors().Aggregate(1d, (value, ancestor) => value * ancestor.Opacity);
+                        var player = Find(mobile, "MobileMiniPlayer");
+                        var slot = Find(mobile, "MobilePlayerSlot");
+                        TestAssert.True(identity.IsEffectivelyVisible && opacity is > 0 and < 1
+                            && Math.Abs(player.Bounds.Height - slot.Bounds.Height) < 1 && Find(sheet, "PART_Surface").Opacity == 1,
+                            $"Dragging another song's sheet should fade its cover and title while leaving the transport separate, opacity {opacity}.");
+                        TestAssert.True(Find(sheet, "ChartWorkspace").IsEffectivelyVisible
+                            && !Find(sheet, "SongOverviewPane").IsEffectivelyVisible && !Find(sheet, "SongCommentsLayout").IsEffectivelyVisible
+                            && !model.IsSongDetailsExpanded && !model.IsSongChartPreviewSelected && playback.Snapshot.Track?.Id == playing,
+                            "While the finger still owns the drawer, show the destination chart pane and retain music playback ownership.");
+                        window.TouchEnd(drag, mid, RawInputModifiers.None);
                     }
                     await sheet.SheetUpdate.WaitAsync(timeout.Token);
                     await model.SongSocialUpdate.WaitAsync(timeout.Token);
                     Layout(window);
                     TestAssert.True(sheet.IsExpanded && model.IsSongDetailsExpanded && VisiblePanelHeight(panel, sheet) > compactHeight + 120,
-                        "A short upward drag on the mobile summary must reveal the lower panes with meaningful space for their content.");
+                        "An upward drag on the mobile summary must reveal the lower panes with meaningful space for their content.");
+                    TestAssert.True(Find(sheet, "PART_Surface").Opacity == 1
+                        && BoundsIn(Find(mobile, "MobileMiniPlayer"), window) == BoundsIn(Find(mobile, "MobilePlayerSlot"), window),
+                        "Expanded details for another song retain their own surface above the regular player.");
                     TestAssert.True(ReferenceEquals(header, Find(mobile, "MobileSongHeader")) && header.IsEffectivelyVisible
-                        && BoundsIn(header, panel) == compactHeader,
-                        "The original song summary stays in the same position within the sheet as it expands.");
+                        && BoundsIn(header, panel).Height < compactHeader.Height && !Find(header, "MobileExpandedMetadata").IsEffectivelyVisible,
+                        "The expanded sheet keeps its actions but gives the compact metadata row's space to the active tab.");
+                    foreach (var (control, originalBounds) in sheetActions)
+                    {
+                        TestAssert.True(control.IsEffectivelyVisible && ReferenceEquals(Find(header, control.Name!), control)
+                            && BoundsIn(control, header) == originalBounds,
+                            $"Expanding must preserve the same {control.Name} and its position inside the shared header.");
+                    }
+                    TestAssert.Equal("收起歌曲详情", Avalonia.Automation.AutomationProperties.GetName(Find(header, "MobileDetailDetentButton")),
+                        "The shared disclosure indicates the next action.");
                     var expanded = mobile.GetVisualDescendants().OfType<SongDetailsView>().Single(view => view.IsEffectivelyVisible);
                     SaveFrame(window, Path.Combine(output, "ui-social-phone-full.png"));
                     var expandedHeader = BoundsIn(header, window);
                     var mobileTabs = Find(expanded, "SongDetailsTabs");
                     TestAssert.True(expandedHeader.Bottom <= BoundsIn(mobileTabs, window).Y + 1,
                         "The expanded tabs must be arranged below the persistent song summary.");
+                    AssertDifficultyLabels(expanded, "SongPreviewSegments");
+                    var difficultyStrip = (SongPreviewTabs)Find(expanded, "SongPreviewSegments");
+                    var firstTab = difficultyStrip.ContainerFromIndex(0)!;
+                    var lastTab = difficultyStrip.ContainerFromIndex(difficultyStrip.ItemCount - 1)!;
+                    var firstBounds = BoundsIn(firstTab, difficultyStrip);
+                    var lastBounds = BoundsIn(lastTab, difficultyStrip);
+                    TestAssert.True(lastBounds.Y >= firstBounds.Bottom - 1 && firstBounds.Height >= 22
+                        && lastBounds.Bottom <= difficultyStrip.Bounds.Height + 1,
+                        "On a phone the full set of difficulty labels fits on two accessible rows.");
+                    TestAssert.True(model.IsSongChartPreviewSelected && model.SelectedMajViewDifficulty == 7
+                        && Find(expanded, "ChartPreviewHost").IsEffectivelyVisible,
+                        "Expanding the phone sheet selects the highest playable slot, even after a different difficulty was used on desktop.");
                     foreach (var level in new[] { 2, 5 })
                     {
                         TapTab(window, expanded, "SongPreviewSegments", level);
@@ -184,6 +275,21 @@ namespace MajMusic.Tests
                             "Switching difficulties must not move or replace the song summary.");
                     }
                     ValidateMobileComments(window, expanded, model);
+                    await ValidateMobileCommentScrollAsync(window, expanded, sheet, workspace, model, timeout.Token);
+                    var audioInfo = Find(mobile, "MobileDetailAudioInfo");
+                    TestAssert.True(audioInfo.IsEffectivelyVisible
+                        && ((TextBlock)Find(audioInfo, "MobileDetailDuration")).Text == "02:14"
+                        && ((TextBlock)Find(audioInfo, "MobileDetailEncoding")).Text is { } encoding
+                        && encoding == $"{model.SelectedTrack!.SourceName} · 128 kbps · 44.1 kHz",
+                        "Expanded comments show the inspected song's duration and encoding even while another song owns the transport.");
+                    window.Width = 360;
+                    Layout(window);
+                    AssertMetadataFits(audioInfo);
+                    SaveFrame(window, Path.Combine(output, "ui-social-phone-long-metadata.png"));
+                    window.Width = 390;
+                    Layout(window);
+                    TestAssert.True(!Find(mobile, "MobileChartSourceStrip").IsEffectivelyVisible,
+                        "Comments give the single-line chart reader's space back to the discussion.");
                     TestAssert.True(header.IsEffectivelyVisible && BoundsIn(header, window) == expandedHeader,
                         "Returning to comments must keep the same song summary fixed above the discussion.");
                     SaveFrame(window, Path.Combine(output, "ui-social-phone-comments.png"));
@@ -199,6 +305,7 @@ namespace MajMusic.Tests
                         "Showing the keyboard must resize the song details.");
                     TestAssert.True(composer.IsFocused,
                         "The comment field must keep focus when the keyboard resizes the song details.");
+                    ValidateMobileComposerBounds(window, expanded, sheet);
                     keyboard.Set(0, TimeSpan.Zero);
                     Layout(window);
                     window.Height = 420;
@@ -206,14 +313,20 @@ namespace MajMusic.Tests
                     Layout(window);
                     await sheet.SheetUpdate.WaitAsync(timeout.Token);
                     Layout(window);
-                    ValidateMobileComposerBounds(window, expanded, sheet);
                     SaveFrame(window, Path.Combine(output, "ui-social-phone-short-comments.png"));
+                    AssertMetadataFits(audioInfo);
+                    ValidateMobileComposerBounds(window, expanded, sheet);
+                    var moreActions = Find(header, "MobileMoreSongActions");
+                    Tap(window, moreActions);
+                    TestAssert.True(MusicContextMenus.GetOpenMenu(moreActions)?.Items.Count == 2,
+                        "The short viewport keeps both playback mode actions in its single overflow menu.");
+                    MusicContextMenus.Close(moreActions);
                     model.CancelSongReplyCommand.Execute(null);
                     window.Height = 844;
                     Layout(window);
                     await sheet.SheetUpdate.WaitAsync(timeout.Token);
                     Layout(window);
-                    Tap(window, Find(mobile, "CloseExpandedSongDetailsButton"));
+                    Tap(window, Find(mobile, "MobileDetailDetentButton"));
                     await sheet.SheetUpdate.WaitAsync(timeout.Token);
                     Layout(window);
                     TestAssert.True(!model.IsSongDetailsExpanded && Math.Abs(VisiblePanelHeight(panel, sheet) - compactHeight) < 2,
@@ -222,10 +335,13 @@ namespace MajMusic.Tests
                     TestAssert.Equal(0, workspace.Posts.Count, "Rendering and inspecting synthetic source comments must never submit a comment implicitly.");
                     AssertPlaybackUnchanged(playback, backend, playing, queue, PlaybackState.Paused);
                     await ValidatePreviewDrawerMotionAsync(window, sheet, workspace, model, timeout.Token);
+                    await ValidateMobileBackAsync(window, main, mobile, sheet, model, playback, timeout.Token);
+                    AssertPlaybackUnchanged(playback, backend, playing, queue, PlaybackState.Paused);
                 }
                 finally
                 {
                     window.Close();
+                    ChartPreviewPane.CreateChartSurface = originalFactory;
                 }
                 return true;
             }, timeout.Token);
@@ -234,20 +350,21 @@ namespace MajMusic.Tests
         /// <summary>Checks the normal desktop entry, corner clearance, client-area fullscreen and return to the same chart.</summary>
         private static async Task ValidateDesktopPracticeAsync(Window window, Control desktop, MainViewModel model, DetailsWorkspace workspace, CancellationToken token)
         {
-            var factory = ChartPreviewPane.CreateEmbeddedView;
+            var factory = ChartPreviewPane.CreateChartSurface;
             var renderer = new MeasuringDisc();
             var session = new DrawerPreviewSession();
             workspace.Preview = session;
-            ChartPreviewPane.CreateEmbeddedView = (_, _) => renderer;
+            ChartPreviewPane.CreateChartSurface = _ => renderer;
             try
             {
+                AssertDifficultyLabels(desktop, "DesktopSongPreviewTabs");
                 TapTab(window, desktop, "DesktopSongPreviewTabs", 2);
                 Layout(window);
-                var host = (ContentControl)Find(desktop, "PreviewSurface");
-                TestAssert.True(ReferenceEquals(host.Content, renderer), "The normal difficulty tab must mount the tested renderer.");
+                var host = (Decorator)Find(desktop, "PreviewSurface");
+                TestAssert.True(ReferenceEquals(host.Child, renderer), "The normal difficulty tab must mount the tested renderer.");
                 var original = (window.WindowState, window.ClientSize, window.Position);
                 var document = session.Intent!;
-                var times = ChartNoteTimeline.Create([[1000], [2000], [3000], [4000], [5000]], 120)!;
+                var times = ChartNoteTimeline.Create([[1000], [2000], [3000], [4000], [5000], [6000]], 120)!;
                 session.Report(new(document.Generation, document.Revision, 0, 120, false, Notes: times));
                 session.Report(new(document.Generation, document.Revision, 62, 120, false));
                 Layout(window);
@@ -258,6 +375,13 @@ namespace MajMusic.Tests
                 Layout(window);
                 var pane = desktop.GetVisualDescendants().OfType<ChartPreviewPane>().Single();
                 var bounds = BoundsIn(pane, window);
+                AssertFullscreenPractice(stage);
+                var counts = ((TextBlock)Find(stage, "PracticeNotes")).Inlines!.OfType<Avalonia.Controls.Documents.Run>()
+                    .Where(run => run.Text == "1/1").ToArray();
+                TestAssert.True(counts.Length == 6 && model.BeginSeek(), "Fullscreen must show all six live counters after switching from the split legend.");
+                model.PositionSeconds = 0;
+                TestAssert.True(counts.All(run => run.Text == "0/1"), "Seeking must update each visible counter, including EX, TOUCH and BREAK.");
+                model.CancelSeek();
                 TestAssert.True(original == (window.WindowState, window.ClientSize, window.Position) && model.IsChartFullscreen
                     && Math.Abs(bounds.X) < 2 && Math.Abs(bounds.Y) < 2 && Math.Abs(bounds.Width - window.ClientSize.Width) < 3
                     && Math.Abs(bounds.Height - window.ClientSize.Height) < 3 && !Find(window, "PlaybackBar").IsEffectivelyVisible,
@@ -266,13 +390,10 @@ namespace MajMusic.Tests
                 window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
                 Layout(window);
                 TestAssert.True(!model.IsChartFullscreen && model.IsSongDetailsExpanded && model.SelectedMajViewDifficulty == 2
-                    && model.PositionSeconds == 62 && ReferenceEquals(host.Content, renderer) && !session.IsReleased
+                    && model.PositionSeconds == 62 && ReferenceEquals(host.Child, renderer) && !session.IsReleased
                     && BoundsIn(host, stage) == inlineDisc && original == (window.WindowState, window.ClientSize, window.Position),
                     "Escape must restore the exact inline chart, cursor and window.");
 
-                TestAssert.True(PracticeStage.GetDiscClip(435, 434, 1) == new PixelRect(0, 0, 434, 434)
-                    && PracticeStage.GetDiscClip(400, 650, .5) == new PixelRect(100, 225, 200, 200),
-                    "DPI rounding and a rotating rectangular host must keep the native aperture circular and centered.");
                 ArcMotion.SetLevel(pane, ArcMotionLevel.Full);
                 async Task WaitForAsync(Func<bool> condition)
                 {
@@ -290,7 +411,7 @@ namespace MajMusic.Tests
                 await WaitForAsync(() => renderer.LastAperture < .98);
                 Back();
                 await WaitForAsync(() => renderer.LastAperture == 1);
-                TestAssert.True(!model.IsChartFullscreen && ReferenceEquals(host.Content, renderer),
+                TestAssert.True(!model.IsChartFullscreen && ReferenceEquals(host.Child, renderer),
                     "Back during the closing iris must cancel entry without remounting the chart.");
                 Tap(window, Find(desktop, "PracticeFullscreen"));
                 await WaitForAsync(() => model.IsChartFullscreen && renderer.LastAperture == 1);
@@ -303,7 +424,7 @@ namespace MajMusic.Tests
             }
             finally
             {
-                ChartPreviewPane.CreateEmbeddedView = factory;
+                ChartPreviewPane.CreateChartSurface = factory;
             }
         }
 
@@ -320,30 +441,66 @@ namespace MajMusic.Tests
             }
         }
 
-        /// <summary>Verifies four native corner groups clear the disc and the limiting dimension is actually used.</summary>
+        /// <summary>Verifies the native corner groups overlay the centered disc and the limiting dimension is used.</summary>
         private static void AssertCornerLayout(PracticeStage stage, Rect disc)
         {
             var navigation = BoundsIn(Find(stage, "PracticeNavigation"), stage);
             var options = BoundsIn(Find(stage, "PracticeTools"), stage);
             var left = BoundsIn(Find(stage, "PracticeNotes"), stage);
-            var right = BoundsIn(Find(stage, "PracticeRightNotes"), stage);
+            var rightControl = Find(stage, "PracticeNotesRight");
+            var right = BoundsIn(rightControl, stage);
             var area = new Rect(stage.Bounds.Size);
             TestAssert.True(navigation.X < 8 && navigation.Y < 8 && options.Y < 8 && area.Right - options.Right < 8
-                && left.X < 8 && area.Bottom - left.Bottom < 8 && area.Right - right.Right < 8 && area.Bottom - right.Bottom < 8,
-                "The two tool groups and two note groups must occupy the stage corners.");
+                && left.X < 8 && area.Bottom - left.Bottom < 8,
+                "The tool groups and left note legend must occupy the stage corners.");
+            if (rightControl.IsEffectivelyVisible)
+            {
+                TestAssert.True(area.Right - right.Right < 8 && area.Bottom - right.Bottom < 8,
+                    "The inline right note legend must occupy the lower-right corner.");
+            }
             TestAssert.True(Math.Abs(disc.Width - disc.Height) <= 1 && Math.Abs(disc.Center.X - area.Center.X) <= 1
                 && Math.Abs(disc.Center.Y - area.Center.Y) <= 1 && disc.Width > 0,
                 $"The centered chart must use the available short side: {disc} in {area}.");
-            var maximum = Math.Min(area.Width, area.Height) / 2 - 4;
-            foreach (var corner in new[] { navigation, options, left, right })
+            TestAssert.True(Math.Abs(disc.Width - Math.Min(area.Width, area.Height)) <= 2,
+                $"The centered chart must use the whole available short side: {disc.Width} / {Math.Min(area.Width, area.Height)}.");
+        }
+
+        /// <summary>Checks the real rail and corner controls against the whole practice viewport in either orientation.</summary>
+        private static void AssertFullscreenPractice(PracticeStage stage)
+        {
+            var viewport = new Rect(stage.Bounds.Size);
+            var disc = BoundsIn(Find(stage, "PracticeDisc"), stage);
+            var timeline = (PracticeTimeline)Find(stage, "PracticeOverview");
+            var rail = BoundsIn(timeline, stage);
+            var current = BoundsIn(Find(stage, "PracticeCurrentTime"), stage);
+            var duration = BoundsIn(Find(stage, "PracticeDuration"), stage);
+            var notes = BoundsIn(Find(stage, "PracticeNotes"), stage);
+            var play = BoundsIn(Find(stage, "PracticePlay"), stage);
+            var diameter = Math.Min(timeline.Vertical ? rail.X : viewport.Width, timeline.Vertical ? viewport.Height : rail.Y);
+            var centerX = timeline.Vertical ? Math.Min(viewport.Center.X, rail.X - diameter / 2) : viewport.Center.X;
+            var centerY = timeline.Vertical ? viewport.Center.Y : Math.Min(viewport.Center.Y, rail.Y - diameter / 2);
+            TestAssert.True(Math.Abs(disc.Width - diameter) <= 1 && Math.Abs(disc.Height - diameter) <= 1
+                && Math.Abs(disc.Center.X - centerX) <= 1 && Math.Abs(disc.Center.Y - centerY) <= 1,
+                $"The chart must keep its maximum diameter and move from the window center only to clear the rail: {disc}, {rail} in {viewport}.");
+            if (timeline.Vertical)
             {
-                var closest = new Point(Math.Clamp(disc.Center.X, corner.X, corner.Right), Math.Clamp(disc.Center.Y, corner.Y, corner.Bottom));
-                var distance = new Vector(closest.X - disc.Center.X, closest.Y - disc.Center.Y).Length;
-                maximum = Math.Min(maximum, distance - 4);
-                TestAssert.True(distance >= disc.Width / 2 - 1,
-                    $"Neither a corner button nor the count text may cover the playfield: {corner} / {disc}.");
+                TestAssert.True(Math.Abs(current.Center.X - rail.Center.X) <= 1 && Math.Abs(duration.Center.X - rail.Center.X) <= 1
+                    && current.Bottom <= rail.Y && duration.Y >= rail.Bottom && play.Right <= rail.X,
+                    "Landscape time labels must bookend the rail on its axis and leave the play button outside it.");
             }
-            TestAssert.True(Math.Abs(disc.Width - 2 * maximum) <= 3, $"Use the largest centered disc up to layout rounding: {disc.Width} / {maximum * 2}.");
+            else
+            {
+                TestAssert.True(Math.Abs(rail.Width - viewport.Width) <= 1 && notes.Bottom <= current.Y && play.Bottom <= duration.Y
+                    && Math.Abs(notes.X - current.X) <= 1 && Math.Abs(play.Right - duration.Right) <= 1
+                    && Math.Max(current.Bottom, duration.Bottom) <= rail.Y,
+                    "Portrait captions must sit below their corner controls and above the full-width timeline.");
+            }
+            var speeds = (Grid)Find(stage, "PracticeSpeedChoices");
+            var custom = BoundsIn(Find(stage, "PracticeSpeedCustom"), stage);
+            var lockWidth = Find(stage, "PracticeLock").Bounds.Width;
+            TestAssert.True(Math.Abs(custom.Right - BoundsIn(speeds, stage).Right) <= 1 && speeds.Children.OfType<Button>()
+                .All(button => Math.Abs(button.Bounds.Width - lockWidth) <= 1 && Math.Abs(button.Bounds.Height - lockWidth) <= 1),
+                "Each speed button must match the lock button and the custom button must be flush right.");
         }
 
         /// <summary>Keeps the same rendered preview in the drawer through a pressed drag, reversal and collapse.</summary>
@@ -355,22 +512,22 @@ namespace MajMusic.Tests
         private static async Task ValidatePreviewDrawerMotionAsync(Window window, InterruptibleSongSheet sheet, DetailsWorkspace workspace,
             MainViewModel model, CancellationToken token)
         {
-            var factory = ChartPreviewPane.CreateEmbeddedView;
+            var factory = ChartPreviewPane.CreateChartSurface;
             var preview = new Border();
-            ChartPreviewPane.CreateEmbeddedView = (_, _) => preview;
+            ChartPreviewPane.CreateChartSurface = _ => preview;
             try
             {
                 var session = new DrawerPreviewSession();
                 workspace.Preview = session;
-                var entry = (ContentControl)Find(sheet, "MobileExpandDetailsButton");
-                TestAssert.Equal("歌曲详情", entry.Content as string, "The compact card must expose the named song details entry.");
+                var entry = Find(sheet, "MobileDetailDetentButton");
+                TestAssert.Equal("展开歌曲详情", Avalonia.Automation.AutomationProperties.GetName(entry), "The compact card must expose the named song details entry.");
                 Tap(window, entry);
                 await sheet.SheetUpdate.WaitAsync(token);
                 Layout(window);
                 await model.SelectMajViewDifficultyAsync(2).WaitAsync(token);
                 Layout(window);
-                var host = (ContentControl)Find(sheet, "PreviewSurface");
-                TestAssert.True(ReferenceEquals(host.Content, preview), "A resolved chart must mount its preview before the drawer moves.");
+                var host = (Decorator)Find(sheet, "PreviewSurface");
+                TestAssert.True(ReferenceEquals(host.Child, preview), "A resolved chart must mount its preview before the drawer moves.");
 
                 var document = session.Intent!;
                 var notes = ChartNoteTimeline.Create([[500, 5000, 5000], [], [], [8000], []], 90)!;
@@ -390,9 +547,8 @@ namespace MajMusic.Tests
                 var lockPoint = lockButton.TranslatePoint(new Point(lockButton.Bounds.Width / 2, lockButton.Bounds.Height / 2), window)!.Value;
                 Tap(window, lockButton);
                 TestAssert.True(model.IsPracticeLocked, "Inline practice must lock with one tap.");
-                Tap(window, Find(sheet, "CloseExpandedSongDetailsButton"));
-                window.RaiseEvent(new RoutedEventArgs(TopLevel.BackRequestedEvent));
-                TestAssert.True(model.IsPracticeLocked && sheet.IsExpanded, "Locked practice must consume sheet actions and system back.");
+                Tap(window, entry);
+                TestAssert.True(RequestSystemBack(window) && model.IsPracticeLocked && sheet.IsExpanded, "Locked practice must consume sheet actions and system back.");
                 using (var hold = window.TouchBegin(lockPoint, RawInputModifiers.None))
                 {
                     await Task.Delay(180, token);
@@ -407,43 +563,75 @@ namespace MajMusic.Tests
                 TestAssert.True(!model.IsPracticeLocked, "A continuous half-second hold must unlock without another tap.");
                 Tap(window, Find(sheet, "PracticeFullscreen"));
                 Layout(window);
-                TestAssert.True(model.IsChartFullscreen && ReferenceEquals(host.Content, preview) && !model.IsPlaying,
+                TestAssert.True(model.IsChartFullscreen && ReferenceEquals(host.Child, preview) && !model.IsPlaying,
                     "Entering practice must keep the renderer mounted and pause it.");
+                Tap(window, Find(sheet, "PracticeSpeedCustom"));
+                TestAssert.True(window.GetVisualDescendants().OfType<ChartSpeedPicker>().Any() && RequestSystemBack(window)
+                    && model.IsChartFullscreen && sheet.IsExpanded, "Back from the speed menu keeps the same fullscreen chart and drawer.");
+                while (!host.IsVisible)
+                {
+                    await Task.Delay(16, token);
+                    Layout(window);
+                }
                 var timeline = (PracticeTimeline)Find(sheet, "PracticeOverview");
+                AssertFullscreenPractice(inlineStage);
                 TestAssert.True(!timeline.Vertical && timeline.IsEffectivelyVisible, "Portrait practice uses a horizontal timeline.");
                 var width = window.Width;
                 var height = window.Height;
                 window.Width = 844;
                 window.Height = 390;
                 Layout(window);
-                TestAssert.True(timeline.Vertical && ReferenceEquals(host.Content, preview), "Rotating must preserve the chart and turn its time axis vertical.");
+                AssertFullscreenPractice(inlineStage);
+                TestAssert.True(timeline.Vertical && ReferenceEquals(host.Child, preview), "Rotating must preserve the chart and turn its time axis vertical.");
+                // Exercise a slight collision that only requires a shift, then a tighter viewport that requires a smaller disc.
+                foreach (var viewport in new[] { new Size(500, 400), new Size(410, 430) })
+                {
+                    window.Width = viewport.Width;
+                    window.Height = viewport.Height;
+                    Layout(window);
+                    AssertFullscreenPractice(inlineStage);
+                }
                 window.Width = width;
                 window.Height = height;
                 Layout(window);
-                window.RaiseEvent(new RoutedEventArgs(TopLevel.BackRequestedEvent));
+                TestAssert.True(RequestSystemBack(window), "Fullscreen must claim the platform back request.");
                 Layout(window);
-                TestAssert.True(!model.IsChartFullscreen && sheet.IsExpanded && host.IsEffectivelyVisible && ReferenceEquals(host.Content, preview),
+                TestAssert.True(!model.IsChartFullscreen && sheet.IsExpanded && host.IsEffectivelyVisible && ReferenceEquals(host.Child, preview),
                     "System back must return to the same inline difficulty.");
                 Tap(window, Find(sheet, "PracticeSettings"));
                 Layout(window);
                 var settings = window.GetVisualDescendants().OfType<ChartPracticeDialog>().Single();
                 var rows = settings.GetVisualDescendants().OfType<TKCode.Arc.Slider>().ToArray();
                 var list = settings.GetVisualDescendants().OfType<ScrollViewer>().First();
-                TestAssert.True(!host.IsVisible && rows.Length == 6 && list.Extent.Height <= list.Viewport.Height + 1,
-                    "The anchored settings must cover the native surface and show all six controls together in a tall viewport.");
+                string[] expectedSliders = ["音符流速", "触摸流速", "背景遮罩", "打击音偏移", "音效总音量", "BGM 音量",
+                    "Answer 音效", "Judge 音效", "Slide 音效", "Break 音效", "EX / 触摸长条", "Touch 音效", "Hanabi 音效", "其他音效"];
+                var labels = rows.Select(Avalonia.Automation.AutomationProperties.GetName).ToHashSet(StringComparer.Ordinal);
+                TestAssert.True(host.IsVisible && rows.Length == expectedSliders.Length && labels.SetEquals(expectedSliders)
+                    && list.Viewport.Height > 0, "The anchored settings must expose the renderer's display and audio controls above the native surface.");
+                list.ScrollToEnd();
+                Layout(window);
+                var combo = settings.GetVisualDescendants().OfType<TKCode.Arc.Checkbox>().Single();
+                var comboBounds = BoundsIn(combo, list);
+                var saveButton = settings.GetVisualDescendants().OfType<TKCode.Arc.Button>().Single(button => Equals(button.Content, "保存"));
+                TestAssert.True(comboBounds.Y >= -1 && comboBounds.Bottom <= list.Bounds.Height + 1
+                    && BoundsIn(saveButton, settings).Y >= BoundsIn(list, settings).Bottom - 1,
+                    "Scrolling must reach the final combo setting while the Save action stays outside the scrolling rows.");
                 var speed = rows.Single(row => Avalonia.Automation.AutomationProperties.GetName(row) == "音符流速");
                 var saved = model.ChartOptions.NoteSpeed;
                 speed.Value = saved + 1;
-                window.RaiseEvent(new RoutedEventArgs(TopLevel.BackRequestedEvent));
+                TestAssert.True(RequestSystemBack(window) && sheet.IsExpanded, "The settings draft owns back ahead of the drawer.");
                 Layout(window);
                 while (!host.IsVisible)
                 {
                     await Task.Delay(16, token);
                     Layout(window);
                 }
-                TestAssert.True(ReferenceEquals(host.Content, preview) && model.ChartOptions.NoteSpeed == saved, "Backing out must discard the draft and restore the same renderer after the exit motion.");
+                TestAssert.True(ReferenceEquals(host.Child, preview) && model.ChartOptions.NoteSpeed == saved, "Backing out must discard the draft and restore the same renderer after the exit motion.");
 
-                var origin = BoundsIn(preview, window);
+                var chartArea = Find(sheet, "ChartWorkspace");
+                var chartTop = BoundsIn(chartArea, window).Top;
+                var header = Find(sheet, "MobileSongHeader");
+                var headerHeight = header.Bounds.Height;
                 var handle = Find(sheet, "PART_Handle");
                 var start = handle.TranslatePoint(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2), window)!.Value;
                 using (var drag = window.TouchBegin(start, RawInputModifiers.None))
@@ -451,22 +639,24 @@ namespace MajMusic.Tests
                     window.TouchMove(drag, start + new Vector(0, 15), RawInputModifiers.None);
                     window.TouchMove(drag, start + new Vector(0, 100), RawInputModifiers.None);
                     Layout(window);
-                    TestAssert.True(ReferenceEquals(host.Content, preview) && !session.IsReleased
-                        && Math.Abs(BoundsIn(preview, window).Y - origin.Y - sheet.PanelOffset) < 2 && sheet.PanelOffset > 40,
-                        "The original preview must move with the sheet while the user holds the downward pull.");
+                    var headerGrowth = header.Bounds.Height - headerHeight;
+                    var chartTravel = BoundsIn(chartArea, window).Top - chartTop;
+                    TestAssert.True(ReferenceEquals(host.Child, preview) && !session.IsReleased && sheet.PanelOffset > 40
+                        && Math.Abs(chartTravel - sheet.PanelOffset - headerGrowth) < 2,
+                        $"The original chart viewport must travel with its drawer and revealing header: chart {chartTravel}, drawer {sheet.PanelOffset}, header {headerGrowth}.");
                     var lowered = sheet.PanelOffset;
                     window.TouchMove(drag, start + new Vector(0, 45), RawInputModifiers.None);
                     Layout(window);
-                    TestAssert.True(ReferenceEquals(host.Content, preview) && Math.Abs(sheet.PanelOffset - (lowered - 55)) < 2,
+                    TestAssert.True(ReferenceEquals(host.Child, preview) && Math.Abs(sheet.PanelOffset - (lowered - 55)) < 2,
                         "Reversing a held gesture must return the same preview toward the expanded position.");
                 }
                 Layout(window);
-                TestAssert.True(sheet.IsExpanded && ReferenceEquals(host.Content, preview),
+                TestAssert.True(sheet.IsExpanded && ReferenceEquals(host.Child, preview),
                     "Cancelling a pull must restore expanded details without replacing the preview.");
 
                 ArcMotion.SetLevel(sheet, ArcMotionLevel.Full);
                 sheet.IsExpanded = false;
-                TestAssert.True(!sheet.IsExpanded && ReferenceEquals(host.Content, preview) && !session.IsReleased,
+                TestAssert.True(!sheet.IsExpanded && ReferenceEquals(host.Child, preview) && !session.IsReleased,
                     "Committing collapse must keep the preview alive while it still occupies the moving viewport.");
                 while (!sheet.SheetUpdate.IsCompleted)
                 {
@@ -475,12 +665,12 @@ namespace MajMusic.Tests
                 }
                 await sheet.SheetUpdate.WaitAsync(token);
                 Layout(window);
-                TestAssert.True(host.Content is null && session.IsReleased && !model.IsSongDetailsExpanded,
+                TestAssert.True(host.Child is null && session.IsReleased && !model.IsSongDetailsExpanded,
                     "The compact resting point must release the offscreen preview and its session.");
             }
             finally
             {
-                ChartPreviewPane.CreateEmbeddedView = factory;
+                ChartPreviewPane.CreateChartSurface = factory;
             }
         }
 
@@ -522,8 +712,8 @@ namespace MajMusic.Tests
             var sendBounds = BoundsIn(send, composer);
             var likeBounds = BoundsIn(like, composer);
             TestAssert.True(input.Bounds.Height >= 66 && likeBounds.Bottom <= inputBounds.Y + 1 && inputBounds.Bottom <= sendBounds.Y + 1
-                && Math.Abs(inputBounds.X - sendBounds.X) < 1 && Math.Abs(inputBounds.Right - sendBounds.Right) < 1,
-                "Desktop votes, textarea and the separate bottom send action must not overlap, while input and send share the column edges.");
+                && sendBounds.X >= inputBounds.X - 1 && Math.Abs(inputBounds.Right - sendBounds.Right) < 1,
+                "Desktop votes, textarea and the separate bottom send action must not overlap, with the compact send action aligned to the writing area's trailing edge.");
             TestAssert.True(Find(root, "SongCommentsList").Bounds.Height >= 44, "The independent middle column must keep a finite comment reading area.");
         }
 
@@ -555,15 +745,7 @@ namespace MajMusic.Tests
             MainViewModel model, string output, CancellationToken token)
         {
             var original = workspace.CommentsOverride;
-            workspace.CommentsOverride = (track, account, page, _) => Task.FromResult(SocialPresentationTests.SocialWorkspace.Page(track, account, page) with
-            {
-                Total = 40,
-                Items = Enumerable.Range(0, 20).Select(index => SocialPresentationTests.SocialWorkspace.Comment(track, account) with
-                {
-                    Id = "scroll-thread-" + index,
-                    Body = "Generated discussion " + index + "\nA second generated line keeps the real comment list taller than its viewport."
-                }).ToArray()
-            });
+            workspace.CommentsOverride = LongCommentPageAsync;
             try
             {
                 await TestAssert.ExecuteAsync(model.RefreshSongSocialCommand).WaitAsync(token);
@@ -669,6 +851,51 @@ namespace MajMusic.Tests
             ValidateMobileComposerBounds(window, root, root);
         }
 
+        /// <summary>Supplies enough distinct comments to exercise the real desktop and touch scroll owners.</summary>
+        private static Task<TrackCommentPage> LongCommentPageAsync(MusicTrack track, string? account, int page, CancellationToken token) =>
+            Task.FromResult(SocialPresentationTests.SocialWorkspace.Page(track, account, page) with
+            {
+                Total = 40,
+                Items = Enumerable.Range(0, 20).Select(index => SocialPresentationTests.SocialWorkspace.Comment(track, account) with
+                {
+                    Id = "scroll-thread-" + index,
+                    Body = "Generated discussion " + index + "\nA second generated line keeps the real comment list taller than its viewport."
+                }).ToArray()
+            });
+
+        /// <summary>Ensures that a drag within scrolled comments stays with the discussion instead of moving the drawer.</summary>
+        private static async Task ValidateMobileCommentScrollAsync(Window window, Control root, InterruptibleSongSheet sheet,
+            SocialPresentationTests.SocialWorkspace workspace, MainViewModel model, CancellationToken token)
+        {
+            var original = workspace.CommentsOverride;
+            workspace.CommentsOverride = LongCommentPageAsync;
+            try
+            {
+                await TestAssert.ExecuteAsync(model.RefreshSongSocialCommand).WaitAsync(token);
+                Layout(window);
+                var list = (ListBox)Find(root, "SongCommentsList");
+                var scroll = list.GetVisualDescendants().OfType<ScrollViewer>().Single();
+                var point = list.TranslatePoint(new Point(list.Bounds.Width * .7, list.Bounds.Height / 2), window)!.Value;
+                window.MouseWheel(point, new Vector(0, -10), RawInputModifiers.None);
+                Layout(window);
+                var initial = scroll.Offset.Y;
+                TestAssert.True(initial > 0, "The comment fixture must start in the middle of a scrollable thread.");
+                using var contact = window.TouchBegin(point, RawInputModifiers.None);
+                window.TouchMove(contact, point + new Vector(0, 12), RawInputModifiers.None);
+                window.TouchMove(contact, point + new Vector(0, 50), RawInputModifiers.None);
+                Layout(window);
+                TestAssert.True(sheet.IsExpanded && sheet.PanelOffset < 1 && scroll.Offset.Y < initial,
+                    $"A downward touch inside the discussion must scroll comments while the drawer stays expanded: list {initial} -> {scroll.Offset.Y}, drawer {sheet.PanelOffset}.");
+                window.TouchEnd(contact, point + new Vector(0, 50), RawInputModifiers.None);
+            }
+            finally
+            {
+                workspace.CommentsOverride = original;
+                await TestAssert.ExecuteAsync(model.RefreshSongSocialCommand).WaitAsync(token);
+                Layout(window);
+            }
+        }
+
         /// <summary>Checks the outlined cards realized by a discussion list.</summary>
         /// <param name="list">The visible desktop or mobile discussion list.</param>
         /// <returns>The realized comment card borders.</returns>
@@ -702,15 +929,35 @@ namespace MajMusic.Tests
                     && local.X >= -1 && local.X + control.Bounds.Width <= clip.Bounds.Width + 1
                     && local.Y >= -1 && local.Y + control.Bounds.Height <= clip.Bounds.Height + 1
                     && tabLocal.Y >= -1 && tabLocal.Y + control.Bounds.Height <= tabs.Bounds.Height + 1,
-                    $"Composer {control.Name} must fit the sheet ({clip.Bounds.Height:F1}) and the tab viewport ({tabs.Bounds.Height:F1}).");
+                    $"Composer {control.Name} {control.Bounds.Size} at window {origin}, sheet {local}/{clip.Bounds.Size}, tabs {tabLocal}/{tabs.Bounds.Size} must fit all three viewports.");
             }
             var inputTop = input.TranslatePoint(default, root)!.Value.Y;
             var sendTop = send.TranslatePoint(default, root)!.Value.Y;
             TestAssert.True(Math.Abs(inputTop - sendTop) < 1 && Math.Abs(input.Bounds.Height - send.Bounds.Height) < 1,
-                "The multiline composer and send control must retain the same top and bottom edges at each viewport height.");
+                $"The empty composer and send control must align: input {inputTop:F1}/{input.Bounds.Height:F1}, send {sendTop:F1}/{send.Bounds.Height:F1}.");
             var listHeight = Find(root, "SongCommentsList").Bounds.Height;
             TestAssert.True(listHeight >= 44,
                 $"Comments must retain a scrollable reading area while replying. List: {listHeight:F1} DIP; composer: {input.Bounds.Height:F1} DIP; pane: {root.Bounds.Height:F1} DIP.");
+        }
+
+        /// <summary>Checks readable one-line fields when inspecting a second song with a long title or endpoint name.</summary>
+        /// <param name="row">The metadata container in the mobile drawer or player.</param>
+        private static void AssertMetadataFits(Control row)
+        {
+            var fields = row.GetVisualDescendants().OfType<TextBlock>()
+                .Where(label => label.IsEffectivelyVisible && (!string.IsNullOrWhiteSpace(label.Text) || label.Inlines?.Count > 0))
+                .ToArray();
+            var area = new Rect(row.Bounds.Size);
+            var previous = new List<Rect>();
+            TestAssert.True(fields.Length >= 2, "The inspected title and its audio information should both be visible.");
+            foreach (var field in fields)
+            {
+                var bounds = BoundsIn(field, row);
+                TestAssert.True(field.TextWrapping == TextWrapping.NoWrap && bounds.Width > 0 && area.Contains(bounds)
+                    && previous.All(rect => !rect.Intersects(bounds)),
+                    $"The text field '{field.Text}' at {bounds} must fit beside other metadata inside {area}.");
+                previous.Add(bounds);
+            }
         }
 
         /// <summary>Measures the actual intersection of the translated full panel and the clipped sheet viewport.</summary>
@@ -740,6 +987,15 @@ namespace MajMusic.Tests
         {
             var matches = root.GetVisualDescendants().OfType<Control>().Where(control => control.Name == name).ToArray();
             return matches.FirstOrDefault(control => control.IsEffectivelyVisible) ?? matches.Single();
+        }
+
+        private static void AssertDifficultyLabels(Control root, string name)
+        {
+            var tabs = (SongPreviewTabs)Find(root, name);
+            var labels = tabs.Items.OfType<TKCode.Arc.SegmentedOption>()
+                .Where(option => option.Value is int slot && slot > 0).Select(option => option.Label);
+            TestAssert.True(labels.SequenceEqual(["EZ", "B 7.0", "A 9.7", "EX 12.4", "M 14.0", "Re 13+", "宴"]),
+                "Both detail layouts must show each supplied level, including four-character decimals, even with all seven difficulties.");
         }
 
         private static void TapTab(Window window, Control root, string name, int slot)
@@ -784,14 +1040,15 @@ namespace MajMusic.Tests
             bitmap.Save(path, PngBitmapEncoderOptions.Default);
         }
 
-        /// <summary>Provides two populated chart slots without contacting or mounting an actual renderer.</summary>
+        /// <summary>Provides playable slots with decimal, plus, and missing levels without starting a real renderer.</summary>
         private sealed class DetailsWorkspace : SocialPresentationTests.SocialWorkspace, IChartPreviewWorkspace, IMajViewPreviewHost
         {
             public DrawerPreviewSession? Preview { get; set; }
 
             /// <inheritdoc />
             public Task<IReadOnlyList<ChartPreviewDifficulty>> GetChartPreviewDifficultiesAsync(MusicTrack track,
-                CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ChartPreviewDifficulty>>([new(2, "4"), new(5, "13+")]);
+                CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ChartPreviewDifficulty>>(
+                    [new(1, null), new(2, "7.0"), new(3, "9.7"), new(4, " 12.4 "), new(5, "14.0"), new(6, "13+"), new(7, " ")]);
 
             /// <inheritdoc />
             public Task<ChartPreviewAssets> ResolveChartPreviewAsync(MusicTrack track, bool includeVideo,

@@ -16,6 +16,7 @@ namespace MajMusic.Tests
         /// <returns>A task representing completed account-isolation and selection-preservation assertions.</returns>
         public static async Task RunAsync()
         {
+            await VerifyChangedSessionAsync();
             var workspace = new RefreshWorkspace();
             await using var view = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
             NotifyCollectionChangedEventHandler? observe = null;
@@ -28,6 +29,8 @@ namespace MajMusic.Tests
                 await view.CloudCollectionsUpdate.WaitAsync(TimeSpan.FromSeconds(3));
                 TestAssert.True(view.Playlists.Any(playlist => playlist.Id == RefreshWorkspace.CloudId),
                     "A completed collection worker must populate the signed-in account's cloud snapshot before the race.");
+                TestAssert.Equal("收藏夹已同步", view.Status, "A completed upload should briefly confirm synchronization.");
+                await WaitUntilAsync(() => !view.HasStatus, TimeSpan.FromSeconds(6));
                 view.SelectedPlaylist = view.Playlists.Single(playlist => playlist.Id == RefreshWorkspace.CloudId);
 
                 workspace.HoldNextRefresh();
@@ -75,6 +78,23 @@ namespace MajMusic.Tests
             }
         }
 
+        /// <summary>Does not request private lists when a transient login no longer matches the saved upload owner.</summary>
+        /// <returns>The private-read isolation check.</returns>
+        private static async Task VerifyChangedSessionAsync()
+        {
+            var workspace = new RefreshWorkspace();
+            await using var view = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
+            await view.InitializeAsync();
+            var endpoint = (await workspace.LoadSettingsAsync()).Endpoints.Single();
+            await workspace.LoginAsync(endpoint, "Other transient user", "fixture-only");
+            view.SelectedTrack = workspace.Track;
+            await ExecuteAsync(view, view.ToggleFavoriteCommand);
+            await WaitUntilAsync(() => workspace.Synchronizations > 0);
+            await view.CloudCollectionsUpdate.WaitAsync(TimeSpan.FromSeconds(3));
+            TestAssert.True(workspace.CloudReads == 0 && view.Playlists.All(list => !list.IsCloud),
+                "A result for the saved owner cannot initiate a private list request under a different live session.");
+        }
+
         /// <summary>Executes one user action without waiting for its independently observed cloud worker.</summary>
         /// <param name="view">The shared command owner.</param>
         /// <param name="command">The user action to execute.</param>
@@ -88,10 +108,11 @@ namespace MajMusic.Tests
 
         /// <summary>Waits for an explicit fixture condition without relying on arbitrary scheduling delays.</summary>
         /// <param name="condition">The state required before proceeding.</param>
+        /// <param name="deadline">Optional timeout for state changes that include a presentation delay.</param>
         /// <returns>A task representing the observed condition, or a bounded timeout failure.</returns>
-        private static async Task WaitUntilAsync(Func<bool> condition)
+        private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan? deadline = null)
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var timeout = new CancellationTokenSource(deadline ?? TimeSpan.FromSeconds(3));
             while (!condition())
             {
                 await Task.Delay(1, timeout.Token);

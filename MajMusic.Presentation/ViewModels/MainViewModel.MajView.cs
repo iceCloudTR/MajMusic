@@ -8,6 +8,9 @@ namespace MajMusic.Presentation.ViewModels
 {
     public sealed partial class MainViewModel
     {
+        internal global::MajMusicView.MajMusicPreviewSession? NativeChartPreview =>
+            _majViewSession as global::MajMusicView.MajMusicPreviewSession;
+        internal IMajViewPreviewSession? ActiveChartSession => _majViewSession;
         private CancellationTokenSource? _majViewOpening;
         private CancellationTokenSource? _majViewLookupCancellation;
         private Task _majViewLookup = Task.CompletedTask;
@@ -59,6 +62,9 @@ namespace MajMusic.Presentation.ViewModels
             private set => SetField(ref _canRetryMajView, value);
         }
 
+        /// <summary>Lets the playfield and timing reader capture their displayed difficulty before switching slots.</summary>
+        internal event Action<bool>? ChartDifficultyChanging;
+
         /// <summary>Chooses a real chart slot and prepares it without starting its playback.</summary>
         /// <param name="number">The one-based slot from the difficulty tabs.</param>
         /// <returns>A task representing the updated inline preview.</returns>
@@ -72,6 +78,15 @@ namespace MajMusic.Presentation.ViewModels
             if (previous == number && _majViewSession is not null && IsSongChartPreviewSelected)
             {
                 return Task.CompletedTask;
+            }
+            if (previous > 0 && previous != number)
+            {
+                if (IsSongChartPreviewSelected && IsSongDetailsExpanded)
+                {
+                    ChartDifficultyChanging?.Invoke(number > previous);
+                }
+                ResetChartSourceFocus();
+                ParkChartForNavigation();
             }
             _majViewDifficulty = number;
             if (previous != number)
@@ -95,8 +110,8 @@ namespace MajMusic.Presentation.ViewModels
         internal Task OpenDefaultMajViewAsync()
         {
             var original = SelectedTrack;
-            IsSongDetailsExpanded = true;
             IsSongChartPreviewSelected = true;
+            IsSongDetailsExpanded = true;
             return RunTrackedAsync(async () =>
             {
                 if (SelectedMajViewDifficulty > 0)
@@ -108,7 +123,7 @@ namespace MajMusic.Presentation.ViewModels
                 MajViewStatus = "正在读取难度";
                 await EnsureMajViewDifficultiesAsync();
                 if (!IsSongDetailsExpanded || !IsSongChartPreviewSelected || !SamePreviewTrack(original, SelectedTrack)
-                    || SelectedMajViewDifficulty != 0 || _isDisposing)
+                    || SelectedMajViewDifficulty != 0 || _majViewLookupCancellation is not null || _isDisposing)
                 {
                     return;
                 }
@@ -118,8 +133,8 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 else
                 {
-                    MajViewStatus = "没有可预览的难度";
                     CanRetryMajView = !_majViewDifficultiesRead && _workspace is IChartPreviewWorkspace;
+                    MajViewStatus = CanRetryMajView ? "无法读取谱面难度" : "没有可预览的难度";
                 }
             });
         }
@@ -135,6 +150,7 @@ namespace MajMusic.Presentation.ViewModels
             {
                 return _majViewLookup;
             }
+            StartPreparedNativePreview(track);
             var lookup = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _majViewLookupCancellation = lookup;
             _majViewLookup = RunTrackedAsync(async () =>
@@ -143,7 +159,9 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     try
                     {
-                        var levels = await source.GetChartPreviewDifficultiesAsync(track, lookup.Token);
+                        var drawer = _nativePreparation is { ForDrawer: true } preparation
+                            ? await preparation.Loading.WaitAsync(lookup.Token) : null;
+                        var levels = drawer?.Assets?.Difficulties ?? await source.GetChartPreviewDifficultiesAsync(track, lookup.Token);
                         lookup.Token.ThrowIfCancellationRequested();
                         _majViewDifficultiesRead = true;
                         MajViewDifficulties = levels.Where(item => item.Number is >= 1 and <= 7)
@@ -175,13 +193,16 @@ namespace MajMusic.Presentation.ViewModels
         {
             return RunTrackedAsync(async () =>
             {
-                if (_majViewOpening is { IsCancellationRequested: false } || SelectedTrack is not { } track
+                var track = SelectedTrack;
+                var starter = _usingNewChartAudio ? _draftChartMedia : null;
+                if (_majViewOpening is { IsCancellationRequested: false } || (track is null && starter is null)
                     || _workspace is not IMajViewPreviewHost host)
                 {
                     return;
                 }
                 using var opening = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
                 _majViewOpening = opening;
+                var drawer = DrawerPreviewSession;
                 IMajViewPreviewSession? session = null;
                 try
                 {
@@ -193,13 +214,27 @@ namespace MajMusic.Presentation.ViewModels
                     opening.Token.ThrowIfCancellationRequested();
                     await _returnToMusic;
                     opening.Token.ThrowIfCancellationRequested();
-                    session = await host.CreateMajViewPreviewAsync(track, ShowPreviewVideo, opening.Token);
+                    session = starter is not null && _workspace is IChartDraftWorkspace drafts
+                        ? await drafts.CreateDraftMajViewPreviewAsync(starter, starter.ChartText, opening.Token)
+                        : await TakePreparedNativePreviewAsync(opening.Token)
+                            ?? await host.CreateMajViewPreviewAsync(track!, ShowPreviewVideo, opening.Token);
+                    await PrepareOpenedChartSourceAsync(session, opening.Token);
                     opening.Token.ThrowIfCancellationRequested();
+                    if (_usingNewChartAudio && session.Assets is { } newChart)
+                    {
+                        _chartTrack = null;
+                        _chartPosition = _chartDuration = 0;
+                        ChangeSourceDifficulties(newChart.Difficulties, newChart.Difficulties[0].Number);
+                    }
                     session.FrameReceived += OnChartFrame;
                     _majViewSession = session;
                     session = null;
                     MajViewStatus = string.Empty;
                     PublishMajViewAddress();
+                    if (IsChartSourceEditing)
+                    {
+                        QueueChartSourcePreview();
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -218,6 +253,10 @@ namespace MajMusic.Presentation.ViewModels
                     if (ReferenceEquals(_majViewOpening, opening))
                     {
                         _majViewOpening = null;
+                        if (ReferenceEquals(drawer, DrawerPreviewSession) || ReferenceEquals(_majViewSession, DrawerPreviewSession))
+                        {
+                            DrawerPreviewSession = null;
+                        }
                     }
                     if (session is not null)
                     {
@@ -227,14 +266,14 @@ namespace MajMusic.Presentation.ViewModels
             });
         }
 
-        private void PublishMajViewAddress()
+        private void PublishMajViewAddress(bool refreshDraft = false)
         {
             _chartGeneration++;
-            _chartPlaying = false;
-            _resumeAfterScrub = false;
+            _chartPlaying = refreshDraft && _chartPlaying;
+            _resumeChartAfterScrub = false;
             _chartReady = false;
             _chartSeekRevision++;
-            _noteTimeline = _levelNotes.GetValueOrDefault(SelectedMajViewDifficulty);
+            _noteTimeline = IsChartSourceFocused ? null : _levelNotes.GetValueOrDefault(SelectedMajViewDifficulty);
             PublishChartIntent();
             NotifyChartOwner();
             NotifyChartAnalysis();
@@ -242,7 +281,22 @@ namespace MajMusic.Presentation.ViewModels
             {
                 Query = FormattableString.Invariant($"level={SelectedMajViewDifficulty}&direction={_majViewDirection}&g={_chartGeneration}")
             };
+            var draftRevision = _focusedChartSource?.Revision ?? _previewDraftRevision;
+            if (draftRevision > 0)
+            {
+                builder.Query += FormattableString.Invariant($"&draft={draftRevision}");
+            }
+            if (refreshDraft)
+            {
+                builder.Query += "&motion=off";
+            }
             SetField(ref _majViewAddress, builder.Uri, nameof(MajViewAddress));
+            if (NativeChartPreview is { MediaFailed: true })
+            {
+                ReportMajViewFailure(builder.Uri, "无法读取谱面或音轨，请重试");
+                return;
+            }
+            UpdateChartSourceCursor();
         }
 
         /// <summary>Closes the inline preview without changing the main music queue.</summary>
@@ -262,14 +316,30 @@ namespace MajMusic.Presentation.ViewModels
         {
             if (_majViewAddress == address)
             {
+                if (IsChartSourceFocused)
+                {
+                    ResetChartSourceFocus(reload: true, clearSelection: false);
+                    ChartSourceStatus = "聚焦预览加载失败";
+                    return;
+                }
+                if (RecoverChartSourcePreview())
+                {
+                    return;
+                }
                 _ = RunTrackedAsync(ReleaseMajViewSessionAsync);
                 MajViewStatus = message;
                 CanRetryMajView = true;
             }
         }
 
-        private void ResetMajViewTrack()
+        private void ResetMajViewTrack(MusicTrack? previous)
         {
+            ParkChartSourceEdit(previous);
+            EndChartSourceEdit();
+            _originalChartSource = null;
+            _displayedChartSourceText = null;
+            ChartSourceDocument = null;
+            ChartSourceStatus = string.Empty;
             _majViewLookupCancellation?.Cancel();
             _majViewDifficultiesRead = false;
             MajViewDifficulties = [];
@@ -282,6 +352,12 @@ namespace MajMusic.Presentation.ViewModels
 
         private void CancelMajView()
         {
+            CancelPreparedNativePreview();
+            _chartSourceVersion++;
+            _chartSourceEditWork?.Cancel();
+            _previewDraftRevision = 0;
+            ResetChartSourceFocus();
+            _displayedChartSourceText = null;
             _majViewOpening?.Cancel();
             SelectedMajViewDifficulty = 0;
             CanRetryMajView = false;
@@ -295,23 +371,26 @@ namespace MajMusic.Presentation.ViewModels
         private Task ReleaseMajViewSessionAsync()
         {
             var previous = Interlocked.Exchange(ref _majViewSession, null);
+            ResetChartSourceFocus();
             if (previous is not null)
             {
                 previous.FrameReceived -= OnChartFrame;
             }
             var leavingChart = !IsSongChartPreviewSelected || _isDisposing;
-            if (leavingChart && !_isDisposing && (_chartReady || _chartSeekRequested))
+            if (leavingChart && !_isDisposing && _chartHasResumePosition && _chartTrack is { } inspected)
             {
-                if (_chartTrack is { } inspected && _playback.Snapshot.Track is null && _playback.Queue.Current is null)
+                var snapshot = _playback.Snapshot;
+                var cursor = new PendingSong(inspected, _chartPosition, _chartDuration);
+                if (snapshot.Track is null && _playback.Queue.Current is null &&
+                    (_pendingSong is null || SamePreviewTrack(_pendingSong.Track, inspected)))
                 {
-                    _pendingSong = new(inspected, _chartPosition, _chartDuration);
+                    _pendingSong = cursor;
+                    OnPropertyChanged(nameof(MusicTransportTrack));
                 }
-                if (_chartTrack is not null && SamePreviewTrack(_chartTrack, _playback.Snapshot.Track)
-                    && _playback.Snapshot.State == PlaybackState.Paused)
+                else if (snapshot.State == PlaybackState.Paused && SamePreviewTrack(inspected, snapshot.Track))
                 {
-                    var trackId = _chartTrack!.Id;
-                    var position = TimeSpan.FromSeconds(_chartPosition);
-                    _returnToMusic = RunTransportAsync(() => _playback.SeekAsync(position, trackId, _lifetime.Token));
+                    Volatile.Write(ref _returningSong, cursor);
+                    _returnToMusic = RunTransportAsync(() => RestoreSongPositionAsync(cursor));
                 }
             }
             _chartGeneration++;
@@ -320,7 +399,7 @@ namespace MajMusic.Presentation.ViewModels
             {
                 _chartTrack = null;
                 _chartDuration = _chartPosition = 0;
-                _chartSeekRequested = false;
+                _chartHasResumePosition = false;
             }
             _noteTimeline = null;
             _waveform = null;
@@ -333,7 +412,20 @@ namespace MajMusic.Presentation.ViewModels
             return previous?.DisposeAsync().AsTask() ?? Task.CompletedTask;
         }
 
-        private static bool SamePreviewTrack(MusicTrack? first, MusicTrack? second) =>
+        /// <summary>Keeps the returning clock available to a new preview until the parked player confirms its seek.</summary>
+        private async Task RestoreSongPositionAsync(PendingSong cursor)
+        {
+            try
+            {
+                await _playback.SeekAsync(TimeSpan.FromSeconds(cursor.Position), cursor.Track.Id, _lifetime.Token);
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _returningSong, null, cursor);
+            }
+        }
+
+        internal static bool SamePreviewTrack(MusicTrack? first, MusicTrack? second) =>
             (first?.Id, first?.SourceId, first?.EndpointId, first?.Revision)
                 == (second?.Id, second?.SourceId, second?.EndpointId, second?.Revision);
     }

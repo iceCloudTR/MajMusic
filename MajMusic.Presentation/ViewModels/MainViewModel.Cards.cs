@@ -1,6 +1,7 @@
 #nullable enable
 
 using MajMusic.Core.Models;
+using MajMusic.Core.Playback;
 using System.Collections;
 
 namespace MajMusic.Presentation.ViewModels
@@ -22,6 +23,37 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets the number of materialized song presentations retained by the current catalog.</summary>
         public int MaterializedCardCount => _cards.Count;
 
+        internal CoverThumbnailCache.Lease? AcquireReadyPlayerArtwork(MusicTrack track)
+        {
+            if (_isDisposing)
+            {
+                return null;
+            }
+            if (_cards.TryGetValue((track.Id, track.SourceId, track.EndpointId), out var card) && SamePreviewTrack(card.Track, track)
+                && card.RetainArtwork() is { } ready)
+            {
+                return ready;
+            }
+            _cardCovers ??= new CoverThumbnailCache(_workspace, _lifetime.Token);
+            var inspected = SamePreviewTrack(SelectedTrack, track) && _loadedCoverIdentity == GetCoverIdentity(SelectedTrack) ? Cover : null;
+            return _cardCovers.AcquireReadyArtwork(track, inspected);
+        }
+
+        /// <summary>Shares the library's bounded thumbnail request with the visible player.</summary>
+        /// <param name="track">The song or chart that owns the transport.</param>
+        /// <param name="cancellationToken">Cancels this surface's interest when its owner changes.</param>
+        /// <returns>A lease for the cover, or null when it is unavailable.</returns>
+        internal Task<CoverThumbnailCache.Lease?> AcquirePlayerCoverAsync(MusicTrack track, CancellationToken cancellationToken)
+        {
+            if (Volatile.Read(ref _isDisposing))
+            {
+                return Task.FromResult<CoverThumbnailCache.Lease?>(null);
+            }
+
+            _cardCovers ??= new CoverThumbnailCache(_workspace, _lifetime.Token);
+            return _cardCovers.AcquireAsync(track, cancellationToken);
+        }
+
         /// <summary>Reconciles the browsed entries in one binding update while reusing unchanged card instances.</summary>
         /// <param name="page">The page whose content was actually replaced.</param>
         /// <param name="snapshot">The prepared catalog and its background-built identity index.</param>
@@ -39,6 +71,7 @@ namespace MajMusic.Presentation.ViewModels
                     if (track != card.Track)
                     {
                         card.UpdateTrack(track);
+                        ApplyCardPlayback(card, _playbackSnapshot);
                     }
                     RestoreCardDownloadProgress(card);
                 }
@@ -122,6 +155,7 @@ namespace MajMusic.Presentation.ViewModels
             RestoreCardDownloadProgress(card);
             card.IsSelected = SelectedTrack is { } selected && selected.Id == track.Id
                 && selected.SourceId == track.SourceId && selected.EndpointId == track.EndpointId;
+            ApplyCardPlayback(card, _playbackSnapshot);
             _cards.Add(key, card);
             return card;
         }
@@ -137,14 +171,53 @@ namespace MajMusic.Presentation.ViewModels
             }
         }
 
-        /// <summary>Synchronizes card highlights without loading or clearing any cover.</summary>
-        private void RefreshCardSelection()
+        /// <summary>Moves the selection outline between the two affected cards without realizing other rows.</summary>
+        /// <param name="previous">The song previously selected for inspection.</param>
+        private void RefreshCardSelection(MusicTrack? previous)
         {
-            foreach (var card in _cards.Values.ToArray())
+            var oldCard = FindMaterializedCard(previous);
+            var newCard = FindMaterializedCard(SelectedTrack);
+            if (oldCard is not null && oldCard != newCard)
             {
-                card.IsSelected = SelectedTrack is { } selected && card.Track.Id == selected.Id
-                    && card.Track.SourceId == selected.SourceId && card.Track.EndpointId == selected.EndpointId;
+                oldCard.IsSelected = false;
             }
+            if (newCard is not null)
+            {
+                newCard.IsSelected = true;
+            }
+        }
+
+        /// <summary>Looks up a live card without materializing the corresponding virtualized row.</summary>
+        /// <param name="track">The source-scoped song, if any.</param>
+        /// <returns>The existing card, or null if it has not been created.</returns>
+        private SongCardViewModel? FindMaterializedCard(MusicTrack? track)
+        {
+            return track is not null && _cards.TryGetValue((track.Id, track.SourceId, track.EndpointId), out var card) ? card : null;
+        }
+
+        /// <summary>Changes only the previous and current audio owners when playback moves.</summary>
+        /// <param name="previous">The last published audio owner.</param>
+        /// <param name="current">The new player snapshot.</param>
+        private void RefreshCardPlayback(MusicTrack? previous, PlaybackSnapshot current)
+        {
+            var oldCard = FindMaterializedCard(previous);
+            var newCard = FindMaterializedCard(current.Track);
+            if (oldCard is not null && oldCard != newCard)
+            {
+                oldCard.SetPlaybackState(PlaybackState.Empty);
+            }
+            if (newCard is not null)
+            {
+                ApplyCardPlayback(newCard, current);
+            }
+        }
+
+        /// <summary>Applies a transport state only to the matching source and revision.</summary>
+        /// <param name="card">The already realized presentation.</param>
+        /// <param name="current">The last published music player snapshot.</param>
+        private static void ApplyCardPlayback(SongCardViewModel card, PlaybackSnapshot current)
+        {
+            card.SetPlaybackState(SamePreviewTrack(card.Track, current.Track) ? current.State : PlaybackState.Empty);
         }
 
         /// <summary>Cancels thumbnail requests and waits for their media access before releasing decoded resources.</summary>

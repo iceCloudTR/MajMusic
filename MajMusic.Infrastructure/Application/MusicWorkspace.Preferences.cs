@@ -12,16 +12,17 @@ namespace MajMusic.Infrastructure.Application
         /// <inheritdoc />
         public Task<AppSettings> UpdateAudioOutputAsync(AudioOutputPreferences preferences, CancellationToken cancellationToken = default)
         {
-            return UpdatePlayerPreferencesAsync(settings => settings with { AudioOutput = preferences }, cancellationToken);
+            return UpdatePreferencesAsync(settings => settings with { AudioOutput = preferences }, cancellationToken);
         }
 
         /// <inheritdoc />
         public Task<AppSettings> UpdateChartPracticeAsync(ChartPracticeOptions options, CancellationToken cancellationToken = default)
         {
-            return UpdatePlayerPreferencesAsync(settings => settings with { ChartPractice = options.Normalize() }, cancellationToken);
+            return UpdatePreferencesAsync(settings => settings with { ChartPractice = options.Normalize() }, cancellationToken);
         }
 
-        private async Task<AppSettings> UpdatePlayerPreferencesAsync(Func<AppSettings, AppSettings> update, CancellationToken cancellationToken)
+        /// <summary>Applies one preference edit to the latest settings while holding the settings write gate.</summary>
+        private async Task<AppSettings> UpdatePreferencesAsync(Func<AppSettings, AppSettings> update, CancellationToken cancellationToken)
         {
             await _settingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -32,7 +33,7 @@ namespace MajMusic.Infrastructure.Application
                     ObjectDisposedException.ThrowIf(_disposed, this);
                     if (!_settingsLoaded)
                     {
-                        throw new InvalidOperationException("Load preferences before updating audio output.");
+                        throw new InvalidOperationException("Load preferences before saving changes.");
                     }
 
                     candidate = update(_settings);

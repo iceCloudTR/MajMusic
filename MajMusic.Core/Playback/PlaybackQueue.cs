@@ -240,7 +240,7 @@ namespace MajMusic.Core.Playback
         /// <returns>An isolated navigation snapshot.</returns>
         internal QueueState CaptureState()
         {
-            return new QueueState(_tracks, _order.ToArray(), _history.ToArray(), _position, _historyPosition, _shuffle, RepeatMode, _identity);
+            return new QueueState(_tracks, _order, _history.ToArray(), _position, _historyPosition, _shuffle, RepeatMode, _identity);
         }
 
         /// <summary>Restores navigation after a failed or canceled audio operation.</summary>
@@ -270,18 +270,19 @@ namespace MajMusic.Core.Playback
         /// <param name="currentIndex">The original index to preserve.</param>
         private void RebuildOrder(int currentIndex)
         {
-            _order = Enumerable.Range(0, _tracks.Length).ToArray();
-            if (_shuffle && _order.Length > 0)
+            var order = Enumerable.Range(0, _tracks.Length).ToArray();
+            if (_shuffle && order.Length > 0)
             {
-                (_order[0], _order[currentIndex]) = (_order[currentIndex], _order[0]);
-                for (var index = _order.Length - 1; index > 1; index--)
+                (order[0], order[currentIndex]) = (order[currentIndex], order[0]);
+                for (var index = order.Length - 1; index > 1; index--)
                 {
                     var other = _random.Next(1, index + 1);
-                    (_order[index], _order[other]) = (_order[other], _order[index]);
+                    (order[index], order[other]) = (order[other], order[index]);
                 }
             }
 
-            _position = currentIndex < 0 ? -1 : Array.IndexOf(_order, currentIndex);
+            _order = order;
+            _position = _shuffle && order.Length > 0 ? 0 : currentIndex;
         }
 
         /// <summary>Appends a visit and bounds retained history.</summary>
@@ -310,7 +311,7 @@ namespace MajMusic.Core.Playback
 
         /// <summary>Contains an isolated snapshot used by the owning playback service.</summary>
         /// <param name="Tracks">The immutable original entry array.</param>
-        /// <param name="Order">The copied order.</param>
+        /// <param name="Order">The play order, shared until shuffle or extension publishes a new array.</param>
         /// <param name="History">The copied history.</param>
         /// <param name="Position">The current order position.</param>
         /// <param name="HistoryPosition">The current history position.</param>

@@ -17,7 +17,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets the action adding a visible source draft.</summary>
         public AsyncCommand AddEndpointCardCommand { get; private set; } = null!;
         /// <summary>Gets whether the workspace supports account-specific cloud-collection preferences.</summary>
-        internal bool CanConfigureCloudCollections => _workspace is ICloudCollectionWorkspace;
+        internal bool CanConfigureCloudCollections => _workspace is ICloudCollectionWorkspace && !Volatile.Read(ref _isDisposing);
 
         /// <summary>Saves one captured account's cloud-collection permission without changing other editor or session state.</summary>
         /// <param name="endpoint">The source identity captured when the checkbox changed.</param>
@@ -185,12 +185,16 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing the saved account preferences.</returns>
         internal async Task SaveCardAccountAsync(EndpointCardViewModel card)
         {
+            var username = card.Username.Trim();
+            var password = card.Password;
+            var remember = card.RememberPassword;
+            var automatic = card.AutoLogin;
             try
             {
                 var endpoint = await SaveEndpointCardCoreAsync(card);
                 var accounts = _accountPreferences ?? throw new NotSupportedException("当前宿主不支持保存账号。");
-                var updated = await accounts.SaveAccountAsync(endpoint, card.Username.Trim(),
-                    string.IsNullOrEmpty(card.Password) ? null : card.Password, card.RememberPassword, card.AutoLogin, _lifetime.Token);
+                var updated = await accounts.SaveAccountAsync(endpoint, username,
+                    string.IsNullOrEmpty(password) ? null : password, remember, automatic, _lifetime.Token);
                 card.UpdateProfile(new EndpointProfile(updated, null), forceAccount: true);
                 await ReloadEndpointCardsAsync(card.Id, true);
             }
@@ -207,11 +211,14 @@ namespace MajMusic.Presentation.ViewModels
         {
             var password = card.Password;
             var username = card.Username.Trim();
+            var remember = card.RememberPassword;
+            var automatic = card.AutoLogin;
+            var selectedAccountId = card.SelectedAccount?.AccountId;
             try
             {
                 var endpoint = await SaveEndpointCardCoreAsync(card);
                 var online = _onlineWorkspace ?? throw new NotSupportedException("当前宿主不支持登录账号。");
-                if (string.IsNullOrEmpty(password) && _accountPreferences is not null && card.SelectedAccount?.AccountId is { } accountId)
+                if (string.IsNullOrEmpty(password) && _accountPreferences is not null && selectedAccountId is { } accountId)
                 {
                     if (endpoint.SelectedAccountId != accountId)
                     {
@@ -228,7 +235,7 @@ namespace MajMusic.Presentation.ViewModels
                 if (_accountPreferences is not null)
                 {
                     endpoint = await _accountPreferences.SaveAccountAsync(endpoint, username,
-                        string.IsNullOrEmpty(password) ? null : password, card.RememberPassword, card.AutoLogin, _lifetime.Token);
+                        string.IsNullOrEmpty(password) ? null : password, remember, automatic, _lifetime.Token);
                     card.UpdateProfile(new EndpointProfile(endpoint, null), forceAccount: true);
                 }
             }
@@ -250,18 +257,19 @@ namespace MajMusic.Presentation.ViewModels
                 return;
             }
 
-            var updated = await _accountPreferences.SelectAccountAsync(endpoint, option.AccountId, _lifetime.Token);
-            card.UpdateProfile(new EndpointProfile(updated, null), forceAccount: true);
             try
             {
-                if (option.AccountId is null && _onlineWorkspace is not null)
-                {
-                    await _onlineWorkspace.UseGuestAsync(updated, _lifetime.Token);
-                }
-                else if (OnlineEnabled && option.Account is { AutoLogin: true } && option.AccountId is { } accountId)
+                var updated = await _accountPreferences.SelectAccountAsync(endpoint, option.AccountId, _lifetime.Token);
+                card.UpdateProfile(new EndpointProfile(updated, null), forceAccount: true);
+                if (OnlineEnabled && option.Account is { AutoLogin: true } && option.AccountId is { } accountId)
                 {
                     await _accountPreferences.LoginSavedAccountAsync(updated, accountId, _lifetime.Token);
                 }
+            }
+            catch
+            {
+                card.UpdateProfile(new EndpointProfile(card.Configuration ?? endpoint, null), forceAccount: true);
+                throw;
             }
             finally
             {
@@ -274,12 +282,12 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing credential removal and source refresh.</returns>
         internal async Task RemoveCardAccountAsync(EndpointCardViewModel card)
         {
-            if (card.Configuration is not { } endpoint || card.SelectedAccount?.AccountId is not { } accountId || _accountPreferences is null)
+            if (card.Configuration is not { } endpoint || endpoint.Accounts.FirstOrDefault() is not { } saved || _accountPreferences is null)
             {
                 return;
             }
 
-            var updated = await _accountPreferences.RemoveAccountAsync(endpoint, accountId, _lifetime.Token);
+            var updated = await _accountPreferences.RemoveAccountAsync(endpoint, saved.Id, _lifetime.Token);
             card.UpdateProfile(new EndpointProfile(updated, null), forceAccount: true);
             await ReloadEndpointCardsAsync(card.Id, true);
         }
@@ -295,7 +303,7 @@ namespace MajMusic.Presentation.ViewModels
             try
             {
                 var selected = SelectedEndpointProfile?.Configuration.Id;
-                _settings = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+                _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
                 if (accountChanged)
                 {
                     ClearAccountSnapshots(endpointId);

@@ -227,41 +227,15 @@ namespace MajMusic.Presentation.Storage
                 throw new InvalidDataException("The original audio document is empty.");
             }
 
-            var title = folderName;
-            var artist = string.Empty;
-            string? hash = null;
+            MaidataHeader? header = null;
             var chart = files.FirstOrDefault(file => file.Name.Equals("maidata.txt", StringComparison.OrdinalIgnoreCase));
             if (chart is not null)
             {
                 await using var input = await chart.OpenReadAsync().ConfigureAwait(false);
                 using var bytes = new MemoryStream();
                 await CopyBoundedAsync(input, bytes, 16L * 1024 * 1024, token).ConfigureAwait(false);
-                hash = Convert.ToBase64String(MD5.HashData(bytes.GetBuffer().AsSpan(0, (int)bytes.Length)));
                 bytes.Position = 0;
-                using var reader = new StreamReader(bytes, new UTF8Encoding(false, true), true);
-                while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { } line)
-                {
-                    var separator = line.IndexOf('=');
-                    if (separator < 0)
-                    {
-                        continue;
-                    }
-
-                    var key = line[..separator].Trim();
-                    var value = line[(separator + 1)..].Trim();
-                    if (key.StartsWith("&inote_", StringComparison.OrdinalIgnoreCase))
-                    {
-                        break;
-                    }
-                    if (key.Equals("&title", StringComparison.OrdinalIgnoreCase) && value.Length > 0)
-                    {
-                        title = value;
-                    }
-                    else if (key.Equals("&artist", StringComparison.OrdinalIgnoreCase))
-                    {
-                        artist = value;
-                    }
-                }
+                header = await MaidataHeader.ReadAsync(bytes, token).ConfigureAwait(false);
             }
 
             var cover = Find(files, "bg", [".png", ".jpg", ".jpeg"]);
@@ -271,9 +245,10 @@ namespace MajMusic.Presentation.Storage
             return new MusicTrack
             {
                 Id = "local-document:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(reference))),
-                Title = title,
-                Artist = artist,
-                MajChartHash = hash,
+                Title = header is { Title.Length: > 0 } ? header.Title : folderName,
+                Artist = header?.Artist ?? string.Empty,
+                Designer = header?.Designer ?? string.Empty,
+                MajChartHash = header?.Hash,
                 SourceId = "local/document",
                 Revision = properties.Size + ":" + properties.DateModified?.UtcTicks,
                 Audio = new MediaResource { LocalPath = reference, Length = properties.Size is { } size && size <= long.MaxValue ? (long)size : null },

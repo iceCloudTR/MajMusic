@@ -461,22 +461,26 @@ namespace MajMusic.Infrastructure.Network
         {
             var id = GetText(metadata, "id");
             var routeId = EscapeIdentifier(id);
+            var hash = GetText(metadata, "hash");
             return new MusicTrack
             {
                 Id = $"majnet:{Uri.EscapeDataString(serverId)}:{Uri.EscapeDataString(_endpoint.Id)}:{routeId}",
                 Title = GetText(metadata, "title"),
                 Artist = GetText(metadata, "artist"),
+                Designer = GetText(metadata, "designer"),
+                Uploader = GetText(metadata, "uploader"),
                 Description = GetText(metadata, "description"),
                 Tags = GetStrings(metadata, "tags").Concat(GetStrings(metadata, "publicTags")).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                 SourceId = serverId,
                 EndpointId = _endpoint.Id,
                 SourceName = _endpoint.Name,
                 RemoteId = id,
-                Revision = GetText(metadata, "hash"),
+                Revision = hash,
+                MajChartHash = hash.Length == 0 ? null : hash,
                 Duration = ReadDuration(metadata),
                 AudioInfo = metadata.TryGetProperty("audioInfo", out var info) ? ReadAudioInfo(info, null) : ReadAudioInfo(metadata, null),
-                Audio = new MediaResource { RemoteUri = new Uri(_apiRoot, $"maichart/{routeId}/track"), CacheVersion = GetText(metadata, "hash") },
-                Cover = new MediaResource { RemoteUri = new Uri(_apiRoot, $"maichart/{routeId}/image"), CacheVersion = GetText(metadata, "hash") }
+                Audio = new MediaResource { RemoteUri = new Uri(_apiRoot, $"maichart/{routeId}/track"), CacheVersion = hash },
+                Cover = new MediaResource { RemoteUri = new Uri(_apiRoot, $"maichart/{routeId}/image"), CacheVersion = hash }
             };
         }
 

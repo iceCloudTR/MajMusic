@@ -94,8 +94,9 @@ namespace MajMusic.Tests
                 TestAssert.Equal(audio, result.Tracks[0].Audio.LocalPath, "The workspace does not replace the original audio path");
                 TestAssert.Equal(audio, await workspace.ResolveAudioAsync(result.Tracks[0], false), "Playback resolves the original reference directly");
                 TestAssert.True(!Directory.Exists(Path.Combine(data, "Library")), "Read-only indexing creates no managed library copies");
-                await File.WriteAllTextAsync(metadata, "&title=Updated text title\n&artist=Updated artist\n");
+                await File.WriteAllTextAsync(metadata, "&title=Updated text title\n&artist=Updated artist\n&des=Updated chart team\n");
                 var updated = await workspace.IndexDirectoryAsync(source);
+                TestAssert.Equal(id, (await workspace.SearchAsync("designer:Updated chart team")).Single().Id, "Rescanning makes local chart credits searchable.");
                 TestAssert.Equal(id, updated.Tracks[0].Id, "Metadata updates do not change the original-path identity");
                 TestAssert.Equal(1, (await workspace.SearchAsync(null)).Count, "Repeated indexing updates instead of duplicating songs");
                 TestAssert.Equal("Updated text title", (await workspace.SearchAsync(null))[0].Title, "Updated text titles replace the indexed metadata");
@@ -189,6 +190,8 @@ namespace MajMusic.Tests
                 TestAssert.True(stale.Audio.Sha256 is null, "Initial list entries are lazy metadata descriptors");
                 downloaded = await workspace.ResolveAudioAsync(stale, true);
                 var cover = await workspace.ResolveCoverAsync(stale);
+                TestAssert.Equal(stale.Id, (await workspace.SearchAsync("uploader:Publisher")).Single().Id, "Resolving sparse audio details retains the list uploader.");
+                TestAssert.Equal(stale.Id, (await workspace.SearchAsync("tag:Public tag")).Single().Id, "Public tags survive resolving and saving media details.");
                 TestAssert.True(File.Exists(downloaded) && File.Exists(cover), "Explicit resolution publishes audio and cover files");
                 workspace.SetOnlineEnabled(false);
                 var requests = handler.RequestCount;
@@ -376,7 +379,8 @@ namespace MajMusic.Tests
                         await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
                     }
 
-                    return Json(new[] { new { id = "music-1", title = "Fixture music", artist = "Fixture artist", hash = Revision } });
+                    return Json(new[] { new { id = "music-1", title = "Fixture music", artist = "Fixture artist", hash = Revision,
+                        designer = "Chart team", uploader = "Publisher", publicTags = new[] { "Public tag" } } });
                 }
 
                 if (path == "/api/maichart/music-1/info")

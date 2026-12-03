@@ -117,9 +117,13 @@ namespace MajMusic.Core.Playback
                                 if (Queue.Current is not null)
                                 {
                                     RestoreCommittedQueue();
+                                    _stateOverride = request.Baseline with { State = PlaybackState.Stopped, Track = _loadedTrack, Position = TimeSpan.Zero, Error = null };
                                 }
-
-                                _stateOverride = request.Baseline with { State = PlaybackState.Stopped, Track = _loadedTrack, Position = TimeSpan.Zero, Error = null };
+                                else
+                                {
+                                    Volatile.Write(ref _loadedTrack, null);
+                                    _stateOverride = new PlaybackSnapshot { State = PlaybackState.Stopped };
+                                }
                             }
                             else
                             {

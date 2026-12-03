@@ -51,11 +51,9 @@ namespace MajMusic.Presentation.Views
             var menu = Surface("歌曲操作");
             menu.Items.Add(Action("播放", owner, () => owner.PlayTrackFromMenuAsync(track), () => owner.CanPlay, ArcIcons.Play));
             var add = new MenuEntry { Header = "加入歌单", Icon = LocalIcon(ArcIcons.Plus) };
-            foreach (var playlist in owner.Playlists.Where(owner.CanEditPlaylistForMenu))
+            foreach (var entry in PlaylistDestinations(owner, track))
             {
-                var captured = playlist;
-                add.Items.Add(Action(MusicSelectLabels.Playlist(captured) ?? captured.Name, owner, () => owner.AddTrackToPlaylistFromMenuAsync(track, captured),
-                    () => owner.CanEditPlaylistForMenu(captured)));
+                add.Items.Add(entry);
             }
 
             add.IsEnabled = add.Items.Count > 0;
@@ -95,6 +93,55 @@ namespace MajMusic.Presentation.Views
             }
 
             Open(target, menu, position);
+        }
+
+        /// <summary>Opens writable destinations directly from the inspected song, including removal from its current list.</summary>
+        internal static void OpenSongPlaylists(Control target, MainViewModel owner, MusicTrack track)
+        {
+            var menu = Surface("加入歌单");
+            foreach (var entry in PlaylistDestinations(owner, track))
+            {
+                menu.Items.Add(entry);
+            }
+            if (menu.Items.Count == 0)
+            {
+                var create = new MenuEntry { Header = "去创建歌单", Icon = LocalIcon(ArcIcons.Plus) };
+                create.Click += (_, _) =>
+                {
+                    if (target.FindAncestorOfType<MobileMusicView>() is { } mobile)
+                    {
+                        mobile.SelectedSectionIndex = 1;
+                    }
+                };
+                menu.Items.Add(create);
+            }
+            if (owner.BrowsedPlaylistForMenu is { } current && owner.CanRemoveTrackForMenu(track, current))
+            {
+                var remove = Action("从当前歌单移除", owner, () => owner.RemoveTrackFromPlaylistFromMenuAsync(track, current),
+                    () => owner.CanRemoveTrackForMenu(track, current), ArcIcons.Minus);
+                remove.HasSeparatorBefore = true;
+                menu.Items.Add(remove);
+            }
+            Open(target, menu, null);
+        }
+
+        /// <summary>Builds fresh menu entries bound to the captured track and each editable playlist.</summary>
+        private static IEnumerable<MenuEntry> PlaylistDestinations(MainViewModel owner, MusicTrack track)
+        {
+            foreach (var playlist in owner.Playlists.Where(owner.CanEditPlaylistForMenu))
+            {
+                yield return Action(MusicSelectLabels.Playlist(playlist) ?? playlist.Name, owner,
+                    () => owner.AddTrackToPlaylistFromMenuAsync(track, playlist), () => owner.CanEditPlaylistForMenu(playlist));
+            }
+        }
+
+        /// <summary>Offers queue ordering and repeat actions through the compact mobile menu.</summary>
+        internal static void OpenPlaybackModes(Control target, MainViewModel owner, Geometry shuffle, Geometry repeat)
+        {
+            var menu = Surface("播放方式");
+            menu.Items.Add(new MenuEntry { Header = owner.IsShuffle ? "关闭随机播放" : "开启随机播放", Icon = LocalIcon(shuffle), Command = owner.ToggleShuffleCommand });
+            menu.Items.Add(new MenuEntry { Header = owner.IsRepeating ? $"循环 · {owner.RepeatModeText}" : "循环 · 关闭", Icon = LocalIcon(repeat), Command = owner.CycleRepeatModeCommand });
+            Open(target, menu, null);
         }
 
         /// <summary>Opens list-management actions for the row underneath the request rather than the previous selection.</summary>

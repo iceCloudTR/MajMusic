@@ -8,6 +8,9 @@ namespace MajMusic.Infrastructure.Application
     /// <summary>Resolves only media owned by Music while preserving explicit local imports.</summary>
     public sealed partial class MusicWorkspace : ILocalTrackMediaResolver
     {
+        /// <summary>Identifies an empty response previously recorded as a completed audio download.</summary>
+        private const string EmptyAudioHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
         /// <summary>Bounds concurrent cache validation independently of network and transport commands.</summary>
         private readonly SemaphoreSlim _localMediaLookups = new(4, 4);
 
@@ -43,10 +46,18 @@ namespace MajMusic.Infrastructure.Application
                     {
                         return await FilterOwnedTrackAsync(track, cancellationToken).ConfigureAwait(false);
                     }
+                    var locatedAudio = safe.Audio == original.Audio ? audio : safe.Audio;
+                    if (current.RemoteId is not null && current.LocalMediaSavedAt is not null
+                        && string.Equals(locatedAudio.Sha256, EmptyAudioHash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Re-read the source descriptor on retry instead of enforcing a digest learned from an empty download.
+                        locatedAudio = locatedAudio with { LocalPath = null, ManagedStorageRoot = null, Sha256 = null, Length = null };
+                    }
                     var located = safe with
                     {
-                        Audio = safe.Audio == original.Audio ? audio : safe.Audio,
+                        Audio = locatedAudio,
                         Cover = safe.Cover == original.Cover ? cover : safe.Cover,
+                        LocalMediaSavedAt = locatedAudio.LocalPath is null ? null : safe.LocalMediaSavedAt
                     };
                     if (located != current)
                     {

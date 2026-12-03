@@ -7,6 +7,10 @@ namespace MajMusic.Core.Abstractions
     /// <summary>Loads chart files on demand without coupling the library to a particular renderer.</summary>
     public interface IChartPreviewWorkspace
     {
+        /// <summary>Reads a local or already downloaded score without resolving its audio, video or online source.</summary>
+        Task<CachedChartSource?> TryReadCachedChartSourceAsync(MusicTrack track, CancellationToken cancellationToken = default)
+            => Task.FromResult<CachedChartSource?>(null);
+
         /// <summary>Reads the selected song's actual populated difficulty slots without loading its media or renderer.</summary>
         /// <param name="track">The selected local or source-owned song.</param>
         /// <param name="cancellationToken">Cancels chart retrieval or parsing.</param>

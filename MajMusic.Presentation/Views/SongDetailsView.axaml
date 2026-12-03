@@ -3,35 +3,114 @@
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:vm="using:MajMusic.Presentation.ViewModels"
              xmlns:views="using:MajMusic.Presentation.Views"
+             xmlns:theme="using:MajMusic.Presentation.Theme"
              x:Class="MajMusic.Presentation.Views.SongDetailsView"
              x:Name="DetailsRoot" x:DataType="vm:MainViewModel">
     <UserControl.Styles>
+        <Style Selector="Grid#SongDetailsTabs">
+            <Setter Property="Margin" Value="8,0,8,8" /><Setter Property="RowSpacing" Value="6" />
+        </Style>
+        <Style Selector="Grid#SongDetailsTabs.practiceFull">
+            <Setter Property="Margin" Value="0" /><Setter Property="RowSpacing" Value="0" />
+        </Style>
+        <Style Selector="Border#ChartPreviewHost"><Setter Property="CornerRadius" Value="12" /></Style>
+        <Style Selector="Grid#SongDetailsTabs.practiceFull Border#ChartPreviewHost"><Setter Property="CornerRadius" Value="0" /></Style>
+        <Style Selector="GridSplitter#MobileSourceDivider">
+            <Setter Property="Cursor" Value="SizeNorthSouth" />
+            <Setter Property="Margin" Value="0,-10" />
+        </Style>
+        <Style Selector="GridSplitter#MobileSourceDivider.sideBySide">
+            <Setter Property="Cursor" Value="SizeWestEast" />
+            <Setter Property="Margin" Value="-10,0" />
+        </Style>
+        <Style Selector="GridSplitter#MobileSourceDivider /template/ Border#GripInk">
+            <Setter Property="Width" Value="34" /><Setter Property="Height" Value="4" />
+            <Setter Property="Background" Value="{DynamicResource MusicMutedBrush}" />
+        </Style>
+        <Style Selector="GridSplitter#MobileSourceDivider.sideBySide /template/ Border#GripInk">
+            <Setter Property="Width" Value="4" /><Setter Property="Height" Value="34" />
+        </Style>
+        <Style Selector="GridSplitter#MobileSourceDivider:pointerover /template/ Border#GripInk, GridSplitter#MobileSourceDivider:focus-visible /template/ Border#GripInk">
+            <Setter Property="Background" Value="{DynamicResource MusicAccentBrush}" />
+        </Style>
         <Style Selector="TextBlock.detailMuted">
             <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
             <Setter Property="FontSize" Value="12" />
         </Style>
-        <Style Selector="arc|Button.detailAction">
-            <Setter Property="MinHeight" Value="44" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="10,6" />
+        <Style Selector="arc|Button.sheetIcon">
+            <Setter Property="Height" Value="44" />
+            <Setter Property="MinWidth" Value="44" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="LabelSwapMode" Value="None" />
         </Style>
-        <Style Selector="arc|Button.liked">
+        <Style Selector="arc|Button#SongLikeButton.primary">
+            <Setter Property="AutomationProperties.Name" Value="取消点赞" />
+            <Setter Property="ToolTip.Tip" Value="取消点赞" />
+        </Style>
+        <Style Selector="arc|Button#SongLikeButton:not(.primary)">
+            <Setter Property="AutomationProperties.Name" Value="点赞" />
+            <Setter Property="ToolTip.Tip" Value="点赞" />
+        </Style>
+        <Style Selector="arc|Button.icon:not(:disabled), arc|Button#SongLikeButton:not(.primary):not(:disabled)">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+        </Style>
+        <Style Selector="arc|Button.icon:pointerover, arc|Button#SongLikeButton:pointerover">
+            <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+        </Style>
+        <Style Selector="arc|Button#MobileSourceToggle">
+            <Setter Property="AutomationProperties.Name" Value="显示谱面时序" />
+            <Setter Property="ToolTip.Tip" Value="显示谱面时序" />
+        </Style>
+        <Style Selector="arc|Button#MobileSourceToggle.active">
+            <Setter Property="Background" Value="{DynamicResource MusicSelectionBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource MusicAccentBrush}" />
+            <Setter Property="AutomationProperties.Name" Value="收起谱面时序" />
+            <Setter Property="ToolTip.Tip" Value="收起谱面时序" />
         </Style>
         <Style Selector="TextBox.commentComposer:focus /template/ Border#PART_BorderElement">
             <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="Grid.commentInputRow">
-            <Setter Property="Height" Value="66" />
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="MaxHeight" Value="78" />
         </Style>
         <Style Selector="views|SongDetailsView.compactComposer Grid.commentInputRow">
-            <Setter Property="Height" Value="44" />
+            <Setter Property="MaxHeight" Value="44" />
+        </Style>
+        <Style Selector="Grid#SongCommentsLayout">
+            <Setter Property="RowSpacing" Value="4" />
+        </Style>
+        <Style Selector="views|SongDetailsView.compactComposer Grid#SongCommentsLayout">
+            <Setter Property="RowSpacing" Value="2" />
+        </Style>
+        <Style Selector="views|SongDetailsView.compactComposer Grid.commentReplyHeader, Panel.inlineReplyCancel">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="views|SongDetailsView.compactComposer Panel.inlineReplyCancel">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="TextBox.commentComposer">
+            <Setter Property="PlaceholderText" Value="写下评论" />
+        </Style>
+        <Style Selector="views|SongDetailsView.compactComposer TextBox.commentComposer.replying">
+            <Setter Property="PlaceholderText" Value="{Binding ReplyingToText}" />
         </Style>
     </UserControl.Styles>
-    <Grid x:Name="SongDetailsTabs" RowDefinitions="Auto,*" RowSpacing="6" Margin="8,0,8,8">
-        <views:SongPreviewTabs IsVisible="{Binding !IsChartFullscreen}" x:Name="SongPreviewSegments" ShowOverview="True" />
-        <Grid Grid.Row="1" ClipToBounds="True">
+    <Grid x:Name="SongDetailsTabs" RowDefinitions="Auto,*" Classes.practiceFull="{Binding IsChartFullscreen}">
+        <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsChartFullscreen}">
+            <views:SongPreviewTabs x:Name="SongPreviewSegments" ShowOverview="True" />
+            <theme:DetailPaneTransition x:Name="MobileSourceActionMotion" Grid.Column="1" Width="44" Height="44"
+                                        Margin="4,0,0,0" VerticalAlignment="Center" IsVisible="False">
+                <arc:Button x:Name="MobileSourceToggle" Classes="icon sheetIcon" Classes.active="{Binding #DetailsRoot.IsChartSourceOpen}"
+                            Width="44" FontSize="12" Padding="2,0" Content="时序" Click="OnSourceToggle" IsVisible="False" />
+            </theme:DetailPaneTransition>
+        </Grid>
+        <theme:DetailPaneTransition x:Name="MobileDetailsPaneMotion" Grid.Row="1">
+          <Grid ClipToBounds="True">
             <ScrollViewer x:Name="SongOverviewPane" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="16" Margin="0,12,0,8">
                     <TextBlock Text="{Binding SelectedTrack.Description}" TextWrapping="Wrap" FontSize="13" />
@@ -39,8 +118,8 @@
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="x:String">
-                                <Border Background="{DynamicResource MusicRaisedBrush}" CornerRadius="8" Padding="9,5" Margin="0,0,7,7">
-                                    <TextBlock Text="{Binding .}" FontSize="12" />
+                                <Border Background="{DynamicResource MusicWellBrush}" BorderBrush="{DynamicResource MusicHairlineBrush}" BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,0,7,7">
+                                    <TextBlock Text="{Binding .}" FontSize="12" Foreground="{DynamicResource MusicTextBrush}" />
                                 </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -51,41 +130,69 @@
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
-            <Grid x:Name="SongCommentsLayout" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="4" IsVisible="False">
+            <Grid x:Name="SongCommentsLayout" RowDefinitions="Auto,Auto,*,Auto,Auto" IsVisible="False">
                 <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
-                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding SongCommentCountText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="加载中" Classes="detailMuted" IsVisible="{Binding IsSongSocialLoading}" />
-                    </StackPanel>
-                    <arc:Button x:Name="SongLikeButton" Grid.Column="1" Classes="detailAction" Classes.liked="{Binding IsSongLiked}" Command="{Binding ToggleSongLikeCommand}" IsEnabled="{Binding CanLikeSong}" AutomationProperties.Name="点赞">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock Text="赞" IsVisible="{Binding !IsSongLiked}" />
-                            <TextBlock Text="已赞" IsVisible="{Binding IsSongLiked}" Foreground="{DynamicResource MusicAccentBrush}" />
-                            <TextBlock Text="{Binding SongLikeText}" />
+                    <Panel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding SongCommentCountText}" IsVisible="{Binding !IsSongSocialLoading}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="正在加载评论" Classes="detailMuted" IsVisible="{Binding IsSongSocialLoading}" TextTrimming="CharacterEllipsis" />
+                    </Panel>
+                    <arc:Button x:Name="SongLikeButton" Grid.Column="1" Classes="sheetIcon" Classes.primary="{Binding IsSongLiked}" Command="{Binding ToggleSongLikeCommand}" IsEnabled="{Binding CanLikeSong}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ThumbsUp}" Size="18" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding SongLikeText}" MaxWidth="62" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </StackPanel>
                     </arc:Button>
-                    <arc:Button Grid.Column="2" Classes="icon" Width="44" Height="44" Content="↻" FontSize="19" Command="{Binding RefreshSongSocialCommand}" ToolTip.Tip="刷新评论" AutomationProperties.Name="刷新评论" />
-                    <arc:Button x:Name="LoadMoreSongCommentsButton" Grid.Column="3" Classes="icon" Width="44" Height="44" Content="⋯" FontSize="20" Command="{Binding LoadMoreSongCommentsCommand}" IsVisible="{Binding HasMoreSongComments}" ToolTip.Tip="加载更多评论" AutomationProperties.Name="加载更多评论" />
+                    <arc:Button Grid.Column="2" Classes="icon sheetIcon" Width="44" Command="{Binding RefreshSongSocialCommand}" ToolTip.Tip="刷新评论" AutomationProperties.Name="刷新评论">
+                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.RotateCw}" Size="18" />
+                    </arc:Button>
+                    <arc:Button x:Name="LoadMoreSongCommentsButton" Grid.Column="3" Classes="icon sheetIcon" Width="44" Command="{Binding LoadMoreSongCommentsCommand}" IsVisible="{Binding HasMoreSongComments}" ToolTip.Tip="加载更多评论" AutomationProperties.Name="加载更多评论">
+                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Ellipsis}" Size="18" />
+                    </arc:Button>
                 </Grid>
                 <TextBlock x:Name="SongCommentsStatus" Grid.Row="1" Text="{Binding SongSocialStatus}" IsVisible="{Binding HasSongSocialStatus}" Classes="detailMuted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SongSocialStatus}" />
                 <ListBox x:Name="SongCommentsList" Classes="songComments" Grid.Row="2" ItemsSource="{Binding SongComments}" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vm:SongCommentItemViewModel"><views:SongCommentRow /></DataTemplate>
+                            <DataTemplate x:DataType="vm:SongCommentItemViewModel"><views:SongCommentRow Classes="mobileActions" /></DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <Grid Grid.Row="3" ColumnDefinitions="*,44" ColumnSpacing="8" IsVisible="{Binding HasSongReplyTarget}">
-                    <TextBlock Text="{Binding ReplyingToText}" Classes="detailMuted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <arc:Button Grid.Column="1" Classes="icon" Width="44" Height="44" Content="×" Command="{Binding CancelSongReplyCommand}" ToolTip.Tip="取消回复" AutomationProperties.Name="取消回复" />
+                <Grid Grid.Row="3" Classes="commentReplyHeader">
+                    <Grid ColumnDefinitions="*,44" ColumnSpacing="8" IsVisible="{Binding HasSongReplyTarget}">
+                        <TextBlock Text="{Binding ReplyingToText}" Classes="detailMuted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <arc:Button Grid.Column="1" Classes="icon sheetIcon" Width="44" Command="{Binding CancelSongReplyCommand}" ToolTip.Tip="取消回复" AutomationProperties.Name="取消回复">
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}" Size="18" />
+                        </arc:Button>
+                    </Grid>
                 </Grid>
-                <Grid Grid.Row="4" Classes="commentInputRow" ColumnDefinitions="*,64" ColumnSpacing="8" IsVisible="{Binding CanComposeSongComment}">
-                    <TextBox x:Name="SongCommentInput" Classes="commentComposer" Text="{Binding SongCommentDraft, Mode=TwoWay}" PlaceholderText="写下评论" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="10000" Padding="12,10" CornerRadius="10" VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{DynamicResource MusicRaisedBrush}" Foreground="{DynamicResource MusicTextBrush}" BorderBrush="{DynamicResource MusicLineBrush}" BorderThickness="1" FontSize="13" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" IsEnabled="{Binding !IsSongCommentSending}" />
-                    <arc:Button x:Name="PostSongCommentButton" Grid.Column="1" Classes="detailAction" Content="发送" Command="{Binding PostSongCommentCommand}" IsEnabled="{Binding CanPostSongComment}" VerticalAlignment="Stretch" />
+                <Grid Grid.Row="4" Classes="commentInputRow" ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding CanComposeSongComment}">
+                    <TextBox x:Name="SongCommentInput" Classes="commentComposer" Classes.replying="{Binding HasSongReplyTarget}" Text="{Binding SongCommentDraft, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="10000" Padding="12,10" CornerRadius="10" VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{DynamicResource MusicWellBrush}" Foreground="{DynamicResource MusicTextBrush}" BorderBrush="{DynamicResource MusicHairlineBrush}" BorderThickness="1" FontSize="13" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" IsEnabled="{Binding !IsSongCommentSending}" />
+                    <Panel Grid.Column="1" Classes="inlineReplyCancel">
+                        <arc:Button Classes="icon sheetIcon" IsVisible="{Binding HasSongReplyTarget}" Width="44" Command="{Binding CancelSongReplyCommand}" ToolTip.Tip="取消回复" AutomationProperties.Name="取消回复">
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}" Size="18" />
+                        </arc:Button>
+                    </Panel>
+                    <arc:Button x:Name="PostSongCommentButton" Grid.Column="2" Classes="sheetIcon primary" Width="44" Margin="6,0,0,0" Command="{Binding PostSongCommentCommand}" IsEnabled="{Binding CanPostSongComment}" VerticalAlignment="Bottom" ToolTip.Tip="发送评论" AutomationProperties.Name="发送评论">
+                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.SendHorizontal}" Size="18" />
+                    </arc:Button>
                 </Grid>
             </Grid>
-            <Border x:Name="ChartPreviewHost" Background="{DynamicResource MusicRaisedBrush}" CornerRadius="12" ClipToBounds="True" IsVisible="False">
-                <views:ChartPreviewPane />
-            </Border>
-        </Grid>
+            <Grid x:Name="ChartWorkspace" RowDefinitions="3*,24,2*" ColumnDefinitions="3*,24,2*" IsVisible="False" ClipToBounds="True">
+                <views:ChartPreviewSlot x:Name="ChartPreviewHost" Grid.RowSpan="3" Grid.ColumnSpan="3" Background="Transparent" ClipToBounds="True" IsVisible="False" />
+                <Border x:Name="MobileSourceHost" Grid.RowSpan="3" Grid.ColumnSpan="3" IsVisible="False" Padding="8" CornerRadius="12"
+                        Background="{DynamicResource MusicRaisedBrush}" ClipToBounds="True" />
+                <GridSplitter x:Name="MobileSourceDivider" IsVisible="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              Focusable="True" ResizeBehavior="PreviousAndNext" KeyboardIncrement="12" AutomationProperties.Name="调整谱面与时序的大小">
+                    <GridSplitter.Template>
+                        <ControlTemplate>
+                            <Border Background="Transparent">
+                                <Border x:Name="GripInk" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        CornerRadius="2" IsHitTestVisible="False" />
+                            </Border>
+                        </ControlTemplate>
+                    </GridSplitter.Template>
+                </GridSplitter>
+            </Grid>
+          </Grid>
+        </theme:DetailPaneTransition>
     </Grid>
 </UserControl>

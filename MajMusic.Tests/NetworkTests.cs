@@ -6,6 +6,7 @@ using MajMusic.Infrastructure.Network;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 
 namespace MajMusic.Tests
 {
@@ -22,6 +23,8 @@ namespace MajMusic.Tests
             await OfflineCancelsRequestAsync();
             await SessionDoesNotCrossOriginsAsync();
             await CacheIntegrityAndRetentionAsync();
+            await StreamedDownloadIntegrityAsync();
+            await LegacyAliasOwnershipAsync();
             await CacheAliasesAndRevisionsAsync();
             await CacheVersionScopesLazyAliasesAsync();
             await IndexFailurePreservesPinsAsync();
@@ -42,7 +45,7 @@ namespace MajMusic.Tests
                 var body = request.RequestUri.AbsolutePath switch
                 {
                     "/api/v1/info" => """{"id":"shared-server","name":"Test source"}""",
-                    "/api/v1/maichart/list" => """[{"id":"track-1","title":"Music","artist":"Artist","hash":"source-revision","tags":["tag"]}]""",
+                    "/api/v1/maichart/list" => """[{"id":"track-1","title":"Music","artist":"Artist","designer":"Chart Team","uploader":"Publishing account","hash":"source-revision","tags":["tag"],"publicTags":["TAG","Public"]}]""",
                     "/api/v1/maichart/track-1/info" => """{"metadata":{"id":"track-1","title":"Music","artist":"Artist"},"resources":{"track":{"url":"https://cdn.example.test/music.mp3","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","length":123},"thumbnail":{"url":"maichart/track-1/image","length":12},"video":{"url":"https://cdn.example.test/ignored.mp4"}}}""",
                     _ => throw new InvalidOperationException("Unexpected test request.")
                 };
@@ -58,6 +61,11 @@ namespace MajMusic.Tests
             policy.SetEnabled(true);
             var tracks = await client.GetLibraryAsync();
             TestAssert.Equal(2, handler.RequestCount, "Library sync must use identity plus metadata only.");
+            TestAssert.Equal("track-1", tracks[0].RemoteId, "The chart ID is independent of the scoped application key.");
+            TestAssert.Equal("Chart Team", tracks[0].Designer, "The designer is the chart author.");
+            TestAssert.Equal("Publishing account", tracks[0].Uploader, "The publishing account is independent of the credits.");
+            TestAssert.Equal("source-revision", tracks[0].MajChartHash, "The list hash identifies the chart.");
+            TestAssert.True(tracks[0].Tags.SequenceEqual(["tag", "Public"]), "Author and public tags form one distinct set.");
             TestAssert.Equal("shared-server", tracks[0].SourceId, "Entries must use server identity.");
             TestAssert.Equal("/api/v1/maichart/track-1/track", tracks[0].Audio.RemoteUri!.AbsolutePath, "Audio route must preserve API prefix.");
             TestAssert.Equal("/api/v1/maichart/track-1/image", tracks[0].Cover!.RemoteUri!.AbsolutePath, "Cover route must preserve API prefix.");
@@ -237,6 +245,91 @@ namespace MajMusic.Tests
             }
         }
 
+        /// <summary>Checks independent HTTP and descriptor lengths, multi-buffer hashing, and disk revalidation.</summary>
+        private static async Task StreamedDownloadIntegrityAsync()
+        {
+            var root = NewTemporaryRoot();
+            try
+            {
+                using var policy = new NetworkAccessPolicy();
+                policy.SetEnabled(true);
+                var bytes = new byte[300_017];
+                new Random(17).NextBytes(bytes);
+                var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+                long headerLength = bytes.Length;
+                using var handler = new StubHandler((_, _) =>
+                {
+                    var content = new ByteArrayContent(bytes);
+                    content.Headers.ContentLength = headerLength;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+                });
+                using var transport = new HttpClient(handler);
+                using var cache = new MediaCache(root, transport, policy);
+                var resource = new MediaResource { RemoteUri = new Uri("https://cdn.example.test/stream"), Length = bytes.Length };
+
+                await TestAssert.ThrowsAsync<InvalidDataException>(() => cache.GetAsync(resource with { Length = bytes.Length + 1 }));
+                headerLength--;
+                await TestAssert.ThrowsAsync<InvalidDataException>(() => cache.GetAsync(resource));
+                TestAssert.True(!Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any(), "Neither length mismatch can publish an object, index or partial file.");
+
+                headerLength = bytes.Length;
+                var path = await cache.GetAsync(resource);
+                TestAssert.Equal(digest, Path.GetFileName(path), "A lazy download must hash every byte of every received chunk.");
+                policy.SetEnabled(false);
+                bytes[^1] ^= 1;
+                await File.WriteAllBytesAsync(path, bytes);
+                TestAssert.True(await cache.TryGetCachedAsync(resource) is null, "A cached file changed at the same size must fail disk verification.");
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        /// <summary>Checks that a URL-only legacy index remains usable in a private cache across restarts.</summary>
+        private static async Task LegacyAliasOwnershipAsync()
+        {
+            var root = NewTemporaryRoot();
+            try
+            {
+                using var policy = new NetworkAccessPolicy();
+                policy.SetEnabled(true);
+                using var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent("legacy audio"u8.ToArray())
+                }));
+                using var transport = new HttpClient(handler);
+                var resource = new MediaResource { RemoteUri = new Uri("https://cdn.example.test/legacy") };
+                string path;
+                using (var cache = new MediaCache(root, transport, policy))
+                {
+                    path = await cache.GetAsync(resource);
+                }
+
+                policy.SetEnabled(false);
+                var hash = Path.GetFileName(path);
+                var oldIndex = Path.Combine(root, "index.json");
+                var aliases = JsonNode.Parse(await File.ReadAllTextAsync(oldIndex))!.AsObject();
+                aliases.Remove("sha256:" + hash);
+                await File.WriteAllTextAsync(oldIndex, aliases.ToJsonString());
+                var privateIndex = Path.Combine(root, "private");
+                using (var migrated = new MediaCache(root, transport, policy, indexDirectory: privateIndex, requireIndexOwnership: true))
+                {
+                    TestAssert.True(await migrated.IsOwnedResourceAsync(new MediaResource { Sha256 = hash }), "URL-only indexes must retain digest ownership.");
+                    TestAssert.Equal(path, await migrated.GetAsync(resource), "Legacy downloads must survive a private-index migration offline.");
+                }
+
+                File.Delete(oldIndex);
+                using var reopened = new MediaCache(root, transport, policy, indexDirectory: privateIndex, requireIndexOwnership: true);
+                TestAssert.Equal(path, await reopened.GetAsync(resource), "The migrated private index must own the download independently after restart.");
+                TestAssert.Equal(1, handler.RequestCount, "Migration must not download the audio again.");
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
         /// <summary>Checks that an offline transition cannot publish an unfinished media transfer.</summary>
         /// <returns>A task representing the regression.</returns>
         private static async Task CacheCancellationAsync()
@@ -309,6 +402,13 @@ namespace MajMusic.Tests
                 TestAssert.Equal(0, await reopened.ClearCacheAsync(), "Automatic cleanup keeps both completed revisions.");
                 TestAssert.True(File.Exists(firstPath) && File.Exists(secondPath), "A newer URI alias must leave both verified objects intact.");
                 TestAssert.Equal(firstPath, await reopened.GetAsync(first), "The original revision must remain readable offline after cleanup.");
+                using var afterReplay = new MediaCache(root, transport, policy);
+                TestAssert.Equal(secondPath, await afterReplay.GetAsync(lazy), "Replaying a historical digest cannot roll the URI back after restart.");
+                var deletion = await afterReplay.RemoveResourcesAsync([first], new HashSet<string>());
+                TestAssert.True(deletion.Removed is [true] && deletion.DeletedFiles == 1 && !File.Exists(firstPath),
+                    "Removing a historical digest must delete just that revision.");
+                using var afterRemoval = new MediaCache(root, transport, policy);
+                TestAssert.Equal(secondPath, await afterRemoval.GetAsync(lazy), "Removing an old digest must retain the latest URL alias and its file.");
                 TestAssert.Equal(2, handler.RequestCount, "Aliases and explicit digest lookups must not introduce duplicate transfers.");
             }
             finally
@@ -381,6 +481,8 @@ namespace MajMusic.Tests
                     Directory.CreateDirectory(indexPath);
                     try
                     {
+                        TestAssert.Equal(pinnedPath, await cache.GetAsync(pinned), "An already indexed download must play while the index is read-only.");
+                        TestAssert.Equal(0, await cache.ClearCacheAsync(), "Cleanup with no eviction candidates must not need a writable index.");
                         await ExpectIndexWriteFailureAsync(() => cache.GetAsync(pinned with { RemoteUri = new Uri("https://cdn.example.test/new-alias.mp3") }));
                         currentBytes = Encoding.UTF8.GetBytes("failed-new-object");
                         var failedResource = pinned with { Sha256 = Convert.ToHexString(SHA256.HashData(currentBytes)).ToLowerInvariant() };

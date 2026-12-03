@@ -2,11 +2,9 @@
 
 <#
 .SYNOPSIS
-Publishes a Windows x64 application and distribution ZIP with .NET 10 and MajView.
+Publishes a Windows x64 application and distribution ZIP with .NET 10 and MajMusicView.
 .PARAMETER DotNet
 Specifies the dotnet command or SDK executable path.
-.PARAMETER MajViewDirectory
-Specifies a local MajView build folder with its runtime.json manifest.
 .PARAMETER Version
 Specifies the distributed application version.
 .PARAMETER SkipZip
@@ -18,7 +16,6 @@ Keeps this run's intermediate build directory for diagnostics.
 [CmdletBinding()]
 param(
     [string] $DotNet = '',
-    [string] $MajViewDirectory = '',
     [string] $Version = '',
     [switch] $SkipZip,
     [switch] $KeepBuild
@@ -63,8 +60,6 @@ $applicationDirectory = Join-Path $runDirectory 'app'
 $buildDirectory = Join-Path $runDirectory 'build'
 
 Get-Command -Name $DotNet -CommandType Application -ErrorAction Stop | Out-Null
-$renderer = & (Join-Path $PSScriptRoot 'Prepare-MajViewRuntime.ps1') -CustomDirectory $MajViewDirectory
-$majView = $renderer.Manifest
 New-Item -ItemType Directory -Path $applicationDirectory | Out-Null
 
 $publishArguments = @(
@@ -72,7 +67,6 @@ $publishArguments = @(
     '-c', 'Release', '-r', 'win-x64',
     '--self-contained', 'true',
     '-p:PublishProfile=WindowsX64',
-    "-p:MajViewAssetsDirectory=$($renderer.Directory)", "-p:MajViewRuntimeManifest=$($renderer.ManifestPath)",
     '--artifacts-path', $buildDirectory,
     '-o', $applicationDirectory
 )
@@ -85,19 +79,12 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $files = @(Get-ChildItem -LiteralPath $applicationDirectory -File -Recurse)
-foreach ($name in @('coreclr.dll', 'hostfxr.dll', 'System.Private.CoreLib.dll')) {
+foreach ($name in @('coreclr.dll', 'hostfxr.dll', 'System.Private.CoreLib.dll', 'MajMusicView.dll')) {
     if (!(Test-Path -LiteralPath (Join-Path $applicationDirectory $name) -PathType Leaf)) {
         throw "The .NET 10 runtime is incomplete: $name."
     }
 }
-foreach ($file in $majView.files) {
-    $path = Join-Path $applicationDirectory "MajView/$($file.name)"
-    if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -ne $file.length -or
-        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $file.sha256) {
-        throw "The packaged MajView renderer is incomplete: $($file.name)."
-    }
-}
-foreach ($name in @('MajView.LICENSE', 'MajView.NOTICES.md', 'MajView.Runtime.json')) {
+foreach ($name in @('MajView.LICENSE', 'MajView.NOTICES.md')) {
     if (!(Test-Path -LiteralPath (Join-Path $applicationDirectory "ThirdPartyNotices/$name") -PathType Leaf)) {
         throw "The packaged MajView notice is missing: $name."
     }
@@ -142,7 +129,7 @@ $packageBytes = ($files | Measure-Object -Property Length -Sum).Sum
 $manifest = [ordered]@{
     RuntimeIdentifier = 'win-x64'
     SelfContained = $true
-    MajViewRevision = $majView.revision
+    ChartRenderer = 'MajMusicView'
     ApplicationBytes = $packageBytes
     FileCount = $files.Count
     VlcPluginCount = $plugins.Count

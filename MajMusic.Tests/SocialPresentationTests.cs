@@ -20,8 +20,10 @@ namespace MajMusic.Tests
             await ValidateLateSelectionAsync(timeout.Token);
             await ValidateLateAccountAsync(timeout.Token);
             await ValidateCapturedComposerAsync(timeout.Token);
+            await ValidateDraftRefreshAsync(timeout.Token);
             await ValidateFailedComposerAsync(timeout.Token);
             await ValidateCommentPaginationAsync(timeout.Token);
+            await ValidateLocalSourceBoundaryAsync(timeout.Token);
         }
 
         /// <summary>Discards an old chart's comments while the newly inspected chart and playing queue remain independent.</summary>
@@ -187,6 +189,38 @@ namespace MajMusic.Tests
             }
         }
 
+        /// <summary>Updates the composer locally and keeps its reply target aligned with confirmed source changes.</summary>
+        /// <param name="token">Bounds the controlled source operations.</param>
+        /// <returns>A task representing composer editing and source reconciliation.</returns>
+        private static async Task ValidateDraftRefreshAsync(CancellationToken token)
+        {
+            var workspace = new SocialWorkspace();
+            await using var model = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
+            await PrepareAsync(model, token);
+            model.SelectedTrack = workspace.Library[0];
+            model.IsSongDetailsExpanded = true;
+            await model.SongSocialUpdate.WaitAsync(token);
+
+            var row = model.SongComments.Single();
+            row.ReplyCommand.Execute(null);
+            var rowUpdates = 0;
+            row.PropertyChanged += (_, _) => rowUpdates++;
+            model.SongCommentDraft = "draft";
+            TestAssert.True(rowUpdates == 0 && model.PostSongCommentCommand.CanExecute(null),
+                "Editing a draft must enable posting without refreshing the loaded comment rows.");
+
+            workspace.CommentsOverride = (track, account, page, _) =>
+                Task.FromResult(SocialWorkspace.Page(track, account, page) with { Items = [] });
+            await TestAssert.ExecuteAsync(model.RefreshSongSocialCommand).WaitAsync(token);
+            TestAssert.True(model.HasSongReplyTarget, "Refreshing page one cannot revoke a reply to a comment outside that page.");
+
+            workspace.CommentsOverride = (track, account, page, _) =>
+                Task.FromResult(SocialWorkspace.Page(track, account, page) with { Items = [SocialWorkspace.Comment(track, account) with { Deleted = true }] });
+            await TestAssert.ExecuteAsync(model.RefreshSongSocialCommand).WaitAsync(token);
+            TestAssert.True(!model.HasSongReplyTarget && model.SongCommentDraft == "draft",
+                "A confirmed deletion must clear the obsolete reply destination while preserving the unsent draft.");
+        }
+
         /// <summary>Keeps a rejected submission editable and source errors local to details, then removes write permission offline.</summary>
         /// <param name="token">Cancels model initialization and observed commands.</param>
         /// <returns>A task representing failed-post and offline presentation boundaries.</returns>
@@ -236,7 +270,10 @@ namespace MajMusic.Tests
             await PrepareAsync(model, token);
             var track = workspace.Library[0];
             model.SelectedTrack = track;
-            model.IsSongDetailsExpanded = true;
+            await model.OpenDefaultMajViewAsync().WaitAsync(token);
+            TestAssert.True(model.IsSongChartPreviewSelected && workspace.SocialReadCount == 0 && workspace.CommentReadCount == 0,
+                "Opening the preview directly must not read the hidden discussion.");
+            await TestAssert.ExecuteAsync(model.ShowSongCommentsCommand).WaitAsync(token);
             await model.SongSocialUpdate.WaitAsync(token);
             var first = model.SongComments.Single();
             TestAssert.True(model.HasMoreSongComments && !first.IsLiked && first.ScoreText == "0", "The fixture must start with one unvoted source row and another finite page.");
@@ -271,9 +308,13 @@ namespace MajMusic.Tests
                     && model.SongComments[1].Id == first.Id + "-page-two" && first.IsLiked && first.ScoreText == "1" && !reset,
                     "Appending comments must retain the existing first row, order and confirmed vote without resetting the bound list.");
                 var vote = workspace.CommentVotes.Single();
-                TestAssert.True(!model.HasMoreSongComments && pages.SequenceEqual(new[] { (track.Id, 1), (track.Id, 2) })
+                model.IsSongDetailsExpanded = false;
+                model.IsSongDetailsExpanded = true;
+                await model.SongSocialUpdate.WaitAsync(token);
+                TestAssert.True(model.SongComments.Count == 2 && ReferenceEquals(first, model.SongComments[0])
+                    && !model.HasMoreSongComments && workspace.SocialReadCount == 1 && pages.SequenceEqual(new[] { (track.Id, 1), (track.Id, 2) })
                     && vote.Track.Id == track.Id && vote.CommentId == first.Id && vote.Value == 1,
-                    "Both requested pages and the persisted vote must remain scoped to the original chart, without loading or voting on another song.");
+                    "Reopening the discussion must retain both pages and the confirmed vote without reloading the summary.");
             }
             finally
             {
@@ -281,6 +322,56 @@ namespace MajMusic.Tests
                 model.PropertyChanged -= OnChanged;
             }
         }
+
+        /// <summary>Hides local social controls, clears old rows on local selection changes, and preserves downloaded source identity.</summary>
+        /// <param name="token">Cancels model initialization and source reads.</param>
+        /// <returns>A task representing local and downloaded-source boundaries.</returns>
+        private static async Task ValidateLocalSourceBoundaryAsync(CancellationToken token)
+        {
+            var workspace = new SocialWorkspace();
+            var localFirst = LocalTrack("local-first");
+            var localSecond = LocalTrack("local-second");
+            workspace.Library.AddRange([localFirst, localSecond]);
+            workspace.LocalPlaylists["local:favorites"] = new MusicPlaylist { Id = "local:favorites", Name = "我喜欢", IsFavorite = true };
+            await using var model = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
+            await PrepareAsync(model, token);
+
+            var downloadedNet = workspace.Library[0] with
+            {
+                Audio = workspace.Library[0].Audio with { LocalPath = Path.Combine(Path.GetTempPath(), "downloaded-net.mp3") }
+            };
+            model.SelectedTrack = downloadedNet;
+            model.IsSongDetailsExpanded = true;
+            await model.SongSocialUpdate.WaitAsync(token);
+            TestAssert.True(model.IsSongSocialVisible && model.SongComments.Count == 1 && workspace.SocialReadCount == 1
+                && workspace.CommentReadCount == 1,
+                "A downloaded Net song must retain its remote identity and load source comments through its endpoint.");
+
+            var socialReads = workspace.SocialReadCount;
+            var commentReads = workspace.CommentReadCount;
+            model.SelectedTrack = localFirst;
+            TestAssert.True(!model.IsSongSocialVisible && !model.CanLikeSong && !model.CanComposeSongComment
+                && model.SongComments.Count == 0 && model.SongCommentDraft.Length == 0
+                && workspace.SocialReadCount == socialReads && workspace.CommentReadCount == commentReads
+                && model.ToggleFavoriteCommand.CanExecute(null),
+                "A local song must keep local favorite and chart entry points while hiding social data without issuing a request.");
+
+            model.SelectedTrack = localSecond;
+            TestAssert.True(model.SongComments.Count == 0 && model.SongCommentDraft.Length == 0
+                && workspace.SocialReadCount == socialReads && workspace.CommentReadCount == commentReads,
+                "Switching between local songs must not retain the previous song's comments or composer state.");
+        }
+
+        /// <summary>Creates a playable local-only fixture without a remote chart identity.</summary>
+        /// <param name="id">The local fixture identity.</param>
+        /// <returns>The local song fixture.</returns>
+        private static MusicTrack LocalTrack(string id) => new()
+        {
+            Id = id,
+            Title = id,
+            SourceId = "local/reference",
+            Audio = new MediaResource { LocalPath = Path.Combine(Path.GetTempPath(), id + ".mp3") }
+        };
 
         /// <summary>Initializes the existing library fixture and awaits its finite asynchronous browse publication.</summary>
         /// <param name="model">The actual view model under test.</param>
@@ -361,15 +452,21 @@ namespace MajMusic.Tests
             public ConcurrentQueue<Submission> Posts { get; } = new();
             /// <summary>Gets source-scoped comment votes sent by real row commands.</summary>
             public ConcurrentQueue<(MusicTrack Track, string CommentId, int Value)> CommentVotes { get; } = new();
+            /// <summary>Gets the number of source summary reads accepted by the fixture.</summary>
+            public int SocialReadCount { get; private set; }
+            /// <summary>Gets the number of source comment-page reads accepted by the fixture.</summary>
+            public int CommentReadCount { get; private set; }
             /// <inheritdoc />
             public Task<TrackSocialState> GetTrackSocialAsync(MusicTrack track, CancellationToken cancellationToken = default)
             {
+                SocialReadCount++;
                 return Task.FromResult(new TrackSocialState { ChartId = track.RemoteId!, Upvotes = track.RemoteId == "first" ? 11 : 22,
                     CommentCount = 1, CanInteract = Sessions[track.EndpointId!].IsLoggedIn });
             }
             /// <inheritdoc />
             public Task<TrackCommentPage> GetTrackCommentsAsync(MusicTrack track, int page = 1, string sort = "best", CancellationToken cancellationToken = default)
             {
+                CommentReadCount++;
                 var session = Sessions[track.EndpointId!];
                 return CommentsOverride?.Invoke(track, session.Username, page, cancellationToken) ?? Task.FromResult(Page(track, session.Username, page));
             }

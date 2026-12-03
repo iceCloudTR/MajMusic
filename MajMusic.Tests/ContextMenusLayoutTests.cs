@@ -280,7 +280,20 @@ namespace MajMusic.Tests
                 await WaitAsync(window, () => model.IsIdle && archives.SharedPath is not null, token);
                 TestAssert.Equal(tracks[0].Id, await RecordingArchiveDestination.ReadAudioAsync(archives.SharedPath!, token),
                     "Sharing must hand off the exact long-pressed song and retain the ZIP for deferred reads.");
-                await VerifyDesktopDestinationAsync(window, archives.SharedPath!, root, token);
+                var retainedZip = archives.SharedPath!;
+                var dismissed = new RecordingArchiveDestination(archives.StagingRoot) { DismissSave = true };
+                await model.ExportTrackFromMenuAsync(tracks[1], dismissed, share: false);
+                TestAssert.True(model.IsIdle && model.Status == "已取消保存。" && dismissed.SavedPath is not null && !File.Exists(dismissed.SavedPath),
+                    "Dismissing Save As must release the staged ZIP and return the menu to idle.");
+
+                var emptyChart = Path.Combine(root, "empty-chart.txt");
+                await File.WriteAllBytesAsync(emptyChart, [], token);
+                var broken = tracks[2] with { Id = "broken-archive", Chart = new MediaResource { LocalPath = emptyChart } };
+                await model.ExportTrackFromMenuAsync(broken, archives, share: true);
+                TestAssert.True(model.IsIdle && archives.SharedPath == retainedZip && File.Exists(retainedZip)
+                    && Directory.GetFileSystemEntries(archives.StagingRoot).Single() == Path.GetDirectoryName(retainedZip),
+                    "A failure after writing the audio must discard the partial export and preserve the previously shared ZIP.");
+                await VerifyDesktopDestinationAsync(window, retainedZip, root, token);
                 TestAssert.Equal(0, handler.Requests, "Local context actions cannot contact a source or credential provider.");
             }
             finally
@@ -541,7 +554,9 @@ namespace MajMusic.Tests
         {
             /// <inheritdoc />
             public string StagingRoot { get; } = stagingRoot;
-            /// <summary>Gets the last staged ZIP that was saved.</summary>
+            /// <summary>Gets whether the fixture dismisses the save picker after receiving the staged archive.</summary>
+            public bool DismissSave { get; init; }
+            /// <summary>Gets the last staged ZIP offered to the save action.</summary>
             public string? SavedPath { get; private set; }
             /// <summary>Gets the audio preserved in the saved ZIP.</summary>
             public string? SavedAudio { get; private set; }
@@ -553,7 +568,7 @@ namespace MajMusic.Tests
             {
                 SavedAudio = await ReadAudioAsync(archivePath, cancellationToken);
                 SavedPath = archivePath;
-                return "Saved fixture.";
+                return DismissSave ? null : "Saved fixture.";
             }
 
             /// <inheritdoc />

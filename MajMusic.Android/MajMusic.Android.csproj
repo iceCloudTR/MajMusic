@@ -15,11 +15,13 @@
         <RunAOTCompilation>false</RunAOTCompilation>
         <AndroidUseAapt2>true</AndroidUseAapt2>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../MajMusic.Core/MajMusic.Core.csproj" />
         <ProjectReference Include="../MajMusic.Infrastructure/MajMusic.Infrastructure.csproj" />
         <ProjectReference Include="../MajMusic.Presentation/MajMusic.Presentation.csproj" />
+        <ProjectReference Include="../MajMusicView/MajMusicView.csproj" />
         <PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
@@ -27,9 +29,5 @@
     <ItemGroup>
         <AndroidResource Include="../MajMusic.Presentation/Assets/MajMusic.png" Link="Resources/drawable-nodpi/majmusic_art.png" />
         <AndroidAsset Include="../ThirdPartyNotices/**/*" Link="ThirdPartyNotices/%(RecursiveDir)%(Filename)%(Extension)" />
-        <AndroidAsset Include="$(MajViewRuntimeManifest)" Link="ThirdPartyNotices/MajView.Runtime.json" />
-        <AndroidAsset Include="@(MajViewSourceFile)" Link="ThirdPartyNotices/MajViewSource/%(Filename)%(Extension)" />
-        <AndroidAsset Include="@(MajViewRuntimeFile)" Link="MajView/%(Filename)%(Extension)"
-                      Condition="Exists('$(MajViewAssetsDirectory)/Build.wasm')" />
     </ItemGroup>
 </Project>

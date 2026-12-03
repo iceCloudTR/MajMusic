@@ -45,33 +45,56 @@ namespace MajMusic.Infrastructure.Application
                     }
 
                     var slot = GetCloudSyncSlot(endpoint.Id, account.Id);
-                    targets.Add(new CloudSyncTarget(endpoint, account, connection, slot, Interlocked.Read(ref slot.Revision)));
+                    if (!slot.Revoking)
+                    {
+                        targets.Add(new CloudSyncTarget(endpoint, account, connection, slot, slot.Revision));
+                    }
                 }
             }
 
             return await Task.WhenAll(targets.Select(target => SynchronizeCloudTargetAsync(target, cancellationToken))).ConfigureAwait(false);
         }
 
-        /// <summary>Invalidates a permission generation before a checkbox edit can publish or replace it.</summary>
+        /// <summary>Cancels existing uploads and keeps the account out of new batches until the local write settles.</summary>
+        /// <param name="settings">The preferences with this account's permission revoked.</param>
         /// <param name="endpointId">The edited source identity.</param>
         /// <param name="accountId">The edited saved account identity.</param>
-        internal void InvalidateCloudCollectionSync(string endpointId, string accountId)
+        /// <param name="cancellationToken">Cancels preference persistence.</param>
+        /// <returns>The local permission write.</returns>
+        private async Task RevokeCloudCollectionUsageAsync(AppSettings settings, string endpointId, string accountId, CancellationToken cancellationToken)
         {
             var slot = GetCloudSyncSlot(endpointId, accountId);
-            Interlocked.Increment(ref slot.Revision);
-            CancellationTokenSource? active;
-            lock (_cloudCollectionGate)
+            lock (_stateGate)
             {
-                active = slot.Active;
+                slot.Revoking = true;
+                slot.Revision++;
             }
 
             try
             {
-                active?.Cancel();
+                CancellationTokenSource? active;
+                lock (_cloudCollectionGate)
+                {
+                    active = slot.Active;
+                }
+
+                try
+                {
+                    active?.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The target already finished this generation.
+                }
+
+                await PersistSettingsAsync(settings, null, cancellationToken).ConfigureAwait(false);
             }
-            catch (ObjectDisposedException)
+            finally
             {
-                // A completed target already released this permission generation.
+                lock (_stateGate)
+                {
+                    slot.Revoking = false;
+                }
             }
         }
 
@@ -374,7 +397,7 @@ namespace MajMusic.Infrastructure.Application
                 if (_disposed || !IsOnline || account is not { UseCloudCollections: true } || account.Id != target.Account.Id
                     || account.Username != target.Account.Username || target.Connection.Username != account.Username
                     || !target.Connection.Provider.IsLoggedIn || !_connections.TryGetValue(target.Endpoint.Id, out var current)
-                    || !ReferenceEquals(current, target.Connection) || Interlocked.Read(ref target.Slot.Revision) != target.Revision)
+                    || !ReferenceEquals(current, target.Connection) || target.Slot.Revoking || target.Slot.Revision != target.Revision)
                 {
                     throw new OperationCanceledException(token);
                 }
@@ -499,6 +522,8 @@ namespace MajMusic.Infrastructure.Application
             public SemaphoreSlim Gate { get; } = new(1, 1);
             /// <summary>Rejects targets captured before a cloud permission edit.</summary>
             public long Revision;
+            /// <summary>Blocks new snapshots during a revocation, under the workspace state lock.</summary>
+            public bool Revoking;
             /// <summary>Retains the current target cancellation source under the collection gate.</summary>
             public CancellationTokenSource? Active;
         }

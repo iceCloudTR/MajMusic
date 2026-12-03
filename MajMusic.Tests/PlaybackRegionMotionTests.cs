@@ -286,10 +286,7 @@ namespace MajMusic.Tests
         /// <returns>The caller-owned rendered pixels.</returns>
         private static SKBitmap Pixels(Window window)
         {
-            using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("The playback region frame was not painted.");
-            using var encoded = new MemoryStream();
-            frame.Save(encoded, PngBitmapEncoderOptions.Default);
-            return SKBitmap.Decode(encoded.ToArray());
+            return HeadlessFrames.Capture(window);
         }
 
         /// <summary>Saves a real intermediate frame for visual inspection.</summary>

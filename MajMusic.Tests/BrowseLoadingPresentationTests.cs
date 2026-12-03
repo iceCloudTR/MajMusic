@@ -99,6 +99,7 @@ namespace MajMusic.Tests
                         && skeleton.PooledPlaceholderCount > 0 && browser.PlaceholderWarmupFailures == 0,
                         "A stable real page must prepare its hidden static templates in idle time without active placeholder controls.");
                     var preparedCreations = skeleton.CreatedPlaceholderCount;
+                    var preparedPool = skeleton.PooledPlaceholderCount;
                     model.OnlineEnabled = true;
                     await model.AutomaticLogin;
                     var transition = model.BrowseTransitionVersion;
@@ -111,8 +112,8 @@ namespace MajMusic.Tests
                     await firstStarted.Task.WaitAsync(timeout.Token);
                     await AdvanceAsync(clock, window, 110, timeout.Token);
                     AssertSkeleton(browser, skeleton, model.BrowseColumns);
-                    TestAssert.Equal(preparedCreations, skeleton.CreatedPlaceholderCount,
-                        "The first cold-mode click must borrow the idle-prepared controls instead of constructing its loading tree on the input stack.");
+                    TestAssert.Equal(preparedCreations + Math.Max(0, skeleton.PlaceholderCount - preparedPool), skeleton.CreatedPlaceholderCount,
+                        "A dense viewport must borrow every prepared control and construct only the cards beyond the bounded pool.");
                     TestAssert.True(Math.Abs(skeleton.Bounds.Width - stableLane.Width) <= 0.01
                         && skeleton.Children.OfType<SongCardSkeleton>().All(card => Math.Abs(card.Bounds.Width - stableCard.Width) <= 1
                             && Math.Abs(card.Bounds.Height - stableCard.Height) <= 1),
@@ -200,7 +201,9 @@ namespace MajMusic.Tests
                     var phoneSkeleton = phoneBrowser.FindControl<BrowseSkeletonView>("BrowseSkeletonSurface")!;
                     TestAssert.True(model.IsBrowseLoading && model.IsBrowsePlaceholderVisible,
                         "The cold phone target must still own placeholders while its query is blocked, independently of existing warm playlists.");
-                    AssertSkeleton(phoneBrowser, phoneSkeleton, 1);
+                    TestAssert.Equal(SongCardLayout.Small, phoneBrowser.CardLayout, "A fresh 390-wide phone must use the small layout.");
+                    TestAssert.Equal(2, model.BrowseColumns, "Small cards must fit in two columns on this phone.");
+                    AssertSkeleton(phoneBrowser, phoneSkeleton, 2);
                     Capture(window, "ui-browse-loading-phone.png");
                     window.Width = 1100;
                     window.Height = 760;
@@ -285,8 +288,13 @@ namespace MajMusic.Tests
         /// <param name="columns">The same responsive column count as the real card rows.</param>
         private static void AssertSkeleton(BrowseTracksView browser, BrowseSkeletonView skeleton, int columns)
         {
-            TestAssert.True(skeleton.IsEffectivelyVisible && skeleton.Columns == columns
-                && skeleton.PlaceholderCount >= columns && skeleton.PlaceholderCount < 40,
+            var lane = browser.ContentViewport;
+            var rowHeight = SongCardGeometry.GetHeight(lane.Width / columns - 12, skeleton.CardLayout) + 12;
+            var viewportRows = (int)Math.Ceiling(lane.Height / rowHeight);
+            TestAssert.True(skeleton.IsEffectivelyVisible && !browser.FindControl<Grid>("BrowseEmptyPresentation")!.IsVisible
+                && skeleton.Columns == columns && viewportRows > 0
+                && skeleton.PlaceholderCount % columns == 0 && skeleton.PlaceholderCount >= columns * viewportRows
+                && skeleton.PlaceholderCount <= columns * (viewportRows + 1),
                 $"Loading must instantiate only the current viewport's responsive placeholder rows. Visible={skeleton.IsEffectivelyVisible}, columns={skeleton.Columns}/{columns}, count={skeleton.PlaceholderCount}, lane={browser.ContentViewport}, browser={browser.Bounds}.");
             var cards = skeleton.Children.OfType<SongCardSkeleton>().ToArray();
             var visible = cards.Where(card => card.Bounds.Top < browser.Bounds.Height).ToArray();

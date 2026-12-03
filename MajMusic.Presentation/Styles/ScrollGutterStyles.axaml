@@ -1,5 +1,53 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Styles.Resources>
+        <ControlTheme x:Key="QuietScrollPage" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template"><ControlTemplate><Border Background="Transparent" /></ControlTemplate></Setter>
+        </ControlTheme>
+    </Styles.Resources>
+    <!-- Keep a generous hit lane for mouse and touch; only its narrow central pill is painted. -->
+    <Style Selector="ScrollBar:vertical, ScrollBar:horizontal">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="Transparent">
+                    <Track Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                           Value="{TemplateBinding Value, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}"
+                           Orientation="{TemplateBinding Orientation}" DeferThumbDrag="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}">
+                        <Track.DecreaseButton><RepeatButton Name="PART_PageUpButton" Theme="{StaticResource QuietScrollPage}" /></Track.DecreaseButton>
+                        <Track.IncreaseButton><RepeatButton Name="PART_PageDownButton" Theme="{StaticResource QuietScrollPage}" /></Track.IncreaseButton>
+                        <Thumb Name="thumb" Background="Transparent" Padding="{TemplateBinding Padding}">
+                            <Thumb.Template>
+                                <ControlTemplate>
+                                    <Border Background="Transparent"><Border x:Name="ScrollInk" CornerRadius="3" Margin="{TemplateBinding Padding}"
+                                        Background="{DynamicResource MusicMutedBrush}" Opacity="0.5" /></Border>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                    </Track>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ScrollBar:vertical">
+        <Setter Property="Width" Value="12" /><Setter Property="Padding" Value="4,1" />
+        <Style Selector="^ /template/ Track#PART_Track"><Setter Property="IsDirectionReversed" Value="True" /></Style>
+        <Style Selector="^ /template/ Thumb#thumb"><Setter Property="MinHeight" Value="28" /></Style>
+        <Style Selector="^ /template/ Thumb#thumb /template/ Border#ScrollInk">
+            <Setter Property="MaxWidth" Value="4" /><Setter Property="HorizontalAlignment" Value="Center" />
+        </Style>
+    </Style>
+    <Style Selector="ScrollBar:horizontal">
+        <Setter Property="Height" Value="12" /><Setter Property="Padding" Value="1,4" />
+        <Style Selector="^ /template/ Thumb#thumb"><Setter Property="MinWidth" Value="28" /></Style>
+        <Style Selector="^ /template/ Thumb#thumb /template/ Border#ScrollInk">
+            <Setter Property="MaxHeight" Value="4" /><Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Style>
+    <Style Selector="ScrollBar:pointerover /template/ Thumb#thumb /template/ Border#ScrollInk">
+        <Setter Property="Opacity" Value="0.85" />
+    </Style>
     <!-- Set the owner too: list and editor templates bind their viewers to this attached preference. -->
     <Style Selector=":is(TemplatedControl)">
         <Setter Property="ScrollViewer.AllowAutoHide" Value="False" />

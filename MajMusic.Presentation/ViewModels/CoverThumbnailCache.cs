@@ -59,6 +59,39 @@ namespace MajMusic.Presentation.ViewModels
                 track.Cover is null ? track.RemoteId : null, track.Cover is null ? track.Revision : null);
         }
 
+        /// <summary>Pins ready artwork for a transport handoff without resolving or decoding a cover file.</summary>
+        internal Lease? AcquireReadyArtwork(MusicTrack track, Bitmap? inspected)
+        {
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return null;
+                }
+                var key = Identity(track);
+                if (_entries.TryGetValue(key, out var entry) && entry.Bitmap is not null)
+                {
+                    return Retain(entry);
+                }
+                // The inspector owns its bitmap. A bounded independent thumbnail can outlive the selection.
+                var inspectedKey = key with { InspectedTrack = track.Id, Revision = track.Revision };
+                if (_entries.TryGetValue(inspectedKey, out entry))
+                {
+                    return Retain(entry);
+                }
+                if (inspected is null)
+                {
+                    return null;
+                }
+                var thumbnail = CoverThumbnailDecoder.CopyThumbnail(inspected);
+                entry = new Entry(inspectedKey, new CancellationTokenSource()) { Bitmap = thumbnail, Loading = Task.FromResult<Bitmap?>(thumbnail) };
+                _entries.Add(inspectedKey, entry);
+                var lease = Retain(entry);
+                Trim();
+                return lease;
+            }
+        }
+
         /// <summary>Acquires one reference to a shared cover request.</summary>
         /// <param name="track">The resource descriptor to resolve.</param>
         /// <param name="cancellationToken">Cancels only this consumer's interest.</param>
@@ -377,8 +410,10 @@ namespace MajMusic.Presentation.ViewModels
         /// <param name="Endpoint">The independently authenticated endpoint.</param>
         /// <param name="Resource">The actual image descriptor.</param>
         /// <param name="Remote">The fallback entry identity when no image descriptor is known.</param>
-        /// <param name="Revision">The fallback revision for a sparse online descriptor.</param>
-        internal sealed record CoverIdentity(string Source, string? Endpoint, MediaResource? Resource, string? Remote, string? Revision);
+        /// <param name="Revision">The revision of a sparse descriptor or an inspector-provided thumbnail.</param>
+        /// <param name="InspectedTrack">The song owning an inspector-provided thumbnail, if any.</param>
+        internal sealed record CoverIdentity(string Source, string? Endpoint, MediaResource? Resource, string? Remote, string? Revision,
+            string? InspectedTrack = null);
 
         /// <summary>Pins a bounded navigation snapshot until cards adopt their own independent cover leases.</summary>
         internal sealed class PreloadBatch : IDisposable

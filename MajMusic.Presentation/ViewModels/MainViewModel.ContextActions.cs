@@ -25,7 +25,8 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>Whether an idle workspace can edit this current local list.</returns>
         public bool CanEditPlaylistForMenu(MusicPlaylist playlist)
         {
-            return IsIdle && FindEditableContextPlaylist(playlist) is not null;
+            return IsIdle && !(playlist.IsCloud && playlist.IsFavorite)
+                && FindEditableContextPlaylist(playlist) is not null;
         }
 
         /// <summary>Checks whether a captured user-created local playlist can be renamed.</summary>
@@ -62,22 +63,8 @@ namespace MajMusic.Presentation.ViewModels
         public Task PlayTrackFromMenuAsync(MusicTrack track)
         {
             ArgumentNullException.ThrowIfNull(track);
-            var entries = IsRecommendationsMode && _recommendationTracks is { } batch ? batch.ToArray() : Tracks.ToArray();
-            var index = Array.FindIndex(entries, item => SameContextTrack(item, track));
-            var owner = index >= 0 && IsRecommendationsMode ? CurrentRecommendationOwner() : null;
-            if (index < 0)
-            {
-                entries = [track];
-                index = 0;
-            }
-
             CancelSeek();
-            return RunTransportAsync(async () =>
-            {
-                SelectedTrack = track;
-                await _playback.SetQueueAsync(entries, index, _lifetime.Token);
-                OnPlaybackQueueStarted(owner, entries);
-            });
+            return RunTransportAsync(() => StartBrowseTrackAsync(track));
         }
 
         /// <summary>Changes favorite membership for the captured song without moving the browsing selection.</summary>
@@ -280,15 +267,6 @@ namespace MajMusic.Presentation.ViewModels
         private bool IsContextPlaylistOpen(MusicPlaylist local)
         {
             return IsPlaylistsMode && BrowsedPlaylist is { } current && ResolveLocalPlaylist(current)?.Id == local.Id;
-        }
-
-        /// <summary>Matches a song independently of metadata refreshes and another account's similarly named entry.</summary>
-        /// <param name="first">The first source-scoped song.</param>
-        /// <param name="second">The second source-scoped song.</param>
-        /// <returns>Whether both descriptors identify the same catalog entry.</returns>
-        private static bool SameContextTrack(MusicTrack first, MusicTrack second)
-        {
-            return first.Id == second.Id && first.SourceId == second.SourceId && first.EndpointId == second.EndpointId;
         }
     }
 }

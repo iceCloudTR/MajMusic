@@ -3,6 +3,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Infrastructure.Application;
@@ -22,10 +23,18 @@ namespace MajMusic.Tests
             {
                 await VerifyRestartAndIsolationAsync(Path.Combine(root, "restart"));
                 await VerifyAccountChoicesAsync(Path.Combine(root, "choices"));
+                await VerifyEndpointEditorKeepsCurrentAccountAsync(Path.Combine(root, "endpoint-edit"));
+                await VerifyLegacyAccountsAsync(Path.Combine(root, "legacy-guest"), guest: true);
+                await VerifyLegacyAccountsAsync(Path.Combine(root, "legacy-selected"), guest: false);
+                await VerifyLegacyAccountsAsync(Path.Combine(root, "legacy-cleanup-retry"), guest: false, retryCleanup: true);
+                await VerifyFailedAccountWritesAsync(Path.Combine(root, "failed-writes"));
+                await VerifyRejectedFullSettingsSaveAsync(Path.Combine(root, "full-save-failure"), cancel: false);
+                await VerifyRejectedFullSettingsSaveAsync(Path.Combine(root, "full-save-cancel"), cancel: true);
                 await VerifyFailureIsolationAsync(Path.Combine(root, "failures"));
                 await VerifyGuestDuringVaultReadAsync(Path.Combine(root, "guest-race"));
                 await VerifyGuestDuringRequestAsync(Path.Combine(root, "guest-request-race"));
                 await VerifyAutomaticChoiceDuringVaultReadAsync(Path.Combine(root, "automatic-choice-race"));
+                await VerifyLaterAutomaticChoiceAsync(Path.Combine(root, "queued-automatic"));
                 await VerifyOfflineDuringLoginAsync(Path.Combine(root, "offline-race"));
                 await VerifyAddressAndRemovalAsync(Path.Combine(root, "cleanup"));
                 await VerifyTransientSessionReloadAsync(Path.Combine(root, "transient-reload"));
@@ -47,6 +56,22 @@ namespace MajMusic.Tests
                     Directory.Delete(resolved, true);
                 }
             }
+        }
+
+        /// <summary>A metadata draft captured before an offline account edit cannot overwrite the saved account or its consent.</summary>
+        private static async Task VerifyEndpointEditorKeepsCurrentAccountAsync(string root)
+        {
+            using var workspace = new MusicWorkspace(root, credentialStore: new MemoryCredentialStore());
+            await workspace.LoadSettingsAsync();
+            var draft = await workspace.SaveEndpointAsync(Endpoint("edited"));
+            await workspace.SaveEndpointAsync(Endpoint("other"));
+            var current = await workspace.SaveAccountAsync(draft, "Alice", null, false, false);
+            await workspace.SetCloudCollectionUsageAsync(current, current.SelectedAccountId!, true);
+            var saved = await workspace.SaveEndpointSelectionAsync(draft.Id, draft with { Name = "Renamed" });
+            var edited = saved.Endpoints.Single(endpoint => endpoint.Id == draft.Id);
+            TestAssert.True(saved.ActiveEndpointId == draft.Id && saved.Endpoints.Count == 2 && edited.Name == "Renamed"
+                && edited.SelectedAccountId == current.SelectedAccountId && edited.Accounts.Single().UseCloudCollections,
+                "Saving an older address draft must preserve the current offline account and collection choice.");
         }
 
         /// <summary>Restores account/Guest choices without startup requests and authenticates only after explicit opt-in.</summary>
@@ -104,9 +129,9 @@ namespace MajMusic.Tests
             TestAssert.Equal(beforeRepeated, handler.Usernames.Count, "An already authenticated selected account is not logged in twice.");
         }
 
-        /// <summary>Allows multiple saved accounts while preserving a single explicitly selected automatic choice.</summary>
+        /// <summary>Replaces the single saved account while preserving its remembered-password behavior.</summary>
         /// <param name="root">The isolated application-data directory.</param>
-        /// <returns>A task representing account changes and remembered-password removal.</returns>
+        /// <returns>A task representing account replacement and remembered-password removal.</returns>
         private static async Task VerifyAccountChoicesAsync(string root)
         {
             var vault = new MemoryCredentialStore();
@@ -120,23 +145,202 @@ namespace MajMusic.Tests
             var alice = endpoint.SelectedAccountId!;
             endpoint = await workspace.SaveAccountAsync(endpoint, "Bob", "fixture-b", true, true);
             var bob = endpoint.SelectedAccountId!;
-            TestAssert.Equal(2, endpoint.Accounts.Count, "Saving another account must retain the first account.");
-            TestAssert.Equal(bob, endpoint.Accounts.Single(item => item.AutoLogin).Id, "Choosing automatic Bob must clear Alice's automatic flag.");
-            endpoint = await workspace.SelectAccountAsync(endpoint, alice);
+            TestAssert.Equal(1, endpoint.Accounts.Count, "Saving another account replaces the previous account for this endpoint.");
+            TestAssert.Equal(bob, endpoint.Accounts.Single(item => item.AutoLogin).Id, "The replacement account owns the automatic-login choice.");
+            TestAssert.Equal(1, vault.Count, "Replacing an account removes the previous account password.");
+            await TestAssert.ThrowsAsync<InvalidOperationException>(() => workspace.SelectAccountAsync(endpoint, alice));
             workspace.SetOnlineEnabled(true);
-            TestAssert.Equal(0, (await workspace.AutoLoginAsync()).Count, "Selecting a nonautomatic account cannot log in the other remembered account.");
-            endpoint = await workspace.SaveAccountAsync(endpoint, "Alice", null, true, true);
-            await workspace.LoginSavedAccountAsync(endpoint, alice);
-            TestAssert.Equal("Alice", workspace.GetEndpointSessions().Single().Username, "A selected remembered password can be reused without retyping it.");
-            endpoint = await workspace.SaveAccountAsync(endpoint, "Alice", null, false, false);
-            TestAssert.Equal(1, vault.Count, "Turning remember-password off removes only that account's password.");
-            await TestAssert.ThrowsAsync<InvalidOperationException>(() => workspace.LoginSavedAccountAsync(endpoint, alice));
-            endpoint = await workspace.RemoveAccountAsync(endpoint, alice);
-            TestAssert.True(endpoint.SelectedAccountId is null && endpoint.Accounts.Single().Id == bob, "Removing the selected account chooses Guest and retains unrelated accounts.");
-            TestAssert.True(!workspace.GetEndpointSessions().Single().IsLoggedIn, "Removing the selected account also clears its live session.");
+            var results = await workspace.AutoLoginAsync();
+            TestAssert.Equal(1, results.Count, "The one selected automatic account can log in.");
+            TestAssert.Equal("Bob", workspace.GetEndpointSessions().Single().Username, "The replacement account uses its own remembered password.");
+            endpoint = await workspace.SaveAccountAsync(endpoint, "Bob", null, true, false);
+            await workspace.LoginSavedAccountAsync(endpoint, bob);
+            TestAssert.Equal("Bob", workspace.GetEndpointSessions().Single().Username, "A selected remembered password can be reused without retyping it.");
+            endpoint = await workspace.SaveAccountAsync(endpoint, "Bob", null, false, false);
+            TestAssert.Equal(0, vault.Count, "Turning remember-password off removes the account password.");
+            await TestAssert.ThrowsAsync<InvalidOperationException>(() => workspace.LoginSavedAccountAsync(endpoint, bob));
             endpoint = await workspace.RemoveAccountAsync(endpoint, bob);
-            TestAssert.Equal(0, vault.Count, "Removing the last remembered account removes its remaining vault entry.");
+            TestAssert.True(endpoint.SelectedAccountId is null && endpoint.Accounts.Count == 0, "Removing the selected account leaves Guest with no saved account.");
+            TestAssert.True(!workspace.GetEndpointSessions().Single().IsLoggedIn, "Removing the selected account also clears its live session.");
             TestAssert.Equal(0, endpoint.Accounts.Count, "Removed accounts cannot reappear in selectors.");
+        }
+
+        /// <summary>Migrates a real multi-slot JSON document while preserving Guest or the explicitly selected slot.</summary>
+        /// <param name="root">The generated fixture directory.</param>
+        /// <param name="guest">Whether the legacy user selected Guest.</param>
+        /// <param name="retryCleanup">Whether to fail the first vault cleanup and reopen the workspace before retrying.</param>
+        /// <returns>The migration, cleanup and restart checks.</returns>
+        private static async Task VerifyLegacyAccountsAsync(string root, bool guest, bool retryCleanup = false)
+        {
+            var vault = new MemoryCredentialStore();
+            using var handler = new LoginTransport();
+            using var client = new HttpClient(handler, false);
+            var endpoint = Endpoint("legacy");
+            var accounts = new List<SavedEndpointAccount>();
+            foreach (var name in new[] { "First", "Second" })
+            {
+                // Generate both original keys using the real vault-key scheme and the same endpoint identity.
+                using var seed = new MusicWorkspace(Path.Combine(root, name), client, client, credentialStore: vault);
+                await seed.LoadSettingsAsync();
+                await seed.SaveEndpointAsync(endpoint);
+                var saved = await seed.SaveAccountAsync(endpoint, name, "fixture-" + name, true, name == "First");
+                accounts.Add(saved.Accounts.Single() with { UseCloudCollections = true });
+            }
+
+            var selectedId = guest ? null : accounts[1].Id;
+            var retained = guest ? accounts[0] : accounts[1];
+            var legacy = new AppSettings { OnlineEnabled = true, Endpoints = [endpoint with { Accounts = accounts, SelectedAccountId = selectedId }] };
+            var path = Path.Combine(root, "settings.json");
+            var disk = new JsonSettingsStore(path);
+            var json = JsonSerializer.Serialize(legacy, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            await File.WriteAllTextAsync(path, json);
+            await TestAssert.ThrowsAsync<InvalidDataException>(() => disk.SaveAsync(legacy));
+            if (retryCleanup)
+            {
+                using var firstAttempt = new MusicWorkspace(root, client, client, credentialStore: vault);
+                vault.FailNextDelete = true;
+                await TestAssert.ThrowsAsync<InvalidOperationException>(() => firstAttempt.LoadSettingsAsync());
+                TestAssert.True(!vault.FailNextDelete && vault.Count == 2, "The injected cleanup failure must leave the discarded key for the next workspace to remove.");
+            }
+
+            using var workspace = new MusicWorkspace(root, client, client, credentialStore: vault);
+            var migrated = (await workspace.LoadSettingsAsync()).Endpoints.Single();
+            var onDisk = (await disk.LoadAsync()).Endpoints.Single();
+            TestAssert.True(migrated.Accounts.Single() == retained && onDisk.Accounts.Single() == retained
+                && migrated.SelectedAccountId == selectedId && onDisk.SelectedAccountId == selectedId,
+                "Migration must keep the selected slot or retain the first slot under Guest without selecting it.");
+            TestAssert.True(vault.Count == 1 && vault.ContainsSecret("fixture-" + retained.Username) && vault.ReadCount == 0,
+                "Migration must remove only discarded credentials without retrieving any password.");
+            var automatic = await workspace.AutoLoginAsync();
+            TestAssert.True(automatic.Count == 0 && (await workspace.SynchronizeCloudCollectionsAsync()).Count == 0 && handler.Usernames.Count == 0,
+                "Neither Guest nor an unselected automatic account authorizes a login or cloud request.");
+        }
+
+        /// <summary>Checks both stores after rejected settings publications and canceled staged credential edits.</summary>
+        /// <param name="root">The isolated settings and vault fixture.</param>
+        /// <returns>The failed update and retry checks.</returns>
+        private static async Task VerifyFailedAccountWritesAsync(string root)
+        {
+            var vault = new MemoryCredentialStore();
+            var store = new CloudCollectionPreferenceTests.GateStore(Path.Combine(root, "settings.json"));
+            using var handler = new LoginTransport();
+            using var client = new HttpClient(handler, false);
+            using var workspace = new MusicWorkspace(root, client, client, store, vault);
+            await workspace.LoadSettingsAsync();
+            var endpoint = await workspace.SaveEndpointAsync(Endpoint("save-failure"));
+            store.FailNextSave();
+            await TestAssert.ThrowsAsync<IOException>(() => workspace.SaveAccountAsync(endpoint, "First", "fixture-new", true, false));
+            TestAssert.True(vault.Count == 0 && (await store.LoadAsync()).Endpoints.Single().Accounts.Count == 0,
+                "A first-time password must be removed when its account was never published.");
+            endpoint = await workspace.SaveAccountAsync(endpoint, "Alice", "fixture-original", true, true);
+            endpoint = await workspace.SetCloudCollectionUsageAsync(endpoint, endpoint.SelectedAccountId!, true);
+            using (var unopened = new MusicWorkspace(root, client, client, store, vault))
+            {
+                var saves = store.Saves;
+                await TestAssert.ThrowsAsync<InvalidOperationException>(() => unopened.RemoveEndpointAsync(endpoint.Id));
+                await workspace.RemoveEndpointAsync("missing-source");
+                TestAssert.Equal(saves, store.Saves, "Removing from an unloaded snapshot or removing an absent endpoint cannot overwrite settings.");
+            }
+
+            var original = endpoint.Accounts.Single();
+            foreach (var change in new Func<Task>[]
+            {
+                () => workspace.SaveAccountAsync(endpoint, "Bob", "fixture-replacement", true, false),
+                () => workspace.SaveAccountAsync(endpoint, "Alice", "fixture-rotation", true, false),
+                () => workspace.SaveAccountAsync(endpoint, "Alice", null, false, false),
+                () => workspace.RemoveAccountAsync(endpoint, original.Id),
+                () => workspace.SaveEndpointAsync(endpoint with { BaseUri = new Uri("https://replacement.example.invalid/api/") }),
+                () => workspace.RemoveEndpointAsync(endpoint.Id)
+            })
+            {
+                store.FailNextSave();
+                await TestAssert.ThrowsAsync<IOException>(change);
+                var persisted = (await store.LoadAsync()).Endpoints.Single();
+                TestAssert.True(persisted.BaseUri == endpoint.BaseUri && persisted.SelectedAccountId == original.Id
+                    && persisted.Accounts.Single() == original && vault.Count == 1 && vault.ContainsSecret("fixture-original"),
+                    "A rejected publication must retain the original source, selected account, cloud flag and protected password together.");
+            }
+
+            store.PauseNext();
+            using var cancellation = new CancellationTokenSource();
+            workspace.SetOnlineEnabled(true);
+            var canceled = workspace.SaveAccountAsync(endpoint, "Alice", "fixture-canceled", true, false, cancellation.Token);
+            Task login;
+            try
+            {
+                await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                var reads = vault.ReadCount;
+                login = workspace.LoginSavedAccountAsync(endpoint, original.Id);
+                TestAssert.True(!login.IsCompleted && vault.ReadCount == reads && handler.Usernames.Count == 0,
+                    "A new login must not read a staged password during a pending settings write.");
+                cancellation.Cancel();
+                await TestAssert.ThrowsAsync<OperationCanceledException>(() => canceled);
+            }
+            finally
+            {
+                store.Release.TrySetResult();
+            }
+
+            await login.WaitAsync(TimeSpan.FromSeconds(3));
+            var expected = Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes("fixture-original")));
+            TestAssert.True(vault.Count == 1 && vault.ContainsSecret("fixture-original") && handler.LastDigest == expected,
+                "Cancellation must restore the original secret before releasing a waiting login.");
+            var retry = await workspace.SaveAccountAsync(endpoint, "Bob", "fixture-replacement", true, false);
+            TestAssert.True(retry.Accounts.Single() is { Username: "Bob", UseCloudCollections: false } && retry.SelectedAccountId != original.Id
+                && vault.Count == 1 && vault.ContainsSecret("fixture-replacement"), "Retry must replace only the intended slot and secret.");
+        }
+
+        /// <summary>Retains the saved source, account and usable credential after a full settings replacement fails.</summary>
+        /// <param name="root">The isolated application-data directory.</param>
+        /// <param name="cancel">Whether to cancel a pending publication or inject a settings write failure.</param>
+        /// <returns>The persistence and saved-login checks.</returns>
+        private static async Task VerifyRejectedFullSettingsSaveAsync(string root, bool cancel)
+        {
+            var store = new CloudCollectionPreferenceTests.GateStore(Path.Combine(root, "settings.json"));
+            var vault = new MemoryCredentialStore();
+            using var handler = new LoginTransport();
+            using var client = new HttpClient(handler, false);
+            using var workspace = new MusicWorkspace(root, client, client, store, vault);
+            var endpoint = Endpoint("full-save");
+            var initial = await workspace.LoadSettingsAsync();
+            await workspace.SaveSettingsAsync(initial with { Endpoints = [endpoint], ActiveEndpointId = endpoint.Id, OnlineEnabled = true });
+            const string password = "fixture-full-save";
+            endpoint = await workspace.SaveAccountAsync(endpoint, "Alice", password, true, true);
+            endpoint = await workspace.SetCloudCollectionUsageAsync(endpoint, endpoint.SelectedAccountId!, true);
+            var account = endpoint.Accounts.Single();
+            var original = await workspace.LoadSettingsAsync();
+            var removal = original with { Endpoints = [], ActiveEndpointId = null };
+            if (cancel)
+            {
+                using var cancellation = new CancellationTokenSource();
+                store.PauseNext();
+                var save = workspace.SaveSettingsAsync(removal, cancellation.Token);
+                try
+                {
+                    await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                    cancellation.Cancel();
+                    await TestAssert.ThrowsAsync<OperationCanceledException>(() => save.WaitAsync(TimeSpan.FromSeconds(3)));
+                }
+                finally
+                {
+                    store.Release.TrySetResult();
+                }
+            }
+            else
+            {
+                store.FailNextSave();
+                await TestAssert.ThrowsAsync<IOException>(() => workspace.SaveSettingsAsync(removal));
+            }
+
+            var persisted = await store.LoadAsync();
+            var source = persisted.Endpoints.Single();
+            TestAssert.True(persisted.ActiveEndpointId == endpoint.Id && source.Id == endpoint.Id && source.BaseUri == endpoint.BaseUri
+                && source.SelectedAccountId == account.Id && source.Accounts.Single() == account,
+                "A rejected full save must preserve the original endpoint, selected account and preferences on disk.");
+            await workspace.LoginSavedAccountAsync(endpoint, account.Id);
+            var digest = Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(password)));
+            TestAssert.True(handler.Usernames.SequenceEqual([account.Username]) && handler.LastDigest == digest,
+                "The current workspace must still log in using the original protected password after a rejected full save.");
         }
 
         /// <summary>Isolates a refused account from another endpoint's successful automatic login.</summary>
@@ -258,6 +462,36 @@ namespace MajMusic.Tests
             TestAssert.True(!workspace.GetEndpointSessions().Single().IsLoggedIn, "Unchecking pending automatic login cannot publish an obsolete account session.");
         }
 
+        /// <summary>Rechecks an endpoint's automatic opt-in after a previous source delays the batch.</summary>
+        /// <param name="root">The isolated fixture directory.</param>
+        /// <returns>The two-source authentication ordering check.</returns>
+        private static async Task VerifyLaterAutomaticChoiceAsync(string root)
+        {
+            using var handler = new LoginTransport { BlockLogin = true };
+            using var client = new HttpClient(handler, false);
+            using var workspace = new MusicWorkspace(root, client, client, credentialStore: new MemoryCredentialStore());
+            await workspace.LoadSettingsAsync();
+            var first = await workspace.SaveEndpointAsync(Endpoint("first"));
+            var second = await workspace.SaveEndpointAsync(Endpoint("second"));
+            await workspace.SaveAccountAsync(first, "First", "fixture-first", true, true);
+            second = await workspace.SaveAccountAsync(second, "Second", "fixture-second", true, true);
+            workspace.SetOnlineEnabled(true);
+            var batch = workspace.AutoLoginAsync();
+            try
+            {
+                await handler.LoginStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                await workspace.SaveAccountAsync(second, "Second", null, true, false);
+            }
+            finally
+            {
+                handler.ReleaseLogin.TrySetResult();
+            }
+
+            var results = await batch.WaitAsync(TimeSpan.FromSeconds(3));
+            TestAssert.True(results.Single().EndpointId == first.Id && handler.Usernames.SequenceEqual(["First"]),
+                "A stale batch snapshot cannot authenticate the second account after its automatic choice was unchecked.");
+        }
+
         /// <summary>Forgets secrets when their address or source is removed and validates before destructive cleanup.</summary>
         /// <param name="root">The isolated application-data directory.</param>
         /// <returns>A task representing credential scoping and cleanup.</returns>
@@ -330,10 +564,12 @@ namespace MajMusic.Tests
             endpoint = await workspace.SelectAccountAsync(endpoint, endpoint.SelectedAccountId);
             await workspace.LoginSavedAccountAsync(endpoint, endpoint.SelectedAccountId!);
             settings = await workspace.LoadSettingsAsync();
-            var renamedAccount = endpoint.Accounts.Single() with { Username = "Another saved name" };
+            var renamedAccount = endpoint.Accounts.Single() with { Username = "Another saved name", UseCloudCollections = true };
             await workspace.SaveSettingsAsync(settings with { Endpoints = [endpoint with { Accounts = [renamedAccount] }] });
             TestAssert.True(!workspace.GetEndpointSessions().Single().IsLoggedIn,
                 "Changing the selected account's identity must still retire an account that no longer matches it.");
+            TestAssert.True((await disk.LoadAsync()).Endpoints.Single().Accounts.Single() is { RememberPassword: false, AutoLogin: false, UseCloudCollections: false }
+                && vault.Count == 0, "Reusing a slot ID for a different username cannot carry authentication or collection authorization forward.");
         }
 
         /// <summary>Preserves an explicit runtime online choice made while initial preferences are still loading.</summary>
@@ -387,10 +623,16 @@ namespace MajMusic.Tests
             private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
             /// <summary>Gets the number of independent stored secrets.</summary>
             public int Count => _values.Count;
+            /// <summary>Checks which generated secret survived a failed update.</summary>
+            /// <param name="secret">The generated fixture value.</param>
+            /// <returns>Whether the fixture vault contains that value.</returns>
+            public bool ContainsSecret(string secret) => _values.ContainsValue(secret);
             /// <summary>Gets the number of password lookups.</summary>
             public int ReadCount { get; private set; }
             /// <summary>Gets or sets whether the next lookup waits for an explicit test release.</summary>
             public bool BlockNextRead { get; set; }
+            /// <summary>Gets or sets whether the next credential removal fails before altering the vault.</summary>
+            public bool FailNextDelete { get; set; }
             /// <summary>Signals that the blocked lookup is pending.</summary>
             public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             /// <summary>Releases the blocked lookup after a newer user choice.</summary>
@@ -423,6 +665,12 @@ namespace MajMusic.Tests
             public Task DeleteAsync(string key, CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (FailNextDelete)
+                {
+                    FailNextDelete = false;
+                    throw new InvalidOperationException("Generated vault deletion failure.");
+                }
+
                 _values.Remove(key);
                 return Task.CompletedTask;
             }
@@ -443,6 +691,8 @@ namespace MajMusic.Tests
             public TaskCompletionSource ReleaseLogin { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             /// <summary>Signals cancellation of a source-owned login request.</summary>
             public TaskCompletionSource LoginCanceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            /// <summary>Gets the generated wire digest to verify which fixture credential was used.</summary>
+            public string? LastDigest { get; private set; }
 
             /// <inheritdoc />
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -459,6 +709,10 @@ namespace MajMusic.Tests
                     if (part.Headers.ContentDisposition?.Name?.Trim('"') == "username")
                     {
                         username = await part.ReadAsStringAsync(cancellationToken);
+                    }
+                    else if (part.Headers.ContentDisposition?.Name?.Trim('"') == "password")
+                    {
+                        LastDigest = await part.ReadAsStringAsync(cancellationToken);
                     }
                 }
 

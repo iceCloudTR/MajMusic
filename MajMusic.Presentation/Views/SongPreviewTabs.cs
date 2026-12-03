@@ -7,6 +7,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Styling;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.ViewModels;
 using TKCode.Arc;
@@ -14,7 +16,7 @@ using TKCode.Arc;
 namespace MajMusic.Presentation.Views
 {
     /// <summary>Displays comments and available Simai difficulties in the same animated tab strip.</summary>
-    public sealed class SongPreviewTabs : SegmentedControl
+    public sealed class SongPreviewTabs : MusicSegmentedControl
     {
         /// <summary>Enables the details tab used by the compact song sheet.</summary>
         public static readonly StyledProperty<bool> ShowOverviewProperty =
@@ -22,20 +24,50 @@ namespace MajMusic.Presentation.Views
 
         private static readonly string[] ShortNames = ["EZ", "B", "A", "EX", "M", "Re", "宴"];
         private static readonly string[] FullNames = ["Easy", "Basic", "Advanced", "Expert", "Master", "Re:Master", "UTAGE"];
+        private UniformGrid? _tabGrid;
+        private int _tabRows = 1;
+        private bool _compactHeight;
+        internal event Action<int>? RowsChanged;
+
+        internal void SetCompactHeight(bool compact)
+        {
+            if (_compactHeight != compact)
+            {
+                _compactHeight = compact;
+                InvalidateMeasure();
+            }
+        }
         private MainViewModel? _owner;
         private IReadOnlyList<ChartPreviewDifficulty>? _difficulties;
         private bool _lastOverview;
         private bool _lastComments;
+        private bool _lastPendingChart;
+        private bool _drawerPreview;
+        private const int PendingChartSlot = 8;
         private bool _attached;
         private bool _synchronizing;
         private bool _preferOverview;
 
-        /// <summary>Creates a single row with equal tabs and Arc's sliding selection indicator.</summary>
+        /// <summary>Projects the default difficulty into the tab strip without selecting a chart session.</summary>
+        internal void SetDrawerPreview(bool preview)
+        {
+            if (_drawerPreview != preview)
+            {
+                _drawerPreview = preview;
+                Synchronize();
+            }
+        }
+
+        /// <summary>Creates equal-width tabs and Arc's sliding selection indicator.</summary>
         public SongPreviewTabs()
         {
             HorizontalAlignment = HorizontalAlignment.Stretch;
             VerticalAlignment = VerticalAlignment.Center;
-            ItemsPanel = new FuncTemplate<Panel?>(() => new UniformGrid { Rows = 1 });
+            ItemsPanel = new FuncTemplate<Panel?>(() => _tabGrid = new UniformGrid { Rows = _tabRows });
+            Styles.Add(new Style(selector => selector.Is<TogglesItem>().Class(TogglesItem.SelectedPseudoClass))
+            {
+                Setters = { new Setter(ForegroundProperty, new DynamicResourceExtension("MusicTextBrush")) }
+            });
             SelectionChanged += OnTabSelected;
             DataContextChanged += (_, _) =>
             {
@@ -80,6 +112,23 @@ namespace MajMusic.Presentation.Views
         }
 
         /// <inheritdoc />
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            // Keep comments reachable when opening the furthest difficulty in a narrow preview column.
+            var rows = !_compactHeight && Items.Count * 50 > availableSize.Width ? 2 : 1;
+            if (rows != _tabRows)
+            {
+                _tabRows = rows;
+                RowsChanged?.Invoke(rows);
+            }
+            if (_tabGrid is { } panel && panel.Rows != _tabRows)
+            {
+                panel.Rows = _tabRows;
+            }
+            return base.MeasureOverride(availableSize);
+        }
+
+        /// <inheritdoc />
         protected override void PrepareContainerForItemOverride(Control container, object? item, int index)
         {
             base.PrepareContainerForItemOverride(container, item, index);
@@ -115,6 +164,7 @@ namespace MajMusic.Presentation.Views
             }
             if (args.PropertyName is nameof(MainViewModel.IsSongDetailsExpanded)
                 or nameof(MainViewModel.IsSongSocialVisible) or nameof(MainViewModel.IsSongChartPreviewSelected)
+                or nameof(MainViewModel.DrawerChartSource)
                 or nameof(MainViewModel.MajViewDifficulties) or nameof(MainViewModel.SelectedMajViewDifficulty))
             {
                 Synchronize();
@@ -125,20 +175,33 @@ namespace MajMusic.Presentation.Views
         {
             var owner = _owner;
             var difficulties = owner?.MajViewDifficulties;
-            var showComments = !ShowOverview || owner?.IsSongSocialVisible == true;
-            int? selectedValue = owner?.IsSongChartPreviewSelected == true
-                ? difficulties?.Any(item => item.Number == owner.SelectedMajViewDifficulty) == true
-                    ? owner.SelectedMajViewDifficulty : null
-                : ShowOverview && (_preferOverview || !showComments) ? -1 : 0;
+            if (ShowOverview && difficulties is not { Count: > 0 } && owner?.DrawerChartSource is { } cached)
+            {
+                difficulties = cached.Difficulties;
+            }
+            var showComments = owner?.IsSongSocialVisible == true;
+            var chart = _drawerPreview || owner?.IsSongChartPreviewSelected == true;
+            var pendingChart = ShowOverview && chart && difficulties is not { Count: > 0 };
+            int? selectedValue = ShowOverview && (_preferOverview || !showComments) ? -1 : showComments ? 0 : null;
+            if (chart)
+            {
+                var difficulty = difficulties?.FirstOrDefault(item => item.Number == owner?.SelectedMajViewDifficulty);
+                if (ShowOverview)
+                {
+                    difficulty ??= difficulties?.LastOrDefault();
+                }
+                selectedValue = pendingChart ? PendingChartSlot : difficulty?.Number;
+            }
             _synchronizing = true;
             try
             {
                 if (ItemsSource is null || !ReferenceEquals(_difficulties, difficulties) || _lastOverview != ShowOverview
-                    || _lastComments != showComments)
+                    || _lastComments != showComments || _lastPendingChart != pendingChart)
                 {
                     _difficulties = difficulties;
                     _lastOverview = ShowOverview;
                     _lastComments = showComments;
+                    _lastPendingChart = pendingChart;
                     List<PreviewOption> tabs = new();
                     if (ShowOverview)
                     {
@@ -148,6 +211,10 @@ namespace MajMusic.Presentation.Views
                     {
                         tabs.Add(new PreviewOption(0, "评论", "评论"));
                     }
+                    if (pendingChart)
+                    {
+                        tabs.Add(new PreviewOption(PendingChartSlot, "谱面", "谱面预览"));
+                    }
                     if (difficulties is not null)
                     {
                         foreach (var difficulty in difficulties)
@@ -156,11 +223,11 @@ namespace MajMusic.Presentation.Views
                             {
                                 continue;
                             }
-                            var name = ShortNames[difficulty.Number - 1];
+                            var nameIndex = difficulty.Number - 1;
                             var level = difficulty.Level?.Trim();
-                            var label = level is { Length: > 0 and <= 3 } && (!ShowOverview || difficulties.Count < 6)
-                                ? $"{name} {level}" : name;
-                            tabs.Add(new PreviewOption(difficulty.Number, label, $"难度 {difficulty.Number} · {FullNames[difficulty.Number - 1]} {level}".TrimEnd()));
+                            var levelSuffix = string.IsNullOrEmpty(level) ? string.Empty : $" {level}";
+                            tabs.Add(new PreviewOption(difficulty.Number, ShortNames[nameIndex] + levelSuffix,
+                                $"难度 {difficulty.Number} · {FullNames[nameIndex]}{levelSuffix}"));
                         }
                     }
                     ItemsSource = tabs;
@@ -175,7 +242,8 @@ namespace MajMusic.Presentation.Views
 
         private async void OnTabSelected(object? sender, SelectionChangedEventArgs args)
         {
-            if (_synchronizing || !ReferenceEquals(args.Source, this) || SelectedValue is not int slot
+            if (_synchronizing || _drawerPreview || !ReferenceEquals(args.Source, this) || SelectedValue is not int slot
+                || slot == PendingChartSlot
                 || _owner is not { IsSongDetailsExpanded: true } owner)
             {
                 return;

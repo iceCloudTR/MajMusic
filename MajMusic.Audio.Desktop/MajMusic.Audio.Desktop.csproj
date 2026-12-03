@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <ItemGroup>
+        <InternalsVisibleTo Include="MajMusic" />
+        <InternalsVisibleTo Include="WindowsAudio" />
         <ProjectReference Include="../MajMusic.Core/MajMusic.Core.csproj" />
         <PackageReference Include="LibVLCSharp" Version="3.10.2" />
     </ItemGroup>

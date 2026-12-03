@@ -49,6 +49,7 @@ namespace MajMusic.Tests
             }
 
             await using var model = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()));
+            workspace.Inner.Settings = workspace.Inner.Settings with { CardLayout = SongCardLayout.Loose };
             await model.InitializeAsync();
             await model.OpenPlaylistFromMenuAsync(model.Playlists.Single(item => item.Id == "row-browser-playlist-0"));
             var view = new MainView { DataContext = model };

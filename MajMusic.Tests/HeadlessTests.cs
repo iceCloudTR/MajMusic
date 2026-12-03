@@ -120,7 +120,7 @@ namespace MajMusic.Tests
                         var position = item.TranslatePoint(default, trackList);
                         return position is { } point && point.Y >= 0 && point.Y + item.Bounds.Height <= trackList.Bounds.Height;
                     }).ToArray();
-                    TestAssert.True(visibleCards.Length >= viewModel.BrowseColumns && visibleCards.All(HasLooseCardProportions),
+                    TestAssert.True(visibleCards.Length >= viewModel.BrowseColumns && visibleCards.All(HasSmallCardProportions),
                         "The indexed library must use the same complete artwork cards as recommendations.");
                     TestAssert.True(trackList.GetVisualDescendants().OfType<SongCard>().Count() < viewModel.CardTracks.Count,
                         "The complete library must retain row virtualization rather than realizing every song.");
@@ -198,27 +198,10 @@ namespace MajMusic.Tests
                     var primaryCard = view.GetVisualDescendants().OfType<EndpointCardView>()
                         .Single(card => ((EndpointCardViewModel)card.DataContext!).Id == "guest-a");
                     var accountCard = (EndpointCardViewModel)primaryCard.DataContext!;
-                    var accountPicker = primaryCard.FindControl<ArcSelect>("SavedAccountPicker")!;
+                    TestAssert.True(primaryCard.FindControl<ArcSelect>("SavedAccountPicker") is null,
+                        "An endpoint card must expose one account editor without a multi-account picker.");
                     TestAssert.Equal("Render B", accountCard.SelectedAccount?.DisplayName,
-                        "The actual selector must restore the configured account without logging in.");
-                    accountPicker.SelectedIndex = 0;
-                    Dispatcher.UIThread.RunJobs();
-                    while (!accountCard.IsIdle)
-                    {
-                        await Task.Delay(10, timeout.Token);
-                    }
-
-                    TestAssert.True((await workspace.LoadSettingsAsync(timeout.Token)).Endpoints.First().SelectedAccountId is null,
-                        "Selecting Guest through the actual control must persist that choice.");
-                    accountPicker.SelectedIndex = 1;
-                    Dispatcher.UIThread.RunJobs();
-                    while (!accountCard.IsIdle)
-                    {
-                        await Task.Delay(10, timeout.Token);
-                    }
-
-                    TestAssert.Equal("Render A", accountCard.SelectedAccount?.DisplayName,
-                        "Selecting a saved account through the actual control must update the editor.");
+                        "The account editor must restore the one configured account without logging in.");
                     primaryCard.FindControl<CheckBox>("AutoLoginToggle")!.IsChecked = true;
                     Dispatcher.UIThread.RunJobs();
                     TestAssert.True(accountCard.AutoLogin && accountCard.RememberPassword
@@ -349,8 +332,8 @@ namespace MajMusic.Tests
             var initialCards = cardsList.GetVisualDescendants().OfType<SongCard>().ToArray();
             TestAssert.True(initialCards.Length < viewModel.CardTracks.Count,
                 "A long artwork feed must realize only the viewport and its nearby rows.");
-            TestAssert.Equal(2, viewModel.BrowseColumns, "A normal desktop must show two artwork columns.");
-            TestAssert.True(initialCards.Length > 0 && initialCards.All(HasLooseCardProportions),
+            TestAssert.Equal(4, viewModel.BrowseColumns, "The default small layout fits four artwork columns at 1100 DIP.");
+            TestAssert.True(initialCards.Length > 0 && initialCards.All(HasSmallCardProportions),
                 "Artwork cards must retain two-to-one proportions inside their outline.");
             SaveFrame(window, Path.Combine(output, "ui-home.png"));
             AssertChromeGeometry(view);
@@ -389,7 +372,7 @@ namespace MajMusic.Tests
             window.Height = 900;
             Dispatcher.UIThread.RunJobs();
             await WaitForBrowseCoversAsync(view);
-            TestAssert.Equal(3, viewModel.BrowseColumns, "A wide desktop must show three artwork columns.");
+            TestAssert.Equal(5, viewModel.BrowseColumns, "The default small layout fits five artwork columns at 1540 DIP.");
             SaveFrame(window, Path.Combine(output, "ui-home-wide.png"));
             window.Width = 1100;
             window.Height = 760;
@@ -427,7 +410,7 @@ namespace MajMusic.Tests
             AssertChromeGeometry(view);
             cardsList = browser.ActiveList;
             var searchCards = cardsList.GetVisualDescendants().OfType<SongCard>().Where(card => card.IsEffectivelyVisible).ToArray();
-            TestAssert.True(cardsList.IsVisible && searchCards.Length > 0 && searchCards.All(HasLooseCardProportions),
+            TestAssert.True(cardsList.IsVisible && searchCards.Length > 0 && searchCards.All(HasSmallCardProportions),
                 "Search results must use the same artwork cards in the active library list.");
             var precedingCover = viewModel.Cover;
             TestAssert.True(cardsList.Focus(), "The shared artwork browser must accept keyboard focus.");
@@ -497,7 +480,7 @@ namespace MajMusic.Tests
             window.Width = 720;
             window.Height = 540;
             SaveFrame(window, Path.Combine(output, "ui-home-small.png"));
-            TestAssert.Equal(1, viewModel.BrowseColumns, "The narrow desktop preserves loose cards by fitting a single column beside the inspector.");
+            TestAssert.Equal(2, viewModel.BrowseColumns, "The narrow desktop fits two small cards beside the inspector.");
             AssertChromeGeometry(view);
             viewModel.SelectedTrack = viewModel.VisibleTracks[0];
             Dispatcher.UIThread.RunJobs();
@@ -562,7 +545,8 @@ namespace MajMusic.Tests
             backend.SetPosition(TimeSpan.FromSeconds(20));
             await progress.Task.WaitAsync(TimeSpan.FromSeconds(3));
             Dispatcher.UIThread.RunJobs();
-            TestAssert.Equal(20d, slider.Value, "The real slider must display backend progress.");
+            TestAssert.True(slider.Value is >= 20 and <= 20.75, "The real slider starts at the backend position and advances on render frames.");
+            await CheckRenderedPlayheadAsync(window, slider, viewModel, backend);
             TestAssert.Equal(0, backend.SeekCount, "A bound clock update cannot feed back as a seek.");
 
             ArcTestVisuals.SliderThumb(slider).Focus();
@@ -624,13 +608,13 @@ namespace MajMusic.Tests
             }
         }
 
-        /// <summary>Checks the actual artwork and information grid inside a loose card's outline.</summary>
+        /// <summary>Checks the actual artwork and information grid inside a small card's outline.</summary>
         /// <param name="card">The realized card to measure.</param>
         /// <returns>Whether its outlined content keeps the two-to-one aspect ratio within layout rounding.</returns>
-        private static bool HasLooseCardProportions(SongCard card)
+        private static bool HasSmallCardProportions(SongCard card)
         {
             var content = card.FindControl<Grid>("CardArtGrid")!.Bounds;
-            return !card.IsCompact && content.Height > 0 && Math.Abs(content.Width - 2 * content.Height) <= 2;
+            return card.CardLayout == SongCardLayout.Small && content.Height > 0 && Math.Abs(content.Width - 2 * content.Height) <= 2;
         }
 
         /// <summary>Captures an actual rendered headless frame.</summary>
@@ -660,8 +644,8 @@ namespace MajMusic.Tests
                 "The permanent inspector and content must share the player's outside edges.");
             TestAssert.True(Math.Abs(left.Y - right.Y) < 1 && Math.Abs(list.Bounds.Height - details.Bounds.Height) < 1,
                 "The content and permanent inspector must remain aligned vertically.");
-            TestAssert.True(list.CornerRadius == details.CornerRadius && list.CornerRadius == player.CornerRadius,
-                "Main panels must use one corner radius.");
+            TestAssert.True(list.CornerRadius == details.CornerRadius && player.CornerRadius.IsUniform && player.CornerRadius.TopLeft > list.CornerRadius.TopLeft,
+                "Content panels must share their geometry, with a softer silhouette for the floating player.");
             AssertVisibleActions(view);
         }
 
@@ -695,7 +679,8 @@ namespace MajMusic.Tests
 
             foreach (var list in view.GetVisualDescendants().OfType<ListBox>().Where(item => item.IsEffectivelyVisible))
             {
-                if (list is BrowseCardListBox)
+                // Only full-page lists are paginated; the bounded typeahead menu scrolls inside its own viewport.
+                if (list is BrowseCardListBox || list.FindAncestorOfType<LibrarySearchSuggestions>() is not null)
                 {
                     continue;
                 }
@@ -783,6 +768,33 @@ namespace MajMusic.Tests
                 using var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100);
                 return encoded.ToArray();
             }
+        }
+
+        /// <summary>Drives actual display callbacks between two native samples, including the Arc thumb's rendered offset.</summary>
+        internal static async Task CheckRenderedPlayheadAsync(Window window, ArcSlider slider, MainViewModel model, TimelineBackend backend)
+        {
+            var seeks = backend.SeekCount;
+            var reported = model.PositionSeconds;
+            var thumb = ArcTestVisuals.SliderThumb(slider);
+            var firstX = thumb.TranslatePoint(default, window)!.Value.X;
+            var previous = slider.Value;
+            var steps = 0;
+            for (var i = 0; i < 35 && steps < 3; i++)
+            {
+                await Task.Delay(8);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                var current = slider.Value;
+                TestAssert.True(current >= previous, "Playback frames cannot rewind the thumb between audio reports.");
+                if (current > previous)
+                {
+                    steps++;
+                    previous = current;
+                }
+            }
+            TestAssert.True(steps >= 3 && thumb.TranslatePoint(default, window)!.Value.X > firstX
+                && model.PositionSeconds == reported && backend.SeekCount == seeks,
+                "The visible thumb must advance on multiple display frames while the real audio sample stays unchanged.");
         }
 
         /// <summary>Provides an explicit test-only native clock substitute for actual input and binding checks.</summary>

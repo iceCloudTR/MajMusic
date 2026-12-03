@@ -25,6 +25,8 @@ namespace MajMusic.Presentation.ViewModels
         public IReadOnlyList<LocalDirectorySource> VisibleDirectorySources { get; private set; } = Array.Empty<LocalDirectorySource>();
         /// <summary>Gets the playlist page indicator.</summary>
         public string PlaylistPageText => PageText(_playlistPageIndex, _playlistPageSize, Playlists.Count);
+        /// <summary>Gets the zero-based directory page shown in the desktop list.</summary>
+        public int DirectoryPageIndex => _directoryPageIndex;
         /// <summary>Gets the directory page indicator.</summary>
         public string DirectoryPageText => PageText(_directoryPageIndex, _directoryPageSize, DirectorySources.Count);
         /// <summary>Gets the preceding-playlist-page command.</summary>
@@ -88,6 +90,7 @@ namespace MajMusic.Presentation.ViewModels
         private void RefreshDirectoryPages()
         {
             _directoryPageIndex = Math.Clamp(_directoryPageIndex, 0, Math.Max(0, (DirectorySources.Count - 1) / _directoryPageSize));
+            OnPropertyChanged(nameof(DirectoryPageIndex));
             VisibleDirectorySources = DirectorySources.Skip(_directoryPageIndex * _directoryPageSize).Take(_directoryPageSize).ToArray();
             OnPropertyChanged(nameof(VisibleDirectorySources));
             OnPropertyChanged(nameof(DirectoryPageText));

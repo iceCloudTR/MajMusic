@@ -1,21 +1,49 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:MajMusic.Presentation.ViewModels" xmlns:views="using:MajMusic.Presentation.Views"
+             xmlns:theme="using:MajMusic.Presentation.Theme"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc" x:Class="MajMusic.Presentation.Views.ChartPreviewPane"
              x:DataType="vm:MainViewModel" ClipToBounds="True">
     <UserControl.Resources>
         <StreamGeometry x:Key="PracticeExpandGlyph">M 3,6 L 3,3 L 6,3 M 10,3 L 13,3 L 13,6 M 13,10 L 13,13 L 10,13 M 6,13 L 3,13 L 3,10</StreamGeometry>
+        <!-- A single painted face also keeps keyboard focus inside the native chart cutout. -->
+        <ControlTheme x:Key="PracticeLensButton" TargetType="Button">
+            <Setter Property="Width" Value="44" /><Setter Property="Height" Value="44" />
+            <Setter Property="CornerRadius" Value="11" /><Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource MusicFloatingBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource MusicOpticalEdgeBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                      CornerRadius="{TemplateBinding CornerRadius}" Foreground="{TemplateBinding Foreground}"
+                                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+            </Style>
+            <Style Selector="^.practiceSpeed.latched, ^.practiceTransport">
+                <Setter Property="Background" Value="{DynamicResource MusicActionBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource MusicActionInkBrush}" />
+            </Style>
+            <!-- The unlock hold draws its accent progress line on this neutral face. -->
+            <Style Selector="^#PracticeLock.latched">
+                <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+                <Setter Property="BorderThickness" Value="2" />
+            </Style>
+            <Style Selector="^:pressed, ^:focus-visible">
+                <Setter Property="BorderBrush" Value="{DynamicResource MusicTextBrush}" />
+                <Setter Property="BorderThickness" Value="2" />
+            </Style>
+            <Style Selector="^:disabled"><Setter Property="Opacity" Value="0.6" /></Style>
+        </ControlTheme>
     </UserControl.Resources>
     <UserControl.Styles>
         <Style Selector="Button.practiceTool">
-            <Setter Property="Width" Value="44" /><Setter Property="Height" Value="44" />
-            <Setter Property="Padding" Value="0" /><Setter Property="CornerRadius" Value="11" />
-            <Setter Property="BorderBrush" Value="{DynamicResource MusicLineBrush}" /><Setter Property="BorderThickness" Value="1" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
-        </Style>
-        <Style Selector="Button.practiceTool.latched">
-            <Setter Property="Background" Value="{DynamicResource MusicSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+            <Setter Property="Theme" Value="{StaticResource PracticeLensButton}" />
         </Style>
         <Style Selector="Path.practiceGlyph">
             <Setter Property="Width" Value="19" /><Setter Property="Height" Value="19" /><Setter Property="Stretch" Value="Uniform" />
@@ -23,62 +51,83 @@
             <Setter Property="StrokeLineCap" Value="Round" /><Setter Property="StrokeJoin" Value="Round" />
             <Setter Property="IsHitTestVisible" Value="False" />
         </Style>
+        <Style Selector="Button.practiceSpeed.latched Path.practiceGlyph">
+            <Setter Property="Stroke" Value="{DynamicResource MusicActionInkBrush}" />
+        </Style>
         <Style Selector="TextBlock.noteLegend">
             <Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="FontFeatures" Value="tnum" /><Setter Property="LineHeight" Value="15" />
-            <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" /><Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Padding" Value="4,2" /><Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
         </Style>
-        <Style Selector="Button.practiceAction">
-            <Setter Property="MinWidth" Value="44" /><Setter Property="MinHeight" Value="44" />
-            <Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
-            <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Style Selector="TextBlock.practiceTime">
+            <Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontFeatures" Value="tnum" /><Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="Padding" Value="4,0" /><Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+        </Style>
+        <Style Selector="Button.practiceSpeed">
+            <Setter Property="FontSize" Value="12" /><Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <StyleInclude Source="avares://MajMusic.Presentation/Styles/ControlLensStyles.axaml" />
+        <Style Selector="Button#PracticeSettings.onLeft:not(:disabled)">
+            <Setter Property="Background" Value="{DynamicResource MusicControlFace}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource MusicRimLowerLeading}" />
         </Style>
     </UserControl.Styles>
-    <Grid x:Name="PracticeGrid" Background="{DynamicResource MusicRaisedBrush}">
+    <Grid Background="Transparent">
         <views:PracticeStage x:Name="Stage" ClipToBounds="True">
-            <Grid x:Name="PracticeDisc" ClipToBounds="True">
+            <Grid x:Name="PracticeDisc" views:PracticeStage.Slot="Disc" ClipToBounds="True">
                 <StackPanel x:Name="PreviewSetup" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="8">
-                    <TextBlock Text="{Binding MajViewStatus}" Classes="detailMuted" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="300" />
+                    <TextBlock x:Name="PreviewStatus" Classes="detailMuted" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="300" />
                     <arc:Button Content="重试" IsVisible="{Binding CanRetryMajView}" Click="OnRetryMajView" MinHeight="36" HorizontalAlignment="Center" />
                 </StackPanel>
-                <ContentControl x:Name="PreviewSurface" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                <theme:DetailPaneTransition x:Name="DifficultyMotion" IsHitTestVisible="False">
+                    <Decorator x:Name="PreviewSurface" IsVisible="False" />
+                </theme:DetailPaneTransition>
             </Grid>
-            <StackPanel x:Name="PracticeNavigation" views:PracticeStage.Slot="Navigation" Orientation="Horizontal" Spacing="4">
-                <Button x:Name="PracticeBack" Classes="practiceTool" IsVisible="{Binding IsChartFullscreen}" Click="OnFullscreenClick"
+            <StackPanel x:Name="PracticeNavigation" views:PracticeStage.Slot="Navigation" Orientation="Vertical" Spacing="4">
+                <Button x:Name="PracticeBack" Classes="lens lensLeading practiceTool" IsVisible="{Binding IsChartFullscreen}" Click="OnFullscreenClick"
                         ToolTip.Tip="返回歌曲详情" AutomationProperties.Name="返回歌曲详情">
                     <Path Classes="practiceGlyph" Data="{x:Static arc:ArcIcons.ArrowLeft}" />
                 </Button>
-                <views:PracticeLockButton x:Name="PracticeLock" Classes="practiceTool" />
+                <views:PracticeLockButton x:Name="PracticeLock" Classes="lens lensLeading practiceTool" />
+                <Button x:Name="PracticeSpeedButton" Classes="lens lensLowerLeading practiceTool" IsVisible="{Binding !IsChartFullscreen}" Click="OnSpeedClick"
+                        ToolTip.Tip="播放速度" AutomationProperties.Name="播放速度">
+                    <TextBlock Text="{Binding ChartSpeedText}" FontSize="11" FontWeight="SemiBold" />
+                </Button>
             </StackPanel>
-            <StackPanel x:Name="PracticeTools" views:PracticeStage.Slot="Options" Orientation="Horizontal" Spacing="4">
-                <Button x:Name="PracticeFullscreen" Classes="practiceTool" IsVisible="{Binding !IsChartFullscreen}" Click="OnFullscreenClick"
+            <StackPanel x:Name="PracticeTools" views:PracticeStage.Slot="Options" Orientation="Vertical" Spacing="4">
+                <Button x:Name="PracticeFullscreen" Classes="lens lensTrailing practiceTool" IsVisible="{Binding !IsChartFullscreen}" Click="OnFullscreenClick"
                         ToolTip.Tip="全屏看谱" AutomationProperties.Name="全屏看谱">
                     <Path Classes="practiceGlyph" Data="{StaticResource PracticeExpandGlyph}" />
                 </Button>
-                <Button x:Name="PracticeSettings" Classes="practiceTool" Click="OnSettingsClick" ToolTip.Tip="谱面设置" AutomationProperties.Name="谱面设置">
+                <Button x:Name="PracticeSettings" Classes.onLeft="{Binding IsChartFullscreen}" Classes="lens lensLowerTrailing practiceTool" Click="OnSettingsClick" ToolTip.Tip="谱面设置" AutomationProperties.Name="谱面设置">
                     <Path Classes="practiceGlyph" Data="{x:Static arc:ArcIcons.Settings}" />
                 </Button>
             </StackPanel>
-            <TextBlock x:Name="PracticeNotes" views:PracticeStage.Slot="NotesLeft" Classes="noteLegend" AutomationProperties.Name="{Binding ChartNotes}" />
-            <TextBlock x:Name="PracticeRightNotes" views:PracticeStage.Slot="NotesRight" Classes="noteLegend" TextAlignment="Right" />
+            <Grid x:Name="PracticeSpeedChoices" views:PracticeStage.Slot="Speed" IsVisible="{Binding IsChartFullscreen}"
+                  RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="Auto,Auto,Auto" RowSpacing="4" ColumnSpacing="4">
+                <Button Classes="lens lensTrailing practiceTool practiceSpeed" Grid.Row="0" Grid.Column="0" Tag="0.5" Content="0.5×" Click="OnSpeedPresetClick" AutomationProperties.Name="播放速度 0.5×" />
+                <Button Classes="lens lensTrailing practiceTool practiceSpeed" Grid.Row="0" Grid.Column="1" Tag="0.75" Content="0.75×" Click="OnSpeedPresetClick" AutomationProperties.Name="播放速度 0.75×" />
+                <Button Classes="lens lensTrailing practiceTool practiceSpeed" Grid.Row="0" Grid.Column="2" Tag="0.9" Content="0.9×" Click="OnSpeedPresetClick" AutomationProperties.Name="播放速度 0.9×" />
+                <Button Classes="lens lensTrailing practiceTool practiceSpeed" Grid.Row="1" Grid.Column="1" Tag="1" Content="1×" Click="OnSpeedPresetClick" AutomationProperties.Name="播放速度 1×" />
+                <Button Classes="lens lensTrailing practiceTool practiceSpeed" Grid.Row="1" Grid.Column="2" Tag="1.1" Content="1.1×" Click="OnSpeedPresetClick" AutomationProperties.Name="播放速度 1.1×" />
+                <Button x:Name="PracticeSpeedCustom" Classes="lens lensLowerTrailing practiceTool practiceSpeed" Grid.Row="2" Grid.Column="2"
+                        Click="OnSpeedClick" ToolTip.Tip="自定义播放速度" AutomationProperties.Name="自定义播放速度">
+                    <Path Classes="practiceGlyph" Data="M 3,12 A 6,6 0 0 1 15,12 M 9,12 L 12,8" />
+                </Button>
+            </Grid>
+            <TextBlock views:PracticeStage.Slot="NotesLeft" IsHitTestVisible="False" x:Name="PracticeNotes" Classes="noteLegend" TextWrapping="NoWrap" AutomationProperties.Name="{Binding ChartNotes}" />
+            <TextBlock views:PracticeStage.Slot="NotesRight" IsVisible="{Binding !IsChartFullscreen}" IsHitTestVisible="False" x:Name="PracticeNotesRight" Classes="noteLegend" TextWrapping="NoWrap" AutomationProperties.Name="{Binding ChartNotes}" />
+            <views:PracticeTimeline x:Name="PracticeOverview" views:PracticeStage.Slot="Timeline" IsVisible="{Binding IsChartFullscreen}" />
+            <TextBlock views:PracticeStage.Slot="CurrentTime" IsVisible="{Binding IsChartFullscreen}" IsHitTestVisible="False" x:Name="PracticeCurrentTime" Classes="practiceTime" Text="{Binding PositionText}" />
+            <TextBlock views:PracticeStage.Slot="Duration" IsVisible="{Binding IsChartFullscreen}" IsHitTestVisible="False" x:Name="PracticeDuration" Classes="practiceTime" Text="{Binding SeekMaximumText}" />
+            <Button x:Name="PracticePlay" views:PracticeStage.Slot="Play" Classes="lens lensPrimary practiceTool practiceTransport" IsVisible="{Binding IsChartFullscreen}"
+                    Command="{Binding TogglePlayPauseCommand}" AutomationProperties.Name="{Binding TransportButtonText}">
+                <Canvas Width="18" Height="18">
+                    <Path Data="M 5,2 L 15,9 L 5,16 Z" Fill="{DynamicResource MusicActionInkBrush}" IsVisible="{Binding !IsPlaying}" />
+                    <Path Data="M 4,2 L 7,2 L 7,16 L 4,16 Z M 11,2 L 14,2 L 14,16 L 11,16 Z" Fill="{DynamicResource MusicActionInkBrush}" IsVisible="{Binding IsPlaying}" />
+                </Canvas>
+            </Button>
         </views:PracticeStage>
-        <Grid x:Name="PracticeTransport" IsVisible="{Binding IsChartFullscreen}" RowDefinitions="*,Auto">
-            <views:PracticeTimeline x:Name="PracticeOverview" />
-            <StackPanel x:Name="PracticeClock" Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="5">
-                <TextBlock Text="{Binding PositionText}" FontSize="12" VerticalAlignment="Center" />
-                <Button Classes="practiceAction" Command="{Binding PreviousCommand}" AutomationProperties.Name="从头播放或上一首">
-                    <Path Data="M 3,2 L 5,2 L 5,14 L 3,14 Z M 14,2 L 5,8 L 14,14 Z" Fill="{DynamicResource MusicTextBrush}" Width="16" Height="16" />
-                </Button>
-                <Button x:Name="PracticePlay" Classes="practiceAction" Command="{Binding TogglePlayPauseCommand}" Content="{Binding TransportButtonText}" />
-                <Button Classes="practiceAction" Command="{Binding NextCommand}" AutomationProperties.Name="下一首">
-                    <Path Data="M 2,2 L 11,8 L 2,14 Z M 11,2 L 13,2 L 13,14 L 11,14 Z" Fill="{DynamicResource MusicTextBrush}" Width="16" Height="16" />
-                </Button>
-                <TextBlock Text="{Binding DurationText}" FontSize="12" VerticalAlignment="Center" />
-            </StackPanel>
-        </Grid>
     </Grid>
 </UserControl>

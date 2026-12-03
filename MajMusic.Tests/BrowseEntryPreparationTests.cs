@@ -5,8 +5,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
-using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MajMusic.Core.Models;
@@ -149,7 +147,7 @@ namespace MajMusic.Tests
                 Pump(window);
                 TestAssert.True(!model.IsBrowseLoading && model.CardTracks.Count == 1 && model.CardTracks[0].Cover is not null,
                     "The first visible real target card must already own its decoded cover.");
-                TestAssert.True(ContainsTargetColor(window, "ui-entry-ready.png"),
+                TestAssert.True(ContainsTargetColor(window),
                     "The decoded target artwork must appear in the first complete real-card frame.");
                 observingCard.Deactivate();
                 TestAssert.True(model.MaterializedCardCount < 100,
@@ -249,7 +247,7 @@ namespace MajMusic.Tests
                     timedOut.TrySetResult(timedOutCover);
                     await resumed.Task.WaitAsync(token);
                     Pump(window);
-                    TestAssert.True(ContainsTargetColor(window, "ui-entry-timeout-resumed.png", TimedOutColor),
+                    TestAssert.True(ContainsTargetColor(window, TimedOutColor),
                         "A timed-out placeholder must resume its cover request after entry without requiring the user to scroll away.");
                 }
                 finally
@@ -317,7 +315,7 @@ namespace MajMusic.Tests
                 await obsoleteCoverUpdate.WaitAsync(token);
                 Pump(window);
                 TestAssert.True(model.IsLibraryMode && model.CardTracks.Count == 24000 && model.CardTracks[0].Track.Id == "entry-00000"
-                    && !ContainsTargetColor(window, "ui-entry-obsolete-cover.png", StaleColor),
+                    && !ContainsTargetColor(window, StaleColor),
                     "A cover source that finishes after cancellation must not replace the newer target's cards or artwork.");
                 ValidateTopNavigation(clock, window, view);
             }
@@ -347,6 +345,15 @@ namespace MajMusic.Tests
             var navigation = view.FindControl<SegmentedControl>("DesktopTopNavigation")!;
             var indicator = navigation.GetVisualDescendants().OfType<GlidingIndicator>().Single(control => control.Name == "PART_Selection");
             var host = view.GetVisualDescendants().OfType<MusicSurfaceHost>().Single(control => control.Name == "PageSurfaceTransition");
+            var browser = view.FindControl<BrowseTracksView>("SongBrowser")!;
+            var list = browser.ActiveList;
+            var items = list.ItemsSource;
+            list.ScrollIntoView(40);
+            Pump(window);
+            var scroll = list.GetVisualDescendants().OfType<ScrollViewer>().Single(viewer => ReferenceEquals(viewer.TemplatedParent, list));
+            var readingPosition = scroll.Offset.Y;
+            TestAssert.True(readingPosition > 0, "The desktop navigation round trip starts partway through the catalog.");
+            var firstCard = list.GetVisualDescendants().OfType<SongCard>().First(card => card.IsEffectivelyVisible);
             var initial = indicator.CurrentRect.X;
             var starts = 0;
             void OnProgress(object? sender, AvaloniaPropertyChangedEventArgs args)
@@ -383,6 +390,7 @@ namespace MajMusic.Tests
 
                 TestAssert.True(view.SelectedSectionIndex == 3 && starts == 1 && !host.HasSnapshot,
                     "Top navigation must open its original page with exactly one surface entry.");
+                TestAssert.True(ReferenceEquals(items, list.ItemsSource), "Leaving home must keep its resident row source attached to its list.");
                 var early = progress[1] - progress[0];
                 var middle = progress[2] - progress[1];
                 var late = progress[4] - progress[3];
@@ -393,6 +401,11 @@ namespace MajMusic.Tests
                     + string.Join(", ", glide.Select(value => value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))));
                 view.NavigateToSection(0);
                 Advance(clock, window, 420);
+                TestAssert.True(Math.Abs(scroll.Offset.Y - readingPosition) < 1,
+                    $"The returned desktop library must retain its reading position ({readingPosition} to {scroll.Offset.Y}).");
+                TestAssert.True(ReferenceEquals(items, list.ItemsSource) && firstCard.IsEffectivelyVisible
+                    && list.GetVisualDescendants().Contains(firstCard),
+                    "Returning home must redisplay the already realized song card without rebuilding its control tree.");
             }
             finally
             {
@@ -412,22 +425,28 @@ namespace MajMusic.Tests
         /// <param name="indicator">The production Arc indicator at an intermediate frame.</param>
         private static void AssertPaintedGlider(Window window, GlidingIndicator indicator)
         {
-            using var frame = window.CaptureRenderedFrame()!;
-            using var stream = new MemoryStream();
-            frame.Save(stream, PngBitmapEncoderOptions.Default);
-            var output = Path.Combine(Environment.CurrentDirectory, ".work");
-            Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, "ui-top-navigation-middle.png"), stream.ToArray());
-            stream.Position = 0;
-            using var pixels = SKBitmap.Decode(stream);
-            var point = indicator.TranslatePoint(new Point(indicator.CurrentRect.X + 6,
+            var sample = indicator.TranslatePoint(new Point(indicator.CurrentRect.X + 6,
                 indicator.CurrentRect.Y + indicator.CurrentRect.Height / 2), window)!.Value;
-            TestAssert.True(indicator.Fill is ISolidColorBrush, "The real navigation selection must have a visible solid fill.");
-            var expected = ((ISolidColorBrush)indicator.Fill!).Color;
-            var actual = pixels.GetPixel((int)Math.Floor(point.X * window.RenderScaling), (int)Math.Floor(point.Y * window.RenderScaling));
-            TestAssert.True(Math.Abs(expected.R - actual.Red) <= 3 && Math.Abs(expected.G - actual.Green) <= 3
-                && Math.Abs(expected.B - actual.Blue) <= 3,
-                "The actual top-navigation frame must paint the selection pill at its intermediate location.");
+            var x = (int)Math.Floor(sample.X * window.RenderScaling);
+            var y = (int)Math.Floor(sample.Y * window.RenderScaling);
+            using var visible = HeadlessFrames.Capture(window);
+            var opacity = indicator.Opacity;
+            try
+            {
+                indicator.SetCurrentValue(Visual.OpacityProperty, 0d);
+                Pump(window);
+                using var background = HeadlessFrames.Capture(window);
+                var fill = visible.GetPixel(x, y);
+                var behind = background.GetPixel(x, y);
+                TestAssert.True(Math.Abs(fill.Red - behind.Red) > 3 || Math.Abs(fill.Green - behind.Green) > 3
+                    || Math.Abs(fill.Blue - behind.Blue) > 3,
+                    $"The moving indicator must visibly change the intermediate pixel ({fill} over {behind}).");
+            }
+            finally
+            {
+                indicator.SetCurrentValue(Visual.OpacityProperty, opacity);
+                Pump(window);
+            }
         }
 
         /// <summary>Requires one stable incoming skeleton rather than replacing it with late artwork halfway through its slide.</summary>
@@ -441,26 +460,18 @@ namespace MajMusic.Tests
             TestAssert.True(surface.TransitionProgress is > 0 and < 1 && browser.FindControl<Grid>("BrowseSkeletonPresentation")!.IsVisible
                 && !browser.ActiveList.IsVisible,
                 "The incoming skeleton must stay fixed until the complete mode slide finishes: " + phase);
-            TestAssert.True(!ContainsTargetColor(window, "ui-entry-" + phase + ".png", lateColor),
+            TestAssert.True(!ContainsTargetColor(window, lateColor),
                 "A completed late cover must not suddenly paint over the entering skeleton: " + phase);
         }
 
         /// <summary>Captures real output and checks whether the new artwork is actually painted.</summary>
         /// <param name="window">The actual rendering window.</param>
-        /// <param name="name">The ignored diagnostic frame name.</param>
         /// <param name="expected">The exclusive artwork color to find.</param>
         /// <returns>Whether the exclusive target color appears in the frame.</returns>
-        private static bool ContainsTargetColor(Window window, string name, SKColor? expected = null)
+        private static bool ContainsTargetColor(Window window, SKColor? expected = null)
         {
             Pump(window);
-            using var frame = window.CaptureRenderedFrame()!;
-            using var stream = new MemoryStream();
-            frame.Save(stream, PngBitmapEncoderOptions.Default);
-            var output = Path.Combine(Environment.CurrentDirectory, ".work");
-            Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, name), stream.ToArray());
-            stream.Position = 0;
-            using var pixels = SKBitmap.Decode(stream);
+            using var pixels = HeadlessFrames.Capture(window);
             for (var y = 0; y < pixels.Height; y++)
             {
                 for (var x = 0; x < pixels.Width; x++)

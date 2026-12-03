@@ -1,5 +1,6 @@
 #nullable enable
 
+using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
 
@@ -29,6 +30,8 @@ namespace MajMusic.Presentation.ViewModels
         private bool _homeInitialized;
         /// <summary>Rejects old local queries after the visible mode or search changes.</summary>
         private long _homeVersion;
+        /// <summary>Identifies the query already dispatched for the current search expression.</summary>
+        private long _startedSearchVersion = -1;
         /// <summary>Orders catalog reads even when a playlist mutation retains the same browsing mode.</summary>
         private long _browseReadVersion;
         /// <summary>Cancels the preceding merged home update.</summary>
@@ -50,6 +53,10 @@ namespace MajMusic.Presentation.ViewModels
         private readonly Dictionary<string, RecommendationSnapshot> _homeSnapshots = new(StringComparer.Ordinal);
         /// <summary>Identifies the account whose cached feed is currently attached.</summary>
         private string? _attachedRecommendationOwner;
+        /// <summary>Tracks a rejected feed for the attached account until its next attempt.</summary>
+        private string? _failedRecommendationOwner;
+        /// <summary>Identifies a catalog read failure for the current search, playlist or library.</summary>
+        private long _failedBrowseVersion = -1;
         /// <summary>Identifies the owner of the current network feed request.</summary>
         private string? _recommendationRequestOwner;
         /// <summary>Cancels a recommendation request after its source account changes.</summary>
@@ -63,7 +70,7 @@ namespace MajMusic.Presentation.ViewModels
             get => _homeMode;
             set
             {
-                if (_homeMode != value || IsSearchExpanded)
+                if (_homeMode != value || IsSearchExpanded || value == HomeBrowseMode.Playlists && SelectedPlaylist?.Id != _activePlaylistId)
                 {
                     UseHomeMode(value);
                     QueueHomeUpdate(false);
@@ -95,17 +102,23 @@ namespace MajMusic.Presentation.ViewModels
                 }
 
                 SelectedPlaylist = value;
-                UseHomeMode(HomeBrowseMode.Playlists);
-                QueueHomeUpdate(false);
+                HomeMode = HomeBrowseMode.Playlists;
             }
         }
         /// <summary>Gets the latest observed mode or search update.</summary>
         public Task HomeUpdate => _homeUpdate;
         /// <summary>Gets whether the latest browsing target is still preparing its content.</summary>
-        public bool IsBrowseLoading => _isBrowseLoading;
-        /// <summary>Gets whether the current target still needs placeholders rather than old or unavailable content.</summary>
-        public bool IsBrowsePlaceholderVisible => _presentedBrowseVersion != _homeVersion
-            || IsRecommendationsMode && CardTracks.Count == 0;
+        public bool IsBrowseLoading => _homeInitialized ? _isBrowseLoading || IsWaitingForRecommendationCards : IsBusy;
+        /// <summary>Gets whether actual work is pending for a target that has no publishable songs yet.</summary>
+        public bool IsBrowsePlaceholderVisible => IsBrowseLoading && !HasCurrentBrowseSongs;
+
+        /// <summary>Only a published page for this intent and, for a feed, this account can keep its cards visible.</summary>
+        private bool HasCurrentBrowseSongs => _presentedBrowseVersion == _homeVersion && ActiveBrowsePage.IsReady && CardTracks.Count > 0
+            && (!IsRecommendationsMode || _recommendationTracks is { Count: > 0 } && ActiveBrowsePage.Target?.Key.Owner == _attachedRecommendationOwner);
+
+        /// <summary>A background batch only needs a visible loading state until this account's first cards arrive.</summary>
+        private bool IsWaitingForRecommendationCards => IsRecommendationsMode && HasSelectedAccount && !HasCurrentBrowseSongs
+            && _recommendationRequestCancellation is { IsCancellationRequested: false } && _recommendationRequestOwner == _attachedRecommendationOwner;
         /// <summary>Gets the transition generation published immediately when the user chooses new content.</summary>
         public long BrowseTransitionVersion => _browseTransitionVersion;
         /// <summary>Gets the horizontal direction of the latest home navigation, positive for forward.</summary>
@@ -129,6 +142,10 @@ namespace MajMusic.Presentation.ViewModels
             ShowLibraryModeCommand = CreateHomeModeCommand(HomeBrowseMode.Library);
             BeginSearchCommand = new AsyncCommand(() =>
             {
+                if (_isSearchExpanded)
+                {
+                    return Task.CompletedTask;
+                }
                 UseHomeMode(HomeBrowseMode.Library, reuseCurrent: true);
                 _isSearchExpanded = true;
                 NotifyHomeState();
@@ -136,6 +153,7 @@ namespace MajMusic.Presentation.ViewModels
                 return Task.CompletedTask;
             }, ReportError, () => !Volatile.Read(ref _isDisposing));
             CancelSearchCommand = CreateHomeModeCommand(HomeBrowseMode.Library);
+            PropertyChanged += OnHomeOnlinePermissionChanged;
         }
 
         /// <summary>Creates a mode command that leaves asynchronous transport commands available.</summary>
@@ -169,7 +187,8 @@ namespace MajMusic.Presentation.ViewModels
             var wasSearching = IsSearching;
             var playlistId = mode == HomeBrowseMode.Playlists ? SelectedPlaylist?.Id : null;
             var contentChanged = previousMode != mode || wasSearching || _activePlaylistId != playlistId;
-            var retainPresentedContent = !contentChanged && _presentedBrowseVersion == _homeVersion && CardTracks.Count > 0;
+            var retainPresentedContent = !contentChanged && _presentedBrowseVersion == _homeVersion && ActiveBrowsePage.IsReady;
+            var keepSearchLibrary = retainPresentedContent && (_isSearchExpanded || reuseCurrent);
             _changingHomeState = true;
             try
             {
@@ -198,15 +217,14 @@ namespace MajMusic.Presentation.ViewModels
                 BeginBrowseLoad(true, direction, notifyPlaceholder: false);
             }
 
-            var ready = (contentChanged || reuseCurrent) && TryActivateBrowsePage();
+            var ready = keepSearchLibrary || (contentChanged || reuseCurrent) && TryActivateBrowsePage();
             if (ready)
             {
                 _residentBrowseVersion = _homeVersion;
             }
             else if (contentChanged)
             {
-                InvalidateBrowsePage(ActiveBrowsePage);
-                _cardIndexes = new();
+                RetireActiveBrowsePage();
             }
 
             var loadingOwner = BeginBrowseLoad(crossMode, direction, notifyPlaceholder: false);
@@ -227,24 +245,67 @@ namespace MajMusic.Presentation.ViewModels
         }
 
         /// <summary>Schedules progressive whole-library search only while the search field is open.</summary>
-        private void OnHomeSearchChanged()
+        /// <param name="wasSearching">Whether the previous input already contained a query.</param>
+        private void OnHomeSearchChanged(bool wasSearching)
         {
             if (_changingHomeState || !_isSearchExpanded)
             {
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(SearchText))
-            {
-                _homeMode = HomeBrowseMode.Library;
-                _activePlaylistId = null;
-                AttachRecommendationSnapshot();
-            }
-
+            var searching = IsSearching;
+            var retainCards = _presentedBrowseVersion == _homeVersion && ActiveBrowsePage.IsReady && CardTracks.Count > 0;
             _homeVersion++;
-            BeginBrowseLoad(false);
-            NotifyHomeState();
-            QueueHomeUpdate(IsSearching);
+            if (!searching && TryActivateBrowsePage())
+            {
+                _residentBrowseVersion = _homeVersion;
+                FinishBrowseLoad(BeginBrowseLoad(false, notifyPlaceholder: false));
+            }
+            else if (searching && retainCards)
+            {
+                // Keep the measured cards on screen while adjacent keystrokes merge into a single read.
+                _presentedBrowseVersion = _homeVersion;
+            }
+            else if (!searching)
+            {
+                RetirePreviousSearchResults();
+            }
+            if (wasSearching != searching)
+            {
+                NotifyHomeState();
+            }
+            QueueHomeUpdate(searching);
+        }
+
+        /// <summary>Reads bounded search completions during the lifetime of the active editor.</summary>
+        internal async Task<IReadOnlyList<LibrarySearchQuery>> SuggestSearchAsync(LibrarySearchQuery query, CancellationToken token)
+        {
+            if (_isDisposing || _workspace is not ILibrarySearchSuggestions catalog)
+            {
+                return [];
+            }
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+            try
+            {
+                return await catalog.SuggestAsync(query, lifetime.Token);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                if (!lifetime.IsCancellationRequested)
+                {
+                    ReportError(error);
+                }
+                return [];
+            }
+        }
+
+        /// <summary>Submits pending typing immediately and reuses an already dispatched search for this input.</summary>
+        internal void SubmitHomeSearch()
+        {
+            if (IsSearching && (_startedSearchVersion != _homeVersion || _failedBrowseVersion == _homeVersion))
+            {
+                QueueHomeUpdate(false);
+            }
         }
 
         /// <summary>Runs an explicit search or refresh request from the existing host command.</summary>
@@ -252,13 +313,13 @@ namespace MajMusic.Presentation.ViewModels
         private async Task ExecuteSearchAsync()
         {
             _homeUpdateCancellation?.Cancel();
-            BeginBrowseLoad(true);
             if (!string.IsNullOrWhiteSpace(SearchText))
             {
                 _homeMode = HomeBrowseMode.Library;
                 _activePlaylistId = null;
                 _isSearchExpanded = true;
                 _homeVersion++;
+                RetirePreviousSearchResults();
                 NotifyHomeState();
             }
             else if (IsSearchExpanded)
@@ -269,10 +330,23 @@ namespace MajMusic.Presentation.ViewModels
                 NotifyHomeState();
             }
 
-            await ReloadLibraryAsync();
-            if (IsRecommendationsMode)
+            BeginBrowseLoad(true);
+            var version = _homeVersion;
+            try
             {
-                await EnsureHomeRecommendationsAsync();
+                await ReloadLibraryAsync();
+                if (version == _homeVersion && IsRecommendationsMode)
+                {
+                    await EnsureHomeRecommendationsAsync();
+                }
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested || version != _homeVersion)
+            {
+                // The originating page is no longer active.
+            }
+            catch (Exception exception)
+            {
+                ReportBrowseReadFailure(version, exception);
             }
         }
 
@@ -295,6 +369,7 @@ namespace MajMusic.Presentation.ViewModels
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _homeUpdateCancellation = cancellation;
             var loadingOwner = BeginBrowseLoad(false);
+            var version = _homeVersion;
             _homeUpdate = RunTrackedAsync(async () =>
             {
                 try
@@ -302,19 +377,32 @@ namespace MajMusic.Presentation.ViewModels
                     if (debounce)
                     {
                         await Task.Delay(180, cancellation.Token);
+                        cancellation.Token.ThrowIfCancellationRequested();
+                    }
+                    if (IsSearching && _startedSearchVersion != version)
+                    {
+                        RetirePreviousSearchResults();
+                        OnPropertyChanged(nameof(IsBrowsePlaceholderVisible));
                     }
 
+                    // A fast feed response must publish after, never before, the read of its previous snapshot.
+                    var localRead = ReloadLibraryCoreAsync(cancellation.Token, manageLoading: false);
                     var recommendations = IsRecommendationsMode ? EnsureHomeRecommendationsAsync() : Task.CompletedTask;
-                    await ReloadLibraryCoreAsync(cancellation.Token, manageLoading: false);
+                    await localRead;
+                    // A pending feed owns its own indicator; the local list no longer needs one.
+                    FinishBrowseLoad(loadingOwner);
                     await recommendations;
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
                 {
                     // A newer home state owns the content.
                 }
                 catch (Exception exception)
                 {
-                    ReportError(exception);
+                    if (!cancellation.IsCancellationRequested)
+                    {
+                        ReportBrowseReadFailure(version, exception);
+                    }
                 }
                 finally
                 {
@@ -337,6 +425,14 @@ namespace MajMusic.Presentation.ViewModels
         private long BeginBrowseLoad(bool transition, int direction = 1, bool notifyPlaceholder = true)
         {
             var owner = ++_browseLoadOwner;
+            ClearBrowseErrorStatus();
+            _failedBrowseVersion = -1;
+            if (!_isBrowseLoading && _residentBrowseVersion != _homeVersion)
+            {
+                _isBrowseLoading = true;
+                OnPropertyChanged(nameof(IsBrowseLoading));
+            }
+
             if (transition)
             {
                 var nextDirection = direction < 0 ? -1 : 1;
@@ -348,12 +444,6 @@ namespace MajMusic.Presentation.ViewModels
 
                 _browseTransitionVersion++;
                 OnPropertyChanged(nameof(BrowseTransitionVersion));
-            }
-
-            if (!_isBrowseLoading && _residentBrowseVersion != _homeVersion)
-            {
-                _isBrowseLoading = true;
-                OnPropertyChanged(nameof(IsBrowseLoading));
             }
 
             if (notifyPlaceholder)
@@ -370,7 +460,7 @@ namespace MajMusic.Presentation.ViewModels
             if (owner == _browseLoadOwner && _isBrowseLoading)
             {
                 _isBrowseLoading = false;
-                OnPropertyChanged(nameof(IsBrowseLoading));
+                NotifyBrowseLoadState();
             }
         }
 
@@ -386,12 +476,19 @@ namespace MajMusic.Presentation.ViewModels
             if (_attachedRecommendationOwner != owner)
             {
                 _recommendationRequestCancellation?.Cancel();
-                AttachRecommendationSnapshot();
-                var recommendations = GetBrowsePage(HomeBrowseMode.Recommendations);
-                InvalidateBrowsePage(recommendations);
+                _failedRecommendationOwner = null;
                 if (IsRecommendationsMode)
                 {
                     _homeVersion++;
+                    RetireActiveBrowsePage();
+                }
+                else
+                {
+                    InvalidateBrowsePage(GetBrowsePage(HomeBrowseMode.Recommendations));
+                }
+                AttachRecommendationSnapshot();
+                if (IsRecommendationsMode)
+                {
                     BeginBrowseLoad(true);
                     QueueHomeUpdate(false);
                 }
@@ -424,7 +521,7 @@ namespace MajMusic.Presentation.ViewModels
                 return Task.CompletedTask;
             }
 
-            if (_recommendationRequestOwner == owner && !_recommendationRequest.IsCompleted)
+            if (_recommendationRequestOwner == owner && _recommendationRequestCancellation is { IsCancellationRequested: false })
             {
                 return _recommendationRequest;
             }
@@ -440,6 +537,11 @@ namespace MajMusic.Presentation.ViewModels
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _recommendationRequestCancellation = cancellation;
             _recommendationRequestOwner = owner;
+            _failedRecommendationOwner = null;
+            if (IsRecommendationsMode)
+            {
+                ClearBrowseErrorStatus();
+            }
             var endpoint = RequireSelectedEndpoint();
             _recommendationRequest = RunTrackedAsync(async () =>
             {
@@ -447,15 +549,21 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     await LoadRecommendationBatchAsync(endpoint, owner, force, cancellation.Token);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
                 {
-                    // A changed source account or closed view superseded this feed.
+                    // A changed source account, offline switch or closed view superseded this feed.
                 }
                 catch (Exception)
                 {
-                    if (CurrentRecommendationOwner() == owner)
+                    if (!cancellation.IsCancellationRequested && ReferenceEquals(_recommendationRequestCancellation, cancellation)
+                        && CurrentRecommendationOwner() == owner)
                     {
-                        Status = "推荐加载失败";
+                        _failedRecommendationOwner = owner;
+                        if (IsRecommendationsMode)
+                        {
+                            _browseErrorStatus = "推荐加载失败";
+                            Status = _browseErrorStatus;
+                        }
                         await ReconcileExpiredSessionsAsync();
                     }
                 }
@@ -464,11 +572,13 @@ namespace MajMusic.Presentation.ViewModels
                     if (ReferenceEquals(_recommendationRequestCancellation, cancellation))
                     {
                         _recommendationRequestCancellation = null;
+                        NotifyBrowseLoadState();
                     }
 
                     cancellation.Dispose();
                 }
             });
+            NotifyBrowseLoadState();
             return _recommendationRequest;
         }
 

@@ -105,6 +105,22 @@ namespace MajMusic.Tests
 
                 await backend.PlayAsync();
                 await WaitUntilAsync(() => backend.Snapshot.Position > TimeSpan.FromMilliseconds(200));
+                using (var cue = File.OpenRead(mp3))
+                using (var cancelCue = new CancellationTokenSource())
+                {
+                    var startedAt = backend.Snapshot.Position;
+                    var speaking = backend.PlayCueAsync(cue, cancelCue.Token);
+                    await WaitUntilAsync(() => backend.Snapshot.Position > startedAt + TimeSpan.FromMilliseconds(200));
+                    TestAssert.True(!speaking.IsCompleted && ReferenceEquals(waveInfo, backend.Snapshot.AudioInfo),
+                        "A separate native voice must leave the playing song and its clock in place.");
+                    await backend.SetMutedAsync(true);
+                    cancelCue.Cancel();
+                    await TestAssert.ThrowsAsync<OperationCanceledException>(() => speaking);
+                    cue.Position = 0;
+                    await backend.PlayCueAsync(cue, CancellationToken.None);
+                    TestAssert.Equal(0L, cue.Position, "A muted output must skip the cue without reading its stream.");
+                    await backend.SetMutedAsync(false);
+                }
                 TestAssert.True(ReferenceEquals(waveInfo, backend.Snapshot.AudioInfo),
                     "Timeline polling must retain parsed audio properties without re-reading file or native tracks.");
                 await backend.PauseAsync();

@@ -11,6 +11,7 @@ using MajMusic.Preview;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Views;
+using global::MajMusicView;
 
 #nullable enable
 
@@ -30,19 +31,22 @@ namespace MajMusic
         {
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
-                var workspace = new MusicWorkspace();
-                ChartPreviewPane.CreateEmbeddedView = (address, fail) => new DesktopMajView(address, fail, workspace.DataDirectory);
+                var backend = DesktopPlaybackBackendFactory.Create();
+                var output = backend as IAudioOutputControl;
+                var workspace = new MusicWorkspace(createNativePreview:
+                    (assets, open) => new MajMusicPreviewSession(assets, () => new DesktopChartMedia(output?.Preferences.DeviceId), open));
                 try
                 {
                     var preferences = workspace.LoadSettingsAsync().GetAwaiter().GetResult();
                     MajMusicTheme.ApplyAppearance(preferences.Appearance);
+                    MajMusicTheme.ApplyMaterial(preferences.Material);
                 }
                 catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
                     System.Diagnostics.Trace.TraceWarning("Startup appearance could not be restored: {0}", exception.GetType().Name);
                 }
 
-                var playback = new PlaybackService(DesktopPlaybackBackendFactory.Create(), resolveAudioPath:
+                var playback = new PlaybackService(backend, resolveAudioPath:
                     (track, cancellationToken) => workspace.ResolveAudioAsync(track, false, cancellationToken));
                 var metadata = new CachedTrackMetadataProvider(new LocalAudioMetadataReader(),
                     Path.Combine(workspace.DataDirectory, "AudioMetadata"));

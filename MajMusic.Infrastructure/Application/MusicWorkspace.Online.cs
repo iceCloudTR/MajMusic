@@ -79,6 +79,13 @@ namespace MajMusic.Infrastructure.Application
                     previous.Retire();
                 }
 
+                if (expectedAccountId is null && _connections.TryGetValue(endpoint.Id, out var current)
+                    && current.Endpoint.BaseUri == endpoint.BaseUri && current.Provider.IsLoggedIn
+                    && !string.Equals(current.Username, username, StringComparison.Ordinal))
+                {
+                    // An explicit attempt for another identity must not leave the old session visible after rejection.
+                    ReplaceConnection(endpoint.Id, CreateConnection(endpoint));
+                }
                 candidate = CreateConnection(endpoint);
                 _pendingLogins[endpoint.Id] = candidate;
             }
@@ -177,7 +184,7 @@ namespace MajMusic.Infrastructure.Application
             var connection = GetConnection(endpoint);
             using var lifetime = connection.CreateCancellation(cancellationToken);
             var tracks = await connection.Provider.GetRecommendationsAsync(page, pageSize, lifetime.Token).ConfigureAwait(false);
-            return await MergeOnlineTracksAsync(tracks, lifetime.Token).ConfigureAwait(false);
+            return await MergeOnlineTracksAsync(tracks, lifetime.Token, partialFeed: true).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -224,7 +231,7 @@ namespace MajMusic.Infrastructure.Application
                     return;
                 }
 
-                var merged = current with
+                var merged = FillMissingChartCredits(current, track) with
                 {
                     Duration = track.AudioMetadataRevision is null ? MergeSourceDuration(track, current) : track.Duration ?? current.Duration,
                     LocalMediaSavedAt = current.LocalMediaSavedAt,
@@ -282,11 +289,24 @@ namespace MajMusic.Infrastructure.Application
             return await _cache.GetAsync(resource, true, lifetime.Token, connection.MediaClient, progress).ConfigureAwait(false);
         }
 
+        /// <summary>Restores fields omitted by a sparse response for the same chart revision.</summary>
+        private static MusicTrack FillMissingChartCredits(MusicTrack preferred, MusicTrack fallback)
+        {
+            return preferred with
+            {
+                Designer = string.IsNullOrWhiteSpace(preferred.Designer) ? fallback.Designer : preferred.Designer,
+                Uploader = string.IsNullOrWhiteSpace(preferred.Uploader) ? fallback.Uploader : preferred.Uploader,
+                Tags = preferred.Tags.Count == 0 ? fallback.Tags : preferred.Tags,
+                MajChartHash = preferred.MajChartHash ?? fallback.MajChartHash
+            };
+        }
+
         /// <summary>Persists a recommendation page while retaining already parsed or downloaded data for its revision.</summary>
         /// <param name="tracks">The received source descriptors.</param>
         /// <param name="cancellationToken">Cancels the merge.</param>
+        /// <param name="partialFeed">Whether this is a recommendation feed that can omit catalog credits.</param>
         /// <returns>The merged source entries with their stable persisted identities.</returns>
-        private async Task<IReadOnlyList<MusicTrack>> MergeOnlineTracksAsync(IReadOnlyList<MusicTrack> tracks, CancellationToken cancellationToken)
+        private async Task<IReadOnlyList<MusicTrack>> MergeOnlineTracksAsync(IReadOnlyList<MusicTrack> tracks, CancellationToken cancellationToken, bool partialFeed = false)
         {
             await _metadataGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -302,6 +322,10 @@ namespace MajMusic.Infrastructure.Application
                     existing.TryGetValue(track.Id, out var current);
                     if (current is not null && SameRevision(current, track))
                     {
+                        if (partialFeed)
+                        {
+                            track = FillMissingChartCredits(track, current);
+                        }
                         var merged = track with
                         {
                             Audio = MergeResource(track.Audio, current.Audio),

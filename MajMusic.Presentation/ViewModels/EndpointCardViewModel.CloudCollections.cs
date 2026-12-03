@@ -11,8 +11,6 @@ namespace MajMusic.Presentation.ViewModels
         private bool _useCloudCollections;
         /// <summary>Coalesces the newest explicit choice independently for every saved account.</summary>
         private readonly Dictionary<string, CloudCollectionEdit> _cloudCollectionEdits = new(StringComparer.Ordinal);
-        /// <summary>Orders edits so an older completion cannot restore a later checkbox value.</summary>
-        private long _cloudCollectionEditVersion;
         /// <summary>Ensures one source card has only one local preference worker.</summary>
         private bool _cloudCollectionWorkerRunning;
         /// <summary>Exposes the current observed local-save batch for hosts and regressions.</summary>
@@ -20,10 +18,9 @@ namespace MajMusic.Presentation.ViewModels
 
         /// <summary>Gets whether the selected identity is a saved account eligible for a cloud-collection preference.</summary>
         public bool CanUseCloudCollections => IsIdle && !_loading && _owner.CanConfigureCloudCollections
-            && _configuration is { } configuration && SelectedAccount?.AccountId is { } id
-            && configuration.Accounts.Any(account => account.Id == id);
+            && EditedSavedAccount is not null;
         /// <summary>Gets completion of the latest merged account-specific checkbox save.</summary>
-        public Task CloudCollectionUsageUpdate => _cloudCollectionUsageUpdate;
+        public Task CloudCollectionUsageUpdate => Volatile.Read(ref _cloudCollectionUsageUpdate);
         /// <summary>Gets or sets whether the explicitly chosen saved account uses its endpoint's collections.</summary>
         public bool UseCloudCollections
         {
@@ -38,11 +35,14 @@ namespace MajMusic.Presentation.ViewModels
                 if (SetField(ref _useCloudCollections, value) && !_loading
                     && _configuration is { } endpoint && SelectedAccount?.AccountId is { } accountId)
                 {
-                    _cloudCollectionEdits[accountId] = new CloudCollectionEdit(endpoint, accountId, value, ++_cloudCollectionEditVersion);
-                    if (!_cloudCollectionWorkerRunning)
+                    lock (_cloudCollectionEdits)
                     {
-                        _cloudCollectionWorkerRunning = true;
-                        _cloudCollectionUsageUpdate = _owner.RunEndpointCardOperationAsync(SaveCloudCollectionEditsAsync);
+                        _cloudCollectionEdits[accountId] = new CloudCollectionEdit(endpoint, accountId, value);
+                        if (!_cloudCollectionWorkerRunning)
+                        {
+                            _cloudCollectionWorkerRunning = true;
+                            Volatile.Write(ref _cloudCollectionUsageUpdate, _owner.RunEndpointCardOperationAsync(SaveCloudCollectionEditsAsync));
+                        }
                     }
                 }
             }
@@ -53,16 +53,20 @@ namespace MajMusic.Presentation.ViewModels
         private void RestoreCloudCollectionUsage(SavedAccountOption? option)
         {
             var enabled = false;
-            if (option?.AccountId is { } id)
+            if (option?.AccountId is { } id && EditedSavedAccount is { } saved)
             {
-                enabled = _cloudCollectionEdits.TryGetValue(id, out var pending) && pending.Endpoint.BaseUri == _configuration?.BaseUri
-                    ? pending.Enabled : _configuration?.Accounts.FirstOrDefault(account => account.Id == id)?.UseCloudCollections == true;
+                lock (_cloudCollectionEdits)
+                {
+                    enabled = _cloudCollectionEdits.TryGetValue(id, out var pending) && pending.Endpoint.BaseUri == _configuration?.BaseUri
+                        ? pending.Enabled : saved.UseCloudCollections;
+                }
             }
 
-            var wasLoading = _loading;
-            _loading = true;
-            UseCloudCollections = enabled;
-            _loading = wasLoading;
+            if (_useCloudCollections != enabled)
+            {
+                _useCloudCollections = enabled;
+                OnPropertyChanged(nameof(UseCloudCollections));
+            }
         }
 
         /// <summary>Applies only a saved flag while retaining the current source, selected account and unrelated editor drafts.</summary>
@@ -106,48 +110,62 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing the observed source-card preference batch.</returns>
         private async Task SaveCloudCollectionEditsAsync()
         {
-            var savedAny = false;
-            try
+            var synchronize = false;
+            await Task.Yield();
+            while (true)
             {
-                await Task.Yield();
-                while (!_disposed && _cloudCollectionEdits.Count > 0)
+                CloudCollectionEdit? edit;
+                lock (_cloudCollectionEdits)
                 {
-                    var edit = _cloudCollectionEdits.Values.First();
-                    try
+                    edit = _cloudCollectionEdits.Values.FirstOrDefault();
+                    if (edit is null)
                     {
-                        var updated = await _owner.SetCardCloudCollectionUsageAsync(edit.Endpoint, edit.AccountId, edit.Enabled);
-                        if (_cloudCollectionEdits.GetValueOrDefault(edit.AccountId)?.Version == edit.Version)
-                        {
-                            _cloudCollectionEdits.Remove(edit.AccountId);
-                        }
-
-                        AcceptCloudCollectionUsage(updated, edit.AccountId);
-                        savedAny = true;
-                    }
-                    catch (Exception exception)
-                    {
-                        if (_cloudCollectionEdits.GetValueOrDefault(edit.AccountId)?.Version == edit.Version)
-                        {
-                            _cloudCollectionEdits.Remove(edit.AccountId);
-                        }
-
-                        if (!_disposed)
-                        {
-                            RestoreCloudCollectionUsage(SelectedAccount);
-                            Status = "收藏夹设置未保存";
-                            _owner.ReportError(exception);
-                        }
+                        _cloudCollectionWorkerRunning = false;
+                        break;
                     }
                 }
 
-                if (savedAny && !_disposed)
+                // Accepted local edits outlive the card. Closing stops UI/network work but still drains storage.
+                try
                 {
-                    _owner.RequestCloudCollectionSync();
+                    var updated = await _owner.SetCardCloudCollectionUsageAsync(edit.Endpoint, edit.AccountId, edit.Enabled);
+                    var latest = CompleteCloudCollectionEdit(edit);
+                    synchronize = latest && edit.Enabled;
+                    AcceptCloudCollectionUsage(updated, edit.AccountId);
+                    if (latest && !_disposed && Status == "收藏夹设置未保存" && _configuration?.BaseUri == edit.Endpoint.BaseUri
+                        && _configuration.Accounts.Any(account => account.Id == edit.AccountId))
+                    {
+                        Status = _owner.EndpointProfiles.FirstOrDefault(profile => profile.Configuration.Id == Id)?.AccountLabel ?? "Guest";
+                    }
+                }
+                catch (Exception exception)
+                {
+                    synchronize = false;
+                    if (CompleteCloudCollectionEdit(edit) && !_disposed && _configuration?.BaseUri == edit.Endpoint.BaseUri
+                        && _configuration.Accounts.Any(account => account.Id == edit.AccountId))
+                    {
+                        RestoreCloudCollectionUsage(SelectedAccount);
+                        Status = "收藏夹设置未保存";
+                        _owner.ReportError(exception);
+                    }
                 }
             }
-            finally
+
+            if (synchronize && !_disposed)
             {
-                _cloudCollectionWorkerRunning = false;
+                _owner.RequestCloudCollectionSync();
+            }
+        }
+
+        /// <summary>Removes the completed choice only if a newer edit did not supersede it.</summary>
+        /// <param name="edit">The exact captured preference edit.</param>
+        /// <returns>Whether this was the latest request for its saved identity.</returns>
+        private bool CompleteCloudCollectionEdit(CloudCollectionEdit edit)
+        {
+            lock (_cloudCollectionEdits)
+            {
+                return ReferenceEquals(_cloudCollectionEdits.GetValueOrDefault(edit.AccountId), edit)
+                    && _cloudCollectionEdits.Remove(edit.AccountId);
             }
         }
 
@@ -155,7 +173,6 @@ namespace MajMusic.Presentation.ViewModels
         /// <param name="Endpoint">The saved source identity and API root.</param>
         /// <param name="AccountId">The saved account that owns this edit.</param>
         /// <param name="Enabled">The latest explicit checkbox choice.</param>
-        /// <param name="Version">The monotonically increasing local edit generation.</param>
-        private sealed record CloudCollectionEdit(EndpointConfiguration Endpoint, string AccountId, bool Enabled, long Version);
+        private sealed record CloudCollectionEdit(EndpointConfiguration Endpoint, string AccountId, bool Enabled);
     }
 }

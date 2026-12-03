@@ -14,6 +14,20 @@ namespace MajMusic.Infrastructure.Application
         private const int MaximumVideoBytes = 256 * 1024 * 1024;
 
         /// <inheritdoc />
+        public Task<CachedChartSource?> TryReadCachedChartSourceAsync(MusicTrack track, CancellationToken cancellationToken = default) =>
+            WithChartPreviewSourceAsync<CachedChartSource?>(track, false, async (source, token) =>
+            {
+                if (source.ChartPath is not { } path)
+                {
+                    return null;
+                }
+                var (text, difficulties) = await ReadPlayableChartAsync(path, token).ConfigureAwait(false);
+                var document = SimaiSourceDocument.Parse(text, token);
+                await ValidatePreviewSourceAsync(source, token).ConfigureAwait(false);
+                return new CachedChartSource(document, difficulties);
+            }, cancellationToken, allowMissingChart: true, cachedOnly: true);
+
+        /// <inheritdoc />
         public Task<IReadOnlyList<ChartPreviewDifficulty>> GetChartPreviewDifficultiesAsync(MusicTrack track,
             CancellationToken cancellationToken = default)
         {
@@ -33,7 +47,8 @@ namespace MajMusic.Infrastructure.Application
         }
 
         private async Task<TResult> WithChartPreviewSourceAsync<TResult>(MusicTrack track, bool includeVideo,
-            Func<ChartPreviewSource, CancellationToken, Task<TResult>> use, CancellationToken cancellationToken, bool allowMissingChart = false)
+            Func<ChartPreviewSource, CancellationToken, Task<TResult>> use, CancellationToken cancellationToken,
+            bool allowMissingChart = false, bool cachedOnly = false)
         {
             ArgumentNullException.ThrowIfNull(track);
             cancellationToken.ThrowIfCancellationRequested();
@@ -57,7 +72,7 @@ namespace MajMusic.Infrastructure.Application
                     videoPath = await ReadPreviewCacheAsync(track, track.Video, cancellationToken).ConfigureAwait(false);
                 }
 
-                if (IsOnline && track.RemoteId is { } remoteId && (chartPath is null || includeVideo && videoPath is null))
+                if (!cachedOnly && IsOnline && track.RemoteId is { } remoteId && (chartPath is null || includeVideo && videoPath is null))
                 {
                     var connection = GetConnection(GetEndpointForTrack(track));
                     using var lifetime = connection.CreateCancellation(cancellationToken);

@@ -4,8 +4,13 @@
     </PropertyGroup>
     <ItemGroup>
         <AvaloniaResource Include="Assets/MajMusic.png" />
+        <AvaloniaResource Include="Assets/MaterialSleeve.png" />
+        <AvaloniaResource Include="Assets/Xxlb/*" />
         <ProjectReference Include="../MajMusic.Core/MajMusic.Core.csproj" />
+        <ProjectReference Include="../MajMusicView/MajMusicView.csproj" />
         <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
         <PackageReference Include="TKCode.Arc" Version="$(ArcVersion)" />
         <PackageReference Include="TKCode.Arc.Mobile" Version="$(ArcVersion)" />
     </ItemGroup>

@@ -74,13 +74,14 @@ namespace MajMusic.Android
         /// <summary>Stops foreground chart preview playback when this activity is no longer visible.</summary>
         protected override void OnStop()
         {
-            (Avalonia.Application.Current as MobileApplication)?.CloseChartPreview();
+            (Avalonia.Application.Current as MobileApplication)?.Player?.PauseChart();
             base.OnStop();
         }
 
         /// <summary>Releases this native host while preserving pending work across configuration recreation.</summary>
         protected override void OnDestroy()
         {
+            if (IsFinishing) _player?.CloseMajView();
             if (_player is not null) _player.PropertyChanged -= OnPracticeChanged;
             base.OnDestroy();
             AndroidStorageAccess.Instance.OnActivityDestroyed(this);

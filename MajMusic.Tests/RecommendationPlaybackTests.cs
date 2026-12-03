@@ -16,6 +16,7 @@ namespace MajMusic.Tests
             await ValidateStableContinuationAsync();
             await ValidateShuffleHistoryAsync();
             await ValidatePendingRollbackAsync();
+            await ValidateReplacementRollbackAsync();
             await ValidateEarlyPlaybackAsync();
         }
 
@@ -114,6 +115,25 @@ namespace MajMusic.Tests
             {
                 release.TrySetResult("generated-rollback-audio");
             }
+        }
+
+        /// <summary>A new feed can share a song prefix with a local playlist without inheriting its ownership.</summary>
+        private static async Task ValidateReplacementRollbackAsync()
+        {
+            var tracks = Enumerable.Range(0, 3).Select(Track).ToArray();
+            var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var backend = new LibraryExperienceTests.ExperienceBackend();
+            await using var service = new PlaybackService(backend, resolveAudioPath: (track, token) =>
+                track.Id == tracks[1].Id ? pending.Task.WaitAsync(token) : Task.FromResult("local-audio"));
+            await service.SetQueueAsync(tracks.Take(2));
+            var playlist = service.Queue.Tracks;
+            using var cancellation = new CancellationTokenSource();
+            var replacing = service.SetQueueAsync(playlist, 1, cancellation.Token);
+            TestAssert.True(service.TryExtendQueue(service.Queue.Tracks, tracks), "The pending feed accepts its next page.");
+            cancellation.Cancel();
+            await TestAssert.ThrowsAsync<OperationCanceledException>(() => replacing);
+            TestAssert.Equal(2, service.Queue.Tracks.Count, "Rolling back to a separate playlist must restore its own membership.");
+            TestAssert.True(service.TryExtendQueue(playlist, tracks), "The original queue still owns its unconsumed prefix.");
         }
 
         /// <summary>Starts the first available page and continues across its boundary after the remaining source pages finish.</summary>

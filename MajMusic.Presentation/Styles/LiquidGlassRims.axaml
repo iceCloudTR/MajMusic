@@ -1,0 +1,33 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Ambient light reaches the whole rim. The second stop is the small movable reflection. -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+            <Color x:Key="MusicRimPeakColor">#54FFFFFF</Color>
+            <GradientStops x:Key="MusicRimStops">
+                <GradientStop Offset="0" Color="#3DFFFFFF" />
+                <GradientStop Offset="0.20" Color="#4AFFFFFF" />
+                <GradientStop Offset="0.43" Color="#37FFFFFF" />
+                <GradientStop Offset="1" Color="#39FFFFFF" />
+            </GradientStops>
+            <LinearGradientBrush x:Key="MusicRimLeading" StartPoint="7%,5%" EndPoint="93%,95%" GradientStops="{StaticResource MusicRimStops}" />
+            <LinearGradientBrush x:Key="MusicRimTrailing" StartPoint="8%,5%" EndPoint="92%,95%" GradientStops="{StaticResource MusicRimStops}" />
+            <LinearGradientBrush x:Key="MusicRimLowerLeading" StartPoint="7%,6%" EndPoint="93%,94%" GradientStops="{StaticResource MusicRimStops}" />
+            <LinearGradientBrush x:Key="MusicRimLowerTrailing" StartPoint="8%,6%" EndPoint="92%,94%" GradientStops="{StaticResource MusicRimStops}" />
+            <LinearGradientBrush x:Key="MusicOpticalEdgeBrush" Opacity="0.82" StartPoint="7.5%,5.5%" EndPoint="92.5%,94.5%" GradientStops="{StaticResource MusicRimStops}" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+            <Color x:Key="MusicRimPeakColor">#88E5E7EC</Color>
+            <GradientStops x:Key="MusicRimStops">
+                <GradientStop Offset="0" Color="#88C0C3CA" />
+                <GradientStop Offset="0.20" Color="#88D7D9DE" />
+                <GradientStop Offset="0.43" Color="#88BABDC5" />
+                <GradientStop Offset="1" Color="#88BFC2CA" />
+            </GradientStops>
+            <LinearGradientBrush x:Key="MusicRimLeading" StartPoint="7%,5%" EndPoint="93%,95%" GradientStops="{StaticResource MusicRimStops}" />
+            <LinearGradientBrush x:Key="MusicRimTrailing" StartPoint="8%,5%" EndPoint="92%,95%" GradientStops="{StaticResource MusicRimStops}" />
+            <LinearGradientBrush x:Key="MusicRimLowerLeading" StartPoint="7%,6%" EndPoint="93%,94%" GradientStops="{StaticResource MusicRimStops}" />
+            <LinearGradientBrush x:Key="MusicRimLowerTrailing" StartPoint="8%,6%" EndPoint="92%,94%" GradientStops="{StaticResource MusicRimStops}" />
+            <LinearGradientBrush x:Key="MusicOpticalEdgeBrush" Opacity="0.94" StartPoint="7.5%,5.5%" EndPoint="92.5%,94.5%" GradientStops="{StaticResource MusicRimStops}" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

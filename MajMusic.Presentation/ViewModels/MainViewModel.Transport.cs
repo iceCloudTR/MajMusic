@@ -1,27 +1,34 @@
 #nullable enable
 
+using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
 
 namespace MajMusic.Presentation.ViewModels
 {
-    /// <summary>Keeps cancellable playback intents separate from local-library operations and coalesces timeline commits.</summary>
+    /// <summary>Keeps cancellable playback intents separate from local-library operations.</summary>
     public sealed partial class MainViewModel
     {
         /// <summary>Exposes completion of the latest observed transport intent.</summary>
         private Task _transportUpdate = Task.CompletedTask;
-        /// <summary>Retains only the latest timeline position waiting behind an active seek.</summary>
-        private SeekRequest? _pendingSeek;
-        /// <summary>Holds the last committed target until its own native command publishes the confirmed position.</summary>
-        private SeekRequest? _committedSeek;
-        /// <summary>Indicates whether one tracked timeline worker owns pending commits.</summary>
-        private bool _seekWorkerRunning;
-        /// <summary>Identifies the worker permitted to release shared seek ownership.</summary>
-        private long _seekWorkerId;
-        /// <summary>Exposes the single tracked timeline worker to callers joining a newer commit.</summary>
-        private Task _seekWorker = Task.CompletedTask;
-
         /// <summary>Gets completion of the most recently requested playback or timeline operation.</summary>
         public Task TransportUpdate => Volatile.Read(ref _transportUpdate);
+
+        /// <summary>Plays a song in browse order, or on its own when its inspector outlives the list it came from.</summary>
+        /// <param name="track">The song selected in the inspector or captured by the context menu.</param>
+        /// <returns>A task representing the queue change and audio preparation.</returns>
+        private async Task StartBrowseTrackAsync(MusicTrack track)
+        {
+            var key = (track.Id, track.SourceId, track.EndpointId);
+            var batch = IsRecommendationsMode ? _recommendationTracks : null;
+            var index = batch is null
+                ? _cardIndexes.GetValueOrDefault(key, -1)
+                : batch.FindIndex(item => (item.Id, item.SourceId, item.EndpointId) == key);
+            var owner = index >= 0 && batch is not null ? CurrentRecommendationOwner() : null;
+            var entries = index < 0 ? [track] : batch?.ToArray() ?? Tracks.ToArray();
+            SelectedTrack = track;
+            await _playback.SetQueueAsync(entries, Math.Max(0, index), _lifetime.Token);
+            OnPlaybackQueueStarted(owner, entries);
+        }
 
         /// <summary>Creates a reentrant playback intent whose observed work does not disable other player controls.</summary>
         /// <param name="action">The transport operation that may supersede preceding preparation.</param>
@@ -70,106 +77,5 @@ namespace MajMusic.Presentation.ViewModels
             return operation;
         }
 
-        /// <summary>Serializes native seeks while replacing every queued position with the newest committed gesture.</summary>
-        /// <param name="workerId">The worker permitted to release timeline ownership.</param>
-        /// <returns>A task representing all currently retained timeline commits.</returns>
-        private async Task RunSeekWorkerAsync(long workerId)
-        {
-            try
-            {
-                while (true)
-                {
-                    SeekRequest? request;
-                    bool canExecute;
-                    using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-                    lock (_seekGate)
-                    {
-                        request = _pendingSeek;
-                        _pendingSeek = null;
-                        if (request is null)
-                        {
-                            _seekWorkerRunning = false;
-                            return;
-                        }
-
-                        canExecute = !_seekInvalidated && request.Version == _seekVersion && request.TrackId is not null
-                            && _playback.Snapshot.Track?.Id == request.TrackId && HasSeekableMedia;
-                        if (canExecute)
-                        {
-                            _seekCancellation = cancellation;
-                        }
-                    }
-
-                    if (!canExecute)
-                    {
-                        CompleteSeekPresentation(request);
-                        continue;
-                    }
-
-                    try
-                    {
-                        await _playback.SeekAsync(TimeSpan.FromSeconds(request.Seconds), request.TrackId!, cancellation.Token);
-                    }
-                    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-                    {
-                        // A newer gesture retains its latest position for the next worker iteration.
-                    }
-                    catch (Exception exception)
-                    {
-                        ReportError(exception);
-                    }
-                    finally
-                    {
-                        lock (_seekGate)
-                        {
-                            if (ReferenceEquals(_seekCancellation, cancellation))
-                            {
-                                _seekCancellation = null;
-                            }
-                        }
-
-                        CompleteSeekPresentation(request);
-                    }
-                }
-            }
-            finally
-            {
-                lock (_seekGate)
-                {
-                    if (_seekWorkerId == workerId)
-                    {
-                        _seekWorkerRunning = false;
-                    }
-                }
-            }
-        }
-
-        /// <summary>Hands the matching committed preview directly to the latest confirmed native clock before notifying bindings.</summary>
-        /// <param name="request">The completed, canceled or rejected gesture whose target may still be displayed.</param>
-        private void CompleteSeekPresentation(SeekRequest request)
-        {
-            lock (_seekGate)
-            {
-                if (!ReferenceEquals(_committedSeek, request))
-                {
-                    return;
-                }
-
-                var current = _playback.Snapshot;
-                if (current.Track is { } actual && _playbackSnapshot.Track is { } displayed && SameMetadataOwner(displayed, actual))
-                {
-                    _playbackSnapshot = _playbackSnapshot with { Position = current.Position };
-                }
-                _committedSeek = null;
-            }
-
-            NotifyTimeline();
-        }
-
-        /// <summary>Retains one complete timeline gesture without creating a queue of native operations.</summary>
-        /// <param name="TrackId">The media identity captured at gesture start.</param>
-        /// <param name="Seconds">The latest committed position.</param>
-        /// <param name="Version">The gesture generation checked before native seeking.</param>
-        private sealed record SeekRequest(string? TrackId, double Seconds, long Version);
     }
 }

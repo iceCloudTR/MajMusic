@@ -24,6 +24,8 @@ namespace MajMusic.Presentation.ViewModels
         private const string FavoritesId = "local:favorites";
         /// <summary>Stores the latest local favorites metadata.</summary>
         private MusicPlaylist? _favorites;
+        /// <summary>Publishes the complete local and account playlist catalog in a single collection change.</summary>
+        private readonly SnapshotCollection<MusicPlaylist> _playlists = new();
         /// <summary>Indexes portable favorite identities without doing database work in property getters.</summary>
         private readonly HashSet<string> _favoriteHashes = new(StringComparer.Ordinal);
         /// <summary>Coordinates the platform playback adapter.</summary>
@@ -42,20 +44,6 @@ namespace MajMusic.Presentation.ViewModels
         private bool _isDisposing;
         /// <summary>Stores the last state observed from the actual audio owner.</summary>
         private PlaybackSnapshot _playbackSnapshot;
-        /// <summary>Protects a seek gesture from backend notifications on another thread.</summary>
-        private readonly object _seekGate = new();
-        /// <summary>Cancels a committed seek if its media changes before execution.</summary>
-        private CancellationTokenSource? _seekCancellation;
-        /// <summary>Identifies the media captured when a seek gesture starts.</summary>
-        private string? _seekTrackId;
-        /// <summary>Rejects commits superseded by a media transition or canceled gesture.</summary>
-        private long _seekVersion;
-        /// <summary>Stores the proposed position while the user is interacting with the timeline.</summary>
-        private double _seekPreviewSeconds;
-        /// <summary>Tracks a user-owned preview independently of the backend media clock.</summary>
-        private bool _isSeeking;
-        /// <summary>Records a media transition before its notification reaches the UI thread.</summary>
-        private bool _seekInvalidated;
         /// <summary>Cancels operations when the owning view closes.</summary>
         private readonly CancellationTokenSource _lifetime = new();
         /// <summary>Cancels obsolete cover loads.</summary>
@@ -86,6 +74,8 @@ namespace MajMusic.Presentation.ViewModels
         private string _endpointName = string.Empty;
         /// <summary>Stores the visible operation status.</summary>
         private string _status = "正在打开本地音乐库…";
+        /// <summary>Distinguishes consecutive notices, including repeated confirmations with identical text.</summary>
+        private long _statusRevision;
         /// <summary>Tracks exclusive application operations.</summary>
         private bool _isBusy;
         /// <summary>Tracks explicit network permission.</summary>
@@ -115,6 +105,8 @@ namespace MajMusic.Presentation.ViewModels
             _playback = playback;
             _dispatch = dispatcher ?? DispatchToUi;
             _playbackSnapshot = playback.Snapshot;
+            TimelineCursor = new PlaybackTimelineCursor(value => PositionSeconds = value);
+            RefreshTimelineCursor();
             SearchCommand = CreateCommand(ExecuteSearchAsync);
             CreatePlaylistCommand = CreateCommand(CreatePlaylistAsync);
             AddToPlaylistCommand = CreateCommand(AddToPlaylistAsync, () => SelectedTrack is not null && SelectedPlaylist is { } selected && ResolveLocalPlaylist(selected) is not null);
@@ -146,6 +138,7 @@ namespace MajMusic.Presentation.ViewModels
             InitializePlaylistManagementCommands();
             InitializeLocalMediaCleanupCommands();
             InitializeSongSocialCommands();
+            InitializeChartSource();
             _playback.StateChanged += OnPlaybackStateChanged;
         }
 
@@ -154,7 +147,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets the visible search results.</summary>
         public ObservableCollection<MusicTrack> Tracks => ActiveBrowsePage.Tracks;
         /// <summary>Gets the local playlists.</summary>
-        public ObservableCollection<MusicPlaylist> Playlists { get; } = new();
+        public ObservableCollection<MusicPlaylist> Playlists => _playlists;
         /// <summary>Gets the search command.</summary>
         public AsyncCommand SearchCommand { get; }
         /// <summary>Gets the playlist creation command.</summary>
@@ -230,55 +223,6 @@ namespace MajMusic.Presentation.ViewModels
         public string PlayButtonText => CanResume ? "继续" : "播放";
         /// <summary>Gets a truthful playback availability hint.</summary>
         public string PlaybackHint => _playbackSnapshot.Error ?? (CanPlay ? string.Empty : "音频播放组件不可用");
-        /// <summary>Gets whether the current known media timeline supports user seeking.</summary>
-        public bool CanSeek => !Volatile.Read(ref _isDisposing) && (IsSongChartPreviewSelected ? _chartDuration > 0 && !_practiceLocked : PendingMusic is not null && CanPlay || HasSeekableMedia);
-        /// <summary>Gets whether the chart is still resolving an unknown audio duration.</summary>
-        public bool IsChartDurationPending => IsSongChartPreviewSelected && _chartDuration <= 0;
-        /// <summary>Gets whether the user currently owns a timeline preview.</summary>
-        public bool IsSeeking => _chartDragging || _pendingSongDragging || _isSeeking;
-        /// <summary>Gets a nonzero slider maximum while unknown durations remain disabled.</summary>
-        public double DurationSeconds => Math.Max(1, IsSongChartPreviewSelected ? _chartDuration :
-            PendingMusic?.Duration ?? _playbackSnapshot.Duration?.TotalSeconds ?? 0);
-        /// <summary>Gets the backend position or updates only an active user preview.</summary>
-        public double PositionSeconds
-        {
-            get
-            {
-                if (IsSeeking) return _seekPreviewSeconds;
-                if (IsSongChartPreviewSelected) return _chartPosition;
-                return PendingMusic?.Position ?? _committedSeek?.Seconds ?? ClampPosition(_playbackSnapshot.Position.TotalSeconds);
-            }
-            set
-            {
-                if (!IsSeeking || !double.IsFinite(value))
-                {
-                    return;
-                }
-
-                _seekPreviewSeconds = _chartDragging || _pendingSongDragging ? Math.Clamp(value, 0, DurationSeconds) : ClampPosition(value);
-                if (_chartDragging && Math.Abs(_chartPosition - _seekPreviewSeconds) > 0.025 &&
-                    System.Diagnostics.Stopwatch.GetElapsedTime(_lastScrub).TotalMilliseconds >= 140)
-                {
-                    _lastScrub = System.Diagnostics.Stopwatch.GetTimestamp();
-                    SeekChart(_seekPreviewSeconds);
-                }
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(PositionText));
-                if (_chartDragging)
-                {
-                    UpdatePassedNotes();
-                }
-            }
-        }
-        /// <summary>Gets the formatted backend position or current user preview.</summary>
-        public string PositionText => FormatTime(TimeSpan.FromSeconds(PositionSeconds));
-        /// <summary>Gets the formatted media duration or the unknown-duration marker.</summary>
-        public string DurationText => (IsSongChartPreviewSelected ? _chartDuration > 0 : PendingMusic is not null || _playbackSnapshot.Duration is not null)
-            ? FormatTime(TimeSpan.FromSeconds(DurationSeconds)) : "--:--";
-        /// <summary>Gets whether a prepared resource provides an authoritative seekable duration.</summary>
-        private bool HasSeekableMedia => CanPlay && _playback.Capabilities.HasFlag(PlaybackCapabilities.Seeking)
-            && _playbackSnapshot.Track is not null && _playbackSnapshot.Duration > TimeSpan.Zero
-            && _playbackSnapshot.State is PlaybackState.Playing or PlaybackState.Paused;
         /// <summary>Gets whether local operations are available.</summary>
         public bool IsIdle => !_isBusy && !Volatile.Read(ref _isDisposing);
         /// <summary>Gets whether an exclusive workspace operation is active.</summary>
@@ -286,15 +230,16 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets whether a prepared paused resource can resume without reopening.</summary>
         private bool CanResume => _playback.Snapshot is { State: PlaybackState.Paused, Track: not null };
 
-        /// <summary>Gets or sets the literal search keyword.</summary>
+        /// <summary>Gets or sets the library keyword or field expression.</summary>
         public string SearchText
         {
             get => _searchText;
             set
             {
+                var wasSearching = IsSearching;
                 if (SetField(ref _searchText, value))
                 {
-                    OnHomeSearchChanged();
+                    OnHomeSearchChanged(wasSearching);
                 }
             }
         }
@@ -329,11 +274,39 @@ namespace MajMusic.Presentation.ViewModels
             get => _status;
             private set
             {
+                Interlocked.Increment(ref _statusRevision);
                 if (SetField(ref _status, value))
                 {
                     OnPropertyChanged(nameof(HasStatus));
                 }
             }
+        }
+        /// <summary>Shows a successful synchronization briefly in both players' status areas.</summary>
+        /// <param name="message">The confirmation to display.</param>
+        private void ShowSyncConfirmation(string message)
+        {
+            Status = message;
+            var revision = Volatile.Read(ref _statusRevision);
+            _ = RunTrackedAsync(async () =>
+            {
+                var token = _lifetime.Token;
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                _dispatch(() =>
+                {
+                    if (!token.IsCancellationRequested && revision == Volatile.Read(ref _statusRevision) && Status == message)
+                    {
+                        Status = string.Empty;
+                    }
+                });
+            });
         }
         /// <summary>Gets the selected cover bitmap.</summary>
         public Bitmap? Cover
@@ -358,6 +331,10 @@ namespace MajMusic.Presentation.ViewModels
                 if (value)
                 {
                     BeginAutomaticLogin();
+                    if (_accountPreferences is null)
+                    {
+                        RequestCloudCollectionSync();
+                    }
                 }
                 else
                 {
@@ -377,14 +354,15 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     if (!SamePreviewTrack(previous, value))
                     {
-                        ResetMajViewTrack();
+                        ResetMajViewTrack(previous);
                     }
                     OnPropertyChanged(nameof(SelectedTitle));
                     OnPropertyChanged(nameof(SelectedArtist));
                     OnPropertyChanged(nameof(SelectedVisibleTrack));
                     OnPropertyChanged(nameof(SelectedBrowseTrack));
                     OnPropertyChanged(nameof(SelectedBrowseCard));
-                    RefreshCardSelection();
+                    OnPropertyChanged(nameof(CanStartChartSource));
+                    RefreshCardSelection(previous);
                     OnPropertyChanged(nameof(PlayButtonText));
                     OnPropertyChanged(nameof(FavoriteButtonText));
                     OnPropertyChanged(nameof(IsSelectedFavorite));
@@ -421,7 +399,8 @@ namespace MajMusic.Presentation.ViewModels
                 await PrepareOnlinePreferencesAsync();
                 await PrepareAppearanceSettingsAsync();
                 await PrepareCardLayoutSettingsAsync();
-                _settings = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+                await PrepareSearchPreferencesAsync();
+                _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
                 _lifetime.Token.ThrowIfCancellationRequested();
                 RestoreOnlinePreference(_settings.OnlineEnabled);
                 CompleteOnlinePreferencesInitialization();
@@ -429,8 +408,14 @@ namespace MajMusic.Presentation.ViewModels
                 InitializeMediaStorageSettings();
                 _lifetime.Token.ThrowIfCancellationRequested();
                 ChartOptions = (_settings.ChartPractice ?? new()).Normalize();
-                RestoreAppearanceSettings(_settings.Appearance);
+                if (UsesNativeChartPreview)
+                {
+                    _ = GetChartSkinAsync(ChartOptions.Skin);
+                    Dispatcher.UIThread.Post(global::MajMusicView.MajMusicPlayfield.PrepareDrawingResources, DispatcherPriority.Background);
+                }
+                RestoreAppearanceSettings(_settings);
                 RestoreCardLayoutSettings(_settings.CardLayout);
+                RestoreSearchPreferences(_settings.SearchSourcePriority);
                 var endpoint = _settings.Endpoints.FirstOrDefault(item => item.Id == _settings.ActiveEndpointId)
                     ?? _settings.Endpoints.FirstOrDefault();
                 ReloadEndpointProfiles(endpoint?.Id);
@@ -494,126 +479,6 @@ namespace MajMusic.Presentation.ViewModels
         {
             CancelSeek();
             return RunTransportAsync(StartSelectedTrackAsync);
-        }
-
-        /// <summary>Captures the current media and starts a user-owned timeline preview.</summary>
-        /// <returns>Whether the current media can accept the gesture.</returns>
-        public bool BeginSeek()
-        {
-            if (IsSongChartPreviewSelected)
-            {
-                if (!CanSeek)
-                {
-                    return false;
-                }
-                if (_chartDragging) return true;
-                _resumeAfterScrub = _chartPlaying;
-                _scrubOrigin = _seekPreviewSeconds = _chartPosition;
-                _chartDragging = true;
-                _lastScrub = 0;
-                PauseChart();
-                return true;
-            }
-            if (PendingMusic is { } pending && CanPlay)
-            {
-                _seekPreviewSeconds = pending.Position;
-                _pendingSongDragging = true;
-                return true;
-            }
-            if (!CanSeek)
-            {
-                return false;
-            }
-
-            lock (_seekGate)
-            {
-                if (_isSeeking)
-                {
-                    return true;
-                }
-
-                var displayedPosition = PositionSeconds;
-                _seekVersion++;
-                _pendingSeek = null;
-                _committedSeek = null;
-                _seekCancellation?.Cancel();
-                _seekTrackId = _playbackSnapshot.Track!.Id;
-                _seekPreviewSeconds = ClampPosition(displayedPosition);
-                _seekInvalidated = false;
-                _isSeeking = true;
-            }
-
-            NotifyTimeline();
-            return true;
-        }
-
-        /// <summary>Discards a preview and cancels any pending seek for that interaction.</summary>
-        public void CancelSeek()
-        {
-            _pendingSongDragging = false;
-            if (_chartDragging)
-            {
-                _chartDragging = false;
-                _chartPlaying = _resumeAfterScrub;
-                SeekChart(_scrubOrigin);
-                NotifyChartOwner();
-            }
-            lock (_seekGate)
-            {
-                _seekVersion++;
-                _isSeeking = false;
-                _seekInvalidated = false;
-                _seekTrackId = null;
-                _pendingSeek = null;
-                _committedSeek = null;
-                _seekCancellation?.Cancel();
-            }
-
-            NotifyTimeline();
-        }
-
-        /// <summary>Submits one position when a pointer or keyboard gesture completes.</summary>
-        /// <returns>A task representing the observed seek, or no action for a canceled gesture.</returns>
-        public Task CommitSeekAsync()
-        {
-            if (_pendingSongDragging && PendingMusic is { } pending)
-            {
-                _pendingSongDragging = false;
-                _pendingSong = pending with { Position = _seekPreviewSeconds };
-                NotifyTimeline();
-                return Task.CompletedTask;
-            }
-            if (_chartDragging)
-            {
-                _chartDragging = false;
-                _chartPlaying = _resumeAfterScrub;
-                SeekChart(_seekPreviewSeconds);
-                NotifyChartOwner();
-                return Task.CompletedTask;
-            }
-            Task operation;
-            lock (_seekGate)
-            {
-                if (!_isSeeking)
-                {
-                    return Task.CompletedTask;
-                }
-
-                _isSeeking = false;
-                _pendingSeek = _committedSeek = new SeekRequest(_seekTrackId, _seekPreviewSeconds, _seekVersion);
-                _seekCancellation?.Cancel();
-                if (!_seekWorkerRunning)
-                {
-                    _seekWorkerRunning = true;
-                    var workerId = ++_seekWorkerId;
-                    _seekWorker = RunTransportAsync(() => RunSeekWorkerAsync(workerId));
-                }
-
-                operation = _seekWorker;
-            }
-
-            NotifyTimeline();
-            return operation;
         }
 
         /// <summary>Loads only the selected cover and cancels stale selection requests.</summary>
@@ -709,8 +574,8 @@ namespace MajMusic.Presentation.ViewModels
                         && identity == GetCoverIdentity(SelectedTrack) && !token.IsCancellationRequested)
                     {
                         previous = Cover;
-                        Cover = candidate;
                         _loadedCoverIdentity = candidate is null ? null : identity;
+                        Cover = candidate;
                         candidate = null;
                     }
                 }
@@ -848,6 +713,7 @@ namespace MajMusic.Presentation.ViewModels
         private async Task DisposeCoreAsync(Task[] operations)
         {
             _lifetime.Cancel();
+            await ReleasePreparedNativePreviewAsync();
             await ReleaseMajViewSessionAsync();
             CancelSongSocialRequests();
             DisposeAudioDownloadProgress();
@@ -862,6 +728,7 @@ namespace MajMusic.Presentation.ViewModels
             await DisposeCardsAsync();
 
             await Task.WhenAll(operations);
+            await ReleaseChartSkinsAsync();
             var previous = Cover;
             Cover = null;
             previous?.Dispose();
@@ -879,6 +746,7 @@ namespace MajMusic.Presentation.ViewModels
             }
             finally
             {
+                _chartSettingsGate.Dispose();
                 _lifetime.Dispose();
             }
         }
@@ -1010,6 +878,10 @@ namespace MajMusic.Presentation.ViewModels
             var readVersion = Interlocked.Increment(ref _browseReadVersion);
             var version = _homeVersion;
             var searching = IsSearching;
+            if (searching)
+            {
+                _startedSearchVersion = version;
+            }
             var mode = _homeMode;
             var target = searching ? null : PreviewFor(mode);
             var playlistIds = Playlists.FirstOrDefault(item => item.Id == _activePlaylistId)?.TrackIds.ToArray();
@@ -1160,11 +1032,11 @@ namespace MajMusic.Presentation.ViewModels
             var projected = ProjectPlaylistMirrors(playlists, _cloudPlaylists.Values.SelectMany(items => items).ToArray(), library);
             _favorites = _favorites is { } favorite && _localPlaylistSnapshots.TryGetValue(favorite.Id, out var localFavorite) ? localFavorite : null;
             RefreshFavoriteMembership(library);
-            Playlists.Clear();
+            var catalog = new List<MusicPlaylist>(projected.Count);
             foreach (var playlist in projected.OrderByDescending(item => item.IsFavorite))
             {
                 var summary = PlaylistContentClassifier.GetSummary(playlist, library);
-                Playlists.Add(playlist with
+                catalog.Add(playlist with
                 {
                     ContentKind = summary.Kind,
                     UnresolvedCount = summary.UnresolvedCount,
@@ -1172,6 +1044,10 @@ namespace MajMusic.Presentation.ViewModels
                 });
             }
 
+            if (catalog.Count > 0 || _playlists.Count > 0)
+            {
+                _playlists.ReplaceAll(catalog);
+            }
             SelectedPlaylist = Playlists.FirstOrDefault(item => item.Id == selectedId)
                 ?? (selectedLocalId is not null && _localPlaylistSnapshots.TryGetValue(selectedLocalId, out var selectedLocal)
                     ? VisiblePlaylistForLocal(selectedLocal) : _favorites is { } currentFavorite ? VisiblePlaylistForLocal(currentFavorite) : Playlists.FirstOrDefault());
@@ -1383,10 +1259,12 @@ namespace MajMusic.Presentation.ViewModels
         /// <exception cref="ArgumentException">The edited source address is invalid.</exception>
         private async Task SaveSettingsAsync()
         {
-            _settings = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+            _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
             var endpoints = _settings.Endpoints.ToList();
             var activeId = SelectedEndpointProfile?.Configuration.Id;
             var changedSource = false;
+            var addressChanged = false;
+            EndpointConfiguration? edit = null;
             if (!string.IsNullOrWhiteSpace(EndpointUrl))
             {
                 if (!Uri.TryCreate(EndpointUrl.Trim(), UriKind.Absolute, out var uri))
@@ -1407,10 +1285,7 @@ namespace MajMusic.Presentation.ViewModels
                 if (index >= 0)
                 {
                     changedSource = endpoints[index].Name != endpoint.Name || endpoints[index].BaseUri != uri;
-                    if (endpoints[index].BaseUri != uri)
-                    {
-                        ClearAccountSnapshots(endpoint.Id);
-                    }
+                    addressChanged = endpoints[index].BaseUri != uri;
 
                     endpoints[index] = endpoint;
                 }
@@ -1420,11 +1295,23 @@ namespace MajMusic.Presentation.ViewModels
                 }
 
                 activeId = endpoint.Id;
+                edit = endpoint;
             }
 
-            var settings = _settings with { OnlineEnabled = OnlineEnabled, ActiveEndpointId = activeId, Endpoints = endpoints };
-            await _workspace.SaveSettingsAsync(settings, _lifetime.Token);
-            _settings = LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token));
+            if (_workspace is IEndpointPreferencesWorkspace preferences)
+            {
+                _settings = await preferences.SaveEndpointSelectionAsync(activeId, edit, _lifetime.Token);
+            }
+            else
+            {
+                var settings = _settings with { OnlineEnabled = OnlineEnabled, ActiveEndpointId = activeId, Endpoints = endpoints };
+                await _workspace.SaveSettingsAsync(settings, _lifetime.Token);
+                _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
+            }
+            if (addressChanged && edit is not null)
+            {
+                ClearAccountSnapshots(edit.Id);
+            }
             ReloadEndpointProfiles(activeId);
             if (changedSource)
             {
@@ -1448,7 +1335,7 @@ namespace MajMusic.Presentation.ViewModels
             _settings = await _workspace.LoadSettingsAsync(_lifetime.Token);
             ReloadEndpointProfiles(endpoint.Id);
             await ReloadLibraryAsync();
-            Status = $"已同步 {count} 首音乐";
+            ShowSyncConfirmation($"已同步 {count} 首音乐");
         }
 
         /// <summary>Protects a complete audio download from cache cleanup.</summary>
@@ -1500,25 +1387,15 @@ namespace MajMusic.Presentation.ViewModels
 
         /// <summary>Explicitly starts the browsing selection independently of a paused queue entry.</summary>
         /// <returns>A task representing selected-track playback.</returns>
-        private async Task StartSelectedTrackAsync()
+        private Task StartSelectedTrackAsync()
         {
-            if (SelectedTrack is { } track)
+            if (SelectedTrack is not { } track ||
+                _playback.Snapshot is { State: PlaybackState.Playing } current && SamePreviewTrack(current.Track, track))
             {
-                if (_playback.Snapshot is { State: PlaybackState.Playing } current && current.Track?.Id == track.Id)
-                {
-                    return;
-                }
-
-                var entries = IsRecommendationsMode && _recommendationTracks is { } recommendations
-                    ? recommendations.ToArray() : Tracks.ToArray();
-                var recommendationOwner = IsRecommendationsMode ? CurrentRecommendationOwner() : null;
-                var index = Array.FindIndex(entries, item => item.Id == track.Id && item.SourceId == track.SourceId && item.EndpointId == track.EndpointId);
-                if (index >= 0)
-                {
-                    await _playback.SetQueueAsync(entries, index, _lifetime.Token);
-                    OnPlaybackQueueStarted(recommendationOwner, entries);
-                }
+                return Task.CompletedTask;
             }
+
+            return StartBrowseTrackAsync(track);
         }
 
         /// <summary>Observes the audio owner independently of the browsing selection.</summary>
@@ -1532,25 +1409,16 @@ namespace MajMusic.Presentation.ViewModels
             }
 
             var snapshot = _playback.Snapshot;
-            lock (_seekGate)
-            {
-                if ((_isSeeking || _committedSeek is not null || _seekCancellation is not null)
-                    && (snapshot.State is PlaybackState.Loading or PlaybackState.Empty or PlaybackState.Stopped or PlaybackState.Failed or PlaybackState.Completed
-                        || snapshot.Track?.Id != _seekTrackId))
-                {
-                    _seekVersion++;
-                    _seekInvalidated = true;
-                    _seekCancellation?.Cancel();
-                }
-            }
+            InvalidateSeekForMediaChange(snapshot);
 
             _dispatch(() =>
             {
                 if (!Volatile.Read(ref _isDisposing))
                 {
                     var current = WithDownloadedPlaybackMetadata(_playback.Snapshot);
-                    var changed = _playbackSnapshot.State != current.State || _playbackSnapshot.Track?.Id != current.Track?.Id
-                        || _playbackSnapshot.Error != current.Error;
+                    var previous = _playbackSnapshot;
+                    var playbackChanged = previous.State != current.State || !SamePreviewTrack(previous.Track, current.Track);
+                    var changed = playbackChanged || previous.Error != current.Error;
                     var audioChanged = !ReferenceEquals(_playbackSnapshot.AudioInfo, current.AudioInfo);
                     _playbackSnapshot = current;
                     if (current.Track is not null)
@@ -1558,13 +1426,20 @@ namespace MajMusic.Presentation.ViewModels
                         _pendingSong = null;
                         _pendingSongDragging = false;
                     }
+                    if (playbackChanged)
+                    {
+                        RefreshCardPlayback(previous.Track, current);
+                        OnPropertyChanged(nameof(PlaybackTrack));
+                        OnPropertyChanged(nameof(MusicTransportTrack));
+                        OnPropertyChanged(nameof(TransportTrack));
+                    }
                     if (changed && (_majViewSession is not null || _majViewOpening is not null) && current.State is (PlaybackState.Loading or PlaybackState.Playing))
                     {
                         CloseMajView();
                     }
                     SyncAudioOutputState();
                     PublishPlaybackMetadata(current);
-                    if (_seekInvalidated && (_isSeeking || _committedSeek is not null))
+                    if (_seekInvalidated && (_musicDragging || _committedSeek is not null))
                     {
                         CancelSeek();
                     }
@@ -1578,7 +1453,6 @@ namespace MajMusic.Presentation.ViewModels
                     if (changed)
                     {
                         OnPropertyChanged(nameof(TransportTitle));
-                        OnPropertyChanged(nameof(TransportArtist));
                         OnPropertyChanged(nameof(PlaybackTitle));
                         OnPropertyChanged(nameof(PlaybackArtist));
                         OnPropertyChanged(nameof(PlayButtonText));
@@ -1590,41 +1464,6 @@ namespace MajMusic.Presentation.ViewModels
                     }
                 }
             });
-        }
-
-        /// <summary>Notifies timeline bindings without submitting a playback operation.</summary>
-        private void NotifyTimeline()
-        {
-            OnPropertyChanged(nameof(DurationSeconds));
-            OnPropertyChanged(nameof(PositionSeconds));
-            OnPropertyChanged(nameof(IsChartDurationPending));
-            if (IsSongChartPreviewSelected)
-            {
-                UpdatePassedNotes();
-            }
-            OnPropertyChanged(nameof(PositionText));
-            OnPropertyChanged(nameof(DurationText));
-            OnPropertyChanged(nameof(CanSeek));
-            OnPropertyChanged(nameof(IsSeeking));
-        }
-
-        /// <summary>Clamps a proposed position to the known native media timeline.</summary>
-        /// <param name="seconds">The proposed position in seconds.</param>
-        /// <returns>A finite nonnegative position within the known duration.</returns>
-        private double ClampPosition(double seconds)
-        {
-            var duration = _playbackSnapshot.Duration?.TotalSeconds;
-            return Math.Clamp(seconds, 0, duration is > 0 ? duration.Value : double.MaxValue);
-        }
-
-        /// <summary>Formats media time without treating a long track as a wall-clock time.</summary>
-        /// <param name="time">The nonnegative media time.</param>
-        /// <returns>A minutes/seconds or hours/minutes/seconds label.</returns>
-        private static string FormatTime(TimeSpan time)
-        {
-            return time.TotalHours >= 1
-                ? $"{(long)time.TotalHours}:{time.Minutes:00}:{time.Seconds:00}"
-                : $"{(long)time.TotalMinutes:00}:{time.Seconds:00}";
         }
 
         /// <summary>Refreshes all command availability checks.</summary>

@@ -13,6 +13,13 @@ namespace MajMusic.Core.Abstractions
         /// <returns>The saved configuration including its current account preferences.</returns>
         Task<EndpointConfiguration> SaveEndpointAsync(EndpointConfiguration endpoint, CancellationToken cancellationToken = default);
 
+        /// <summary>Saves an optional address edit and selects a source without replacing other accounts or preferences.</summary>
+        /// <param name="activeId">The selected endpoint ID, or null for no selection.</param>
+        /// <param name="edit">Only the edited source's ID, name and address are read.</param>
+        /// <param name="cancellationToken">Cancels local persistence.</param>
+        /// <returns>The latest saved settings.</returns>
+        Task<AppSettings> SaveEndpointSelectionAsync(string? activeId, EndpointConfiguration? edit, CancellationToken cancellationToken = default);
+
         /// <summary>Removes one endpoint, its sessions and its remembered credentials.</summary>
         /// <param name="endpointId">The saved endpoint identity.</param>
         /// <param name="cancellationToken">Cancels credential cleanup and persistence.</param>

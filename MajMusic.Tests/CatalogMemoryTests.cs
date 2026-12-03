@@ -68,14 +68,47 @@ namespace MajMusic.Tests
 
             try
             {
+                var library = model.GetBrowsePage(HomeBrowseMode.Library);
+                var row = library.Rows[0];
+                var navigation = library.NavigationVersion;
+                model.HomeMode = HomeBrowseMode.Library;
+                await model.HomeUpdate.WaitAsync(token);
+                TestAssert.True(searches == 0 && ReferenceEquals(row, library.Rows[0]) && navigation == library.NavigationVersion,
+                    "Reselecting the visible mode must preserve its scroll generation and leave storage idle.");
+
                 model.BeginSearchCommand.Execute(null);
                 model.SearchText = "Search result";
+                model.BeginSearchCommand.Execute(null);
+                TestAssert.True(model.SearchText == "Search result" && !model.IsBrowsePlaceholderVisible && ReferenceEquals(row, library.Rows[0]),
+                    "Refocusing search during typing must retain both the text and the visible library.");
+                model.SearchText = string.Empty;
+                await model.HomeUpdate.WaitAsync(token);
+                TestAssert.True(searches == 0 && ReferenceEquals(row, library.Rows[0]) && model.IsSearchExpanded,
+                    "Clearing the field during debounce must cancel the read without replacing the resident library.");
+
+                model.SearchText = "Search result";
+                var transition = model.BrowseTransitionVersion;
+                model.SubmitHomeSearch();
+                var submitted = model.HomeUpdate;
+                model.SubmitHomeSearch();
+                TestAssert.True(ReferenceEquals(submitted, model.HomeUpdate), "Repeated submission must join the current query.");
                 await model.HomeUpdate.WaitAsync(token);
                 TestAssert.True(model.Tracks.Single().Id == "search-result", "A real search must be allowed to replace the library list.");
+                model.SubmitHomeSearch();
+                TestAssert.True(searches == 1 && transition == model.BrowseTransitionVersion && ReferenceEquals(submitted, model.HomeUpdate),
+                    "Submitting visible search results must keep the same page and skip an already completed read.");
+                model.SearchText = string.Empty;
+                TestAssert.True(!model.IsBrowsePlaceholderVisible && model.Tracks.Count == GeneratedCatalog.TrackCount && model.IsSearchExpanded,
+                    "Deleting the last character must immediately restore all warmed songs while the editor stays open.");
+                await model.HomeUpdate.WaitAsync(token);
+                TestAssert.Equal(1, searches, "Restoring the unfiltered library must not issue a second storage query.");
+
+                model.SearchText = "Search result";
+                await model.HomeUpdate.WaitAsync(token);
                 model.ShowPlaylistsModeCommand.Execute(null);
                 model.ShowLibraryModeCommand.Execute(null);
                 await model.HomeUpdate.WaitAsync(token);
-                TestAssert.True(model.IsLibraryMode && model.Tracks.Count == GeneratedCatalog.TrackCount && searches == 1,
+                TestAssert.True(model.IsLibraryMode && model.Tracks.Count == GeneratedCatalog.TrackCount && searches == 2,
                     "Rapid navigation out of search and back must restore the complete warmed library without another storage read.");
             }
             finally

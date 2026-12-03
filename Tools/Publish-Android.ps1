@@ -2,15 +2,13 @@
 
 <#
 .SYNOPSIS
-Creates a single-ABI APK with .NET 10 and MajView.
+Creates a single-ABI APK with .NET 10 and MajMusicView.
 .PARAMETER DotNet
 Specifies the .NET 10 SDK command or executable. A compatible user installation is detected by default.
 .PARAMETER AndroidSdkDirectory
 Specifies an installed Android SDK containing platform and build tools.
 .PARAMETER JavaSdkDirectory
 Specifies a compatible JDK 17 or 21 directory.
-.PARAMETER MajViewDirectory
-Specifies a local MajView build folder with its runtime.json manifest.
 .PARAMETER RuntimeIdentifier
 Selects the Android ARM64 or ARMv7 runtime.
 .PARAMETER Version
@@ -29,7 +27,6 @@ param(
     [string] $DotNet = '',
     [string] $AndroidSdkDirectory = '',
     [string] $JavaSdkDirectory = '',
-    [string] $MajViewDirectory = '',
     [ValidateSet('android-arm64', 'android-arm')] [string] $RuntimeIdentifier = 'android-arm64',
     [string] $Version = '',
     [int] $VersionCode = 0,
@@ -218,14 +215,11 @@ $runName = "$RuntimeIdentifier-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + 
 $runDirectory = Join-Path $artifactsRoot $runName
 $buildDirectory = Join-Path $runDirectory 'build'
 $publishDirectory = Join-Path $buildDirectory 'package'
-$renderer = & (Join-Path $PSScriptRoot 'Prepare-MajViewRuntime.ps1') -CustomDirectory $MajViewDirectory
-$majView = $renderer.Manifest
 New-Item -ItemType Directory -Path $publishDirectory | Out-Null
 $publishArguments = @(
     'publish', $projectPath, '-c', 'Release', '-f', 'net10.0-android',
     "-p:MajMusicAndroidRuntime=$RuntimeIdentifier", '-p:AndroidPackageFormats=apk',
     '-p:EmbedAssembliesIntoApk=true', "-p:AndroidSdkDirectory=$AndroidSdkDirectory", "-p:JavaSdkDirectory=$JavaSdkDirectory",
-    "-p:MajViewAssetsDirectory=$($renderer.Directory)", "-p:MajViewRuntimeManifest=$($renderer.ManifestPath)",
     '--artifacts-path', (Join-Path $buildDirectory 'sdk'), '-o', $publishDirectory
 )
 if ($Version) {
@@ -276,21 +270,7 @@ try {
             throw "The .NET 10 runtime is incomplete: $name."
         }
     }
-    foreach ($file in $majView.files) {
-        $entry = $archive.GetEntry("assets/MajView/$($file.name)")
-        if (!$entry -or $entry.Length -ne $file.length) {
-            throw "The packaged MajView renderer is incomplete: $($file.name)."
-        }
-        $stream = $entry.Open()
-        try {
-            if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $file.sha256) {
-                throw "The packaged MajView renderer has an unexpected hash: $($file.name)."
-            }
-        } finally {
-            $stream.Dispose()
-        }
-    }
-    foreach ($name in @('MajView.LICENSE', 'MajView.NOTICES.md', 'MajView.Runtime.json')) {
+    foreach ($name in @('MajView.LICENSE', 'MajView.NOTICES.md')) {
         if (!$archive.GetEntry("assets/ThirdPartyNotices/$name")) {
             throw "The packaged MajView notice is missing: $name."
         }
@@ -311,7 +291,7 @@ Copy-Item -LiteralPath $signedApk -Destination $apkPath
 $manifest = [ordered]@{
     RuntimeIdentifier = $RuntimeIdentifier
     SelfContained = $true
-    MajViewRevision = $majView.revision
+    ChartRenderer = 'MajMusicView'
     NativeAbis = $abis
     NativeLibraryCount = $nativeCount
     ElfMinimumLoadAlignmentBytes = ($elfReports | Measure-Object -Property MinimumAlignment -Minimum).Minimum

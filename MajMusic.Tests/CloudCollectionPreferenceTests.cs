@@ -23,6 +23,7 @@ namespace MajMusic.Tests
                 await ValidateNarrowPersistenceAsync(Path.Combine(root, "persistence"));
                 await ValidateCheckboxOwnershipAsync(Path.Combine(root, "checkbox"));
                 await ValidatePendingLoginAsync(Path.Combine(root, "pending-login"));
+                await ValidateCloseDuringSaveAsync(Path.Combine(root, "closing"));
             }
             finally
             {
@@ -42,7 +43,7 @@ namespace MajMusic.Tests
             }
         }
 
-        /// <summary>Changes one account flag while retaining other accounts, settings and password-retention choices.</summary>
+        /// <summary>Persists one account's cloud permission while offline and keeps unrelated settings intact.</summary>
         /// <param name="root">The explicit generated application-data directory.</param>
         /// <returns>A task representing persisted account-specific authorization.</returns>
         private static async Task ValidateNarrowPersistenceAsync(string root)
@@ -57,9 +58,8 @@ namespace MajMusic.Tests
                 var initial = await workspace.LoadSettingsAsync();
                 await workspace.SaveSettingsAsync(initial with { Endpoints = [endpoint], LocalDirectorySources = [directory] });
                 var updated = await workspace.SetCloudCollectionUsageAsync(endpoint, "alice", true);
-                TestAssert.True(updated.Accounts.Single(account => account.Id == "alice").UseCloudCollections
-                    && !updated.Accounts.Single(account => account.Id == "bob").UseCloudCollections,
-                    "Only the explicitly captured saved account may receive cloud-collection permission.");
+                TestAssert.True(updated.Accounts.Single(account => account.Id == "alice").UseCloudCollections,
+                    "The saved account can enable cloud-collection permission while offline.");
                 TestAssert.Equal("alice", updated.SelectedAccountId, "Changing cloud permission cannot change the selected account.");
                 await workspace.UpdateAudioOutputAsync(new AudioOutputPreferences { Volume = 37, Muted = true });
                 await workspace.SaveAccountAsync(endpoint, "Alice", null, false, false);
@@ -68,12 +68,10 @@ namespace MajMusic.Tests
                     "Saving account details must retain existing cloud permission.");
                 TestAssert.True(saved.AudioOutput is { Volume: 37, Muted: true } && saved.LocalDirectorySources.Single().Id == directory.Id,
                     "A narrow cloud preference cannot replace audio or directory settings.");
-                var current = saved.Endpoints.Single();
-                await workspace.SelectAccountAsync(current, "bob");
-                updated = await workspace.SetCloudCollectionUsageAsync(endpoint, "alice", false);
-                TestAssert.True(updated.SelectedAccountId == "bob" && !updated.Accounts.Single(account => account.Id == "bob").UseCloudCollections,
-                    "A delayed edit to account A cannot select or authorize account B.");
-                await workspace.SetCloudCollectionUsageAsync(endpoint, "alice", true);
+                updated = await workspace.SetCloudCollectionUsageAsync(saved.Endpoints.Single(), "alice", false);
+                TestAssert.True(updated.SelectedAccountId == "alice" && !updated.Accounts.Single().UseCloudCollections,
+                    "Disabling the cloud permission updates only the saved account.");
+                await workspace.SetCloudCollectionUsageAsync(updated, "alice", true);
                 await workspace.SaveEndpointAsync(endpoint with { BaseUri = new Uri("https://replacement.example.invalid/api/") });
                 TestAssert.True((await workspace.LoadSettingsAsync()).Endpoints.Single().Accounts.All(account => !account.UseCloudCollections),
                     "Replacing the API root must not transfer cloud-upload permission to another server.");
@@ -87,10 +85,9 @@ namespace MajMusic.Tests
             TestAssert.True(transport.Requests == 0 && vault.Reads == 0 && vault.Writes == 0 && vault.Deletes == 0,
                 "Local cloud preferences cannot authenticate, contact a service or access the credential vault.");
         }
-
-        /// <summary>Keeps the checkbox bound to the current saved identity while an earlier account's write is pending.</summary>
+        /// <summary>Keeps the checkbox bound to one saved identity while its local write is pending.</summary>
         /// <param name="root">The explicit generated application-data directory.</param>
-        /// <returns>A task representing account-switch and Guest checkbox behavior.</returns>
+        /// <returns>A task representing offline checkbox persistence.</returns>
         private static async Task ValidateCheckboxOwnershipAsync(string root)
         {
             using var transport = new FixtureTransport();
@@ -103,52 +100,96 @@ namespace MajMusic.Tests
             await using var view = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
             await view.InitializeAsync();
             var card = view.EndpointCards.Single();
-            TestAssert.True(card.CanUseCloudCollections && !card.UseCloudCollections, "An existing saved account starts with cloud collection usage disabled.");
+            TestAssert.True(card.CanUseCloudCollections && !card.UseCloudCollections && !view.OnlineEnabled,
+                "An existing saved account can edit cloud collection usage while offline.");
             card.Password = "Unsaved generated draft";
             store.PauseNext();
             card.UseCloudCollections = true;
             await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            try
-            {
-                card.SelectedAccount = card.Accounts.Single(option => option.AccountId == "bob");
-                TestAssert.True(!card.UseCloudCollections, "Selecting B must immediately restore B's own checkbox state while A is saving.");
-                card.SelectAccountCommand.Execute(null);
-            }
-            finally
-            {
-                store.Release.TrySetResult();
-            }
-
+            store.Release.TrySetResult();
             await card.CloudCollectionUsageUpdate.WaitAsync(TimeSpan.FromSeconds(3));
             await WaitIdleAsync(card);
             var saved = await workspace.LoadSettingsAsync();
-            TestAssert.True(saved.Endpoints.Single().SelectedAccountId == "bob"
-                && saved.Endpoints.Single().Accounts.Single(account => account.Id == "alice").UseCloudCollections
-                && !saved.Endpoints.Single().Accounts.Single(account => account.Id == "bob").UseCloudCollections,
-                "Completing A's captured checkbox edit must retain B's selection without granting B permission.");
-            TestAssert.True(card.SelectedAccount?.AccountId == "bob" && !card.UseCloudCollections,
-                "A's asynchronous completion cannot repaint B's checkbox using A's value.");
-            card.SelectedAccount = card.Accounts.Single(option => option.AccountId == "alice");
-            card.SelectAccountCommand.Execute(null);
-            await WaitIdleAsync(card);
-            TestAssert.True(card.UseCloudCollections, "Returning to A must restore A's independently saved flag.");
+            TestAssert.True(saved.Endpoints.Single().Accounts.Single(account => account.Id == "alice").UseCloudCollections,
+                "An offline checkbox edit must be persisted locally.");
+            TestAssert.True(card.UseCloudCollections && card.Password == "Unsaved generated draft", "A checkbox completion retains the saved flag and unrelated password draft.");
+            card.Username = "Unsaved replacement";
+            TestAssert.True(!card.CanUseCloudCollections && !card.UseCloudCollections, "A new username cannot authorize the previously saved account.");
+            card.Username = "Alice";
+            card.EndpointUrl = "https://replacement.example.invalid/api/";
+            TestAssert.True(!card.CanUseCloudCollections && !card.UseCloudCollections, "An unsaved API root cannot authorize the previous address.");
+            card.EndpointUrl = card.Configuration!.BaseUri.AbsoluteUri;
+            TestAssert.True(card.CanUseCloudCollections && card.UseCloudCollections, "Returning to the saved identity restores its durable choice offline.");
+            store.FailNextSave();
+            card.UseCloudCollections = false;
+            await card.CloudCollectionUsageUpdate.WaitAsync(TimeSpan.FromSeconds(3));
+            TestAssert.True(card.UseCloudCollections && card.Status == "收藏夹设置未保存"
+                && (await store.LoadAsync()).Endpoints.Single().Accounts.Single().UseCloudCollections,
+                "A failed preference write restores the last saved checkbox and reports failure.");
             card.UseCloudCollections = false;
             card.UseCloudCollections = true;
             card.UseCloudCollections = false;
             await card.CloudCollectionUsageUpdate.WaitAsync(TimeSpan.FromSeconds(3));
             TestAssert.True(!(await workspace.LoadSettingsAsync()).Endpoints.Single().Accounts.Single(account => account.Id == "alice").UseCloudCollections,
                 "A burst of checkbox edits must persist its latest value.");
+            TestAssert.True(card.Status != "收藏夹设置未保存", "A successful retry clears the previous checkbox failure on that card.");
+            var saves = store.Saves;
+            await workspace.SetCloudCollectionUsageAsync(card.Configuration!, "alice", false);
+            TestAssert.Equal(saves, store.Saves, "An already persisted choice cannot start another settings write.");
             card.SelectedAccount = card.Accounts.Single(option => option.AccountId is null);
             card.SelectAccountCommand.Execute(null);
             await WaitIdleAsync(card);
             TestAssert.True(!card.CanUseCloudCollections && !card.UseCloudCollections, "Guest must disable and clear the cloud-collection checkbox.");
             card.UseCloudCollections = true;
             TestAssert.True(!card.UseCloudCollections, "A disabled Guest checkbox cannot grant permission to a remembered account.");
+            TestAssert.Equal(saves + 1, store.Saves, "A Guest selection performs one settings write.");
+            var retained = card.Accounts.Single(option => option.AccountId == "alice");
+            TestAssert.True(card.RemoveAccountCommand.CanExecute(null), "A retained account can be removed while the card is Guest.");
+            card.SelectedAccount = retained;
+            card.SelectAccountCommand.Execute(null);
+            await WaitIdleAsync(card);
+            TestAssert.True(card.CanUseCloudCollections && card.Configuration!.SelectedAccountId == "alice",
+                "The retained account can be selected again offline.");
             card.NewAccountCommand.Execute(null);
             await WaitIdleAsync(card);
             TestAssert.True(!card.CanUseCloudCollections && !card.UseCloudCollections, "An unsaved account draft cannot inherit another account's permission.");
             TestAssert.True(vault.Reads == 0 && vault.Writes == 0 && transport.Requests == 0,
                 "Checkbox saves cannot persist the typed password, read vault credentials or issue cloud requests while offline.");
+        }
+
+        /// <summary>Drains the final offline choice even when the card closes behind a pending write.</summary>
+        /// <param name="root">The fixture settings directory.</param>
+        /// <returns>The shutdown persistence checks.</returns>
+        private static async Task ValidateCloseDuringSaveAsync(string root)
+        {
+            using var transport = new FixtureTransport();
+            using var client = new HttpClient(transport);
+            var vault = new MemoryCredentials();
+            var store = new GateStore(Path.Combine(root, "settings.json"));
+            using var workspace = new MusicWorkspace(root, client, client, store, vault);
+            var initial = await workspace.LoadSettingsAsync();
+            await workspace.SaveSettingsAsync(initial with { Endpoints = [Endpoint()] });
+            await using var view = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
+            await view.InitializeAsync();
+            var card = view.EndpointCards.Single();
+            store.PauseNext();
+            card.UseCloudCollections = true;
+            Task closing;
+            try
+            {
+                await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                card.UseCloudCollections = false;
+                closing = view.DisposeAsync().AsTask();
+            }
+            finally
+            {
+                store.Release.TrySetResult();
+            }
+
+            await closing.WaitAsync(TimeSpan.FromSeconds(3));
+            TestAssert.True(!(await store.LoadAsync()).Endpoints.Single().Accounts.Single().UseCloudCollections
+                && transport.Requests == 0 && vault.Reads == 0 && vault.Writes == 0,
+                "Shutdown must drain the newer offline choice without network or credential access.");
         }
 
         /// <summary>Retains an in-flight login when only its account's cloud preference changes.</summary>
@@ -194,7 +235,7 @@ namespace MajMusic.Tests
             }
         }
 
-        /// <summary>Creates two saved identities whose cloud permission defaults to false.</summary>
+        /// <summary>Creates one saved identity whose cloud permission defaults to false.</summary>
         /// <returns>The generated endpoint with account A initially selected.</returns>
         private static EndpointConfiguration Endpoint()
         {
@@ -203,18 +244,22 @@ namespace MajMusic.Tests
                 Id = "source",
                 Name = "Source",
                 BaseUri = new Uri("https://source.example.invalid/api/"),
-                Accounts = [new SavedEndpointAccount { Id = "alice", Username = "Alice" }, new SavedEndpointAccount { Id = "bob", Username = "Bob" }],
+                Accounts = [new SavedEndpointAccount { Id = "alice", Username = "Alice" }],
                 SelectedAccountId = "alice"
             };
         }
 
         /// <summary>Blocks one generated settings publication to expose delayed checkbox completion.</summary>
-        private sealed class GateStore : ISettingsStore
+        internal sealed class GateStore : ISettingsStore
         {
             /// <summary>Owns the explicit fixture settings file.</summary>
             private readonly JsonSettingsStore _inner;
             /// <summary>Marks the next write for explicit release.</summary>
             private int _pause;
+            /// <summary>Rejects the next write before publishing it.</summary>
+            private int _fail;
+            /// <summary>Counts attempted writes including controlled failures.</summary>
+            public int Saves { get; private set; }
             /// <summary>Creates one fixture preference store.</summary>
             /// <param name="path">The generated settings path.</param>
             public GateStore(string path)
@@ -230,6 +275,11 @@ namespace MajMusic.Tests
             {
                 Interlocked.Exchange(ref _pause, 1);
             }
+            /// <summary>Rejects the next settings save after any requested pause.</summary>
+            public void FailNextSave()
+            {
+                Interlocked.Exchange(ref _fail, 1);
+            }
             /// <inheritdoc />
             public Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default)
             {
@@ -238,10 +288,17 @@ namespace MajMusic.Tests
             /// <inheritdoc />
             public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
             {
+                Saves++;
+                var fail = Interlocked.Exchange(ref _fail, 0) == 1;
                 if (Interlocked.Exchange(ref _pause, 0) == 1)
                 {
                     Started.TrySetResult();
                     await Release.Task.WaitAsync(cancellationToken);
+                }
+
+                if (fail)
+                {
+                    throw new IOException("Generated settings write failure.");
                 }
 
                 await _inner.SaveAsync(settings, cancellationToken);

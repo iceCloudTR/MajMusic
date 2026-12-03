@@ -18,6 +18,7 @@ namespace MajMusic.Presentation.Views
         private MotionValue<double>? _motion;
         private double _position;
         private int _target;
+        private int? _interactivePage;
 
         /// <summary>Gets the current position in page widths.</summary>
         public double Position => _position;
@@ -26,8 +27,15 @@ namespace MajMusic.Presentation.Views
         /// <summary>Notifies the browser when its loading layer needs to follow a page.</summary>
         internal event Action? PositionChanged;
 
+        /// <summary>Creates a resident strip that settles on the selected page when motion is reduced.</summary>
+        public ResidentBrowseStrip()
+        {
+            MusicMotion.SettleTravelWhenReduced(this, () => _motion?.Jump(_target));
+        }
+
         internal void InitializePages()
         {
+            _interactivePage = null;
             for (var index = 0; index < Children.Count; index++)
             {
                 Children[index].RenderTransform = _transforms[index];
@@ -114,9 +122,15 @@ namespace MajMusic.Presentation.Views
 
         private void UpdateInput()
         {
+            var interactivePage = Math.Abs(_position - _target) < 0.001 ? _target : -1;
+            if (_interactivePage == interactivePage)
+            {
+                return;
+            }
+            _interactivePage = interactivePage;
             for (var index = 0; index < Children.Count; index++)
             {
-                var interactive = index == _target && Math.Abs(_position - _target) < 0.001;
+                var interactive = index == interactivePage;
                 Children[index].IsHitTestVisible = interactive;
                 KeyboardNavigation.SetTabNavigation(Children[index], interactive ? KeyboardNavigationMode.Continue : KeyboardNavigationMode.None);
             }

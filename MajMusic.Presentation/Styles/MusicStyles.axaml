@@ -2,36 +2,6 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
         xmlns:theme="using:MajMusic.Presentation.Theme">
-    <Styles.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="MusicCanvasBrush" Color="#141416" />
-                    <SolidColorBrush x:Key="MusicPanelBrush" Color="#1C1C1F" />
-                    <SolidColorBrush x:Key="MusicRaisedBrush" Color="#27272C" />
-                    <SolidColorBrush x:Key="MusicLineBrush" Color="#36363D" />
-                    <SolidColorBrush x:Key="MusicTextBrush" Color="#F4F4F5" />
-                    <SolidColorBrush x:Key="MusicMutedBrush" Color="#A1A1AA" />
-                    <SolidColorBrush x:Key="MusicAccentBrush" Color="#8B8CF8" />
-                    <SolidColorBrush x:Key="MusicAccentTextBrush" Color="#161625" />
-                    <SolidColorBrush x:Key="MusicSelectionBrush" Color="#2D2B48" />
-                    <SolidColorBrush x:Key="MusicDownloadBrush" Color="#35353D" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="MusicCanvasBrush" Color="#F5F5F7" />
-                    <SolidColorBrush x:Key="MusicPanelBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="MusicRaisedBrush" Color="#EEEEF1" />
-                    <SolidColorBrush x:Key="MusicLineBrush" Color="#DCDCE2" />
-                    <SolidColorBrush x:Key="MusicTextBrush" Color="#202024" />
-                    <SolidColorBrush x:Key="MusicMutedBrush" Color="#66666F" />
-                    <SolidColorBrush x:Key="MusicAccentBrush" Color="#5B5BD6" />
-                    <SolidColorBrush x:Key="MusicAccentTextBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="MusicSelectionBrush" Color="#EBEAFB" />
-                    <SolidColorBrush x:Key="MusicDownloadBrush" Color="#E3E3EA" />
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
-        </ResourceDictionary>
-    </Styles.Resources>
     <Style Selector="Border">
         <Setter Property="BackgroundSizing" Value="OuterBorderEdge" />
         <Setter Property="UseLayoutRounding" Value="False" />
@@ -65,9 +35,15 @@
     </Style>
     <Style Selector="arc|Button.primary">
         <Setter Property="Variant" Value="Primary" />
-        <Setter Property="Background" Value="{DynamicResource MusicAccentBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource MusicAccentTextBrush}" />
+        <Setter Property="Background" Value="{DynamicResource MusicActionBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicActionInkBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="arc|Button.primary:disabled">
+        <Setter Property="Background" Value="{DynamicResource MusicWellBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
     <Style Selector="arc|Button.quiet">
         <Setter Property="Variant" Value="Ghost" />
@@ -99,6 +75,30 @@
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="CornerRadius" Value="18" />
+    </Style>
+    <Style Selector="Button.locateTrack">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1.25" />
+        <Setter Property="FocusAdorner" Value="{x:Null}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                        CornerRadius="{TemplateBinding CornerRadius}" BorderThickness="{TemplateBinding BorderThickness}" />
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Button.locateTrack:enabled:pointerover">
+        <Setter Property="Background" Value="{DynamicResource MusicWellBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicHairlineBrush}" />
+    </Style>
+    <Style Selector="Button.locateTrack:focus-visible, Button.locateTrack:enabled:pressed">
+        <Setter Property="Background" Value="{DynamicResource MusicSelectionBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+    </Style>
+    <Style Selector="arc|SegmentedControl">
+        <Setter Property="Background" Value="{DynamicResource MusicWellBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
     <Style Selector="arc|Button.transportPrimary">
         <Setter Property="MinWidth" Value="0" />
@@ -165,11 +165,18 @@
     </Style>
     <Style Selector="Border.card">
         <Setter Property="UseLayoutRounding" Value="True" />
-        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
-        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="{x:Static theme:MusicGeometry.OutlineThickness}" />
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="16" />
+    </Style>
+    <Style Selector="arc|SegmentedControl#DesktopTopNavigation">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Border#LibraryListPanel">
+        <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="ListBox">
         <Setter Property="Background" Value="Transparent" />

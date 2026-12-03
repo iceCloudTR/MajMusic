@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Infrastructure.Storage;
 
 namespace MajMusic.Infrastructure.Application
 {
@@ -32,24 +33,16 @@ namespace MajMusic.Infrastructure.Application
             {
                 var current = ReadAccountEndpoint(endpoint);
                 username = username.Trim();
-                var previous = current.Accounts.FirstOrDefault(account => account.Username == username);
-                var accountId = previous?.Id ?? Guid.NewGuid().ToString("N");
-                var key = GetCredentialKey(current, accountId);
-                if (rememberPassword)
+                var previous = current.Accounts.FirstOrDefault();
+                var sameAccount = previous is not null && string.Equals(previous.Username, username, StringComparison.Ordinal);
+                var accountId = sameAccount ? previous!.Id : Guid.NewGuid().ToString("N");
+                if (rememberPassword && password is not null)
                 {
-                    if (password is not null)
-                    {
-                        ArgumentException.ThrowIfNullOrWhiteSpace(password);
-                        await _credentialStore.WriteAsync(key, password, cancellationToken).ConfigureAwait(false);
-                    }
-                    else if (previous?.RememberPassword != true)
-                    {
-                        throw new InvalidOperationException("请输入要记住的密码。");
-                    }
+                    ArgumentException.ThrowIfNullOrWhiteSpace(password);
                 }
-                else if (previous?.RememberPassword == true)
+                else if (rememberPassword && (!sameAccount || previous?.RememberPassword != true))
                 {
-                    await _credentialStore.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+                    throw new InvalidOperationException("请输入要记住的密码。");
                 }
 
                 var saved = new SavedEndpointAccount
@@ -58,14 +51,17 @@ namespace MajMusic.Infrastructure.Application
                     Username = username,
                     RememberPassword = rememberPassword,
                     AutoLogin = autoLogin,
-                    UseCloudCollections = previous?.UseCloudCollections == true
+                    UseCloudCollections = sameAccount && previous?.UseCloudCollections == true
                 };
-                var accounts = current.Accounts.Where(account => account.Id != accountId)
-                    .Select(account => autoLogin ? account with { AutoLogin = false } : account).Append(saved).ToArray();
-                var updated = current with { Accounts = accounts, SelectedAccountId = accountId };
-                await PersistAccountEndpointAsync(updated, cancellationToken).ConfigureAwait(false);
-                if (current.SelectedAccountId != accountId || previous?.RememberPassword != rememberPassword
-                    || previous?.AutoLogin != autoLogin || password is not null)
+                var updated = current with { Accounts = [saved], SelectedAccountId = accountId };
+                var choiceChanged = current.SelectedAccountId != accountId || previous != saved;
+                if (choiceChanged || (rememberPassword && password is not null))
+                {
+                    var settings = WithAccountEndpoint(updated);
+                    await PersistCredentialSettingsAsync(settings, current.Id, cancellationToken, rememberPassword ? password : null).ConfigureAwait(false);
+                }
+
+                if (choiceChanged || password is not null)
                 {
                     InvalidateAccountChoice(updated, username);
                 }
@@ -83,10 +79,14 @@ namespace MajMusic.Infrastructure.Application
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var chosen = ReadAccountEndpoint(endpoint);
-            var account = accountId is null ? null : chosen.Accounts.FirstOrDefault(item => item.Id == accountId)
-                ?? throw new InvalidOperationException("所选账号已移除。");
-            InvalidateAccountChoice(chosen, account?.Username);
+            lock (_stateGate)
+            {
+                var chosen = ReadAccountEndpoint(endpoint);
+                var account = accountId is null ? null : chosen.Accounts.FirstOrDefault(item => item.Id == accountId)
+                    ?? throw new InvalidOperationException("所选账号已移除。");
+                InvalidateAccountChoice(chosen, account?.Username);
+            }
+
             await _settingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -96,8 +96,13 @@ namespace MajMusic.Infrastructure.Application
                     throw new InvalidOperationException("所选账号已移除。");
                 }
 
+                if (current.SelectedAccountId == accountId)
+                {
+                    return current;
+                }
+
                 var updated = current with { SelectedAccountId = accountId };
-                await PersistAccountEndpointAsync(updated, cancellationToken).ConfigureAwait(false);
+                await PersistSettingsAsync(WithAccountEndpoint(updated), null, cancellationToken).ConfigureAwait(false);
                 return updated;
             }
             finally
@@ -111,10 +116,14 @@ namespace MajMusic.Infrastructure.Application
             CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(accountId);
-            var selected = ReadAccountEndpoint(endpoint);
-            if (selected.SelectedAccountId == accountId)
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_stateGate)
             {
-                InvalidateAccountChoice(selected, null);
+                var selected = ReadAccountEndpoint(endpoint);
+                if (selected.SelectedAccountId == accountId)
+                {
+                    InvalidateAccountChoice(selected, null);
+                }
             }
 
             await _settingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -127,17 +136,8 @@ namespace MajMusic.Infrastructure.Application
                     return current;
                 }
 
-                if (removed.RememberPassword)
-                {
-                    await _credentialStore.DeleteAsync(GetCredentialKey(current, accountId), cancellationToken).ConfigureAwait(false);
-                }
-
-                var updated = current with
-                {
-                    Accounts = current.Accounts.Where(account => account.Id != accountId).ToArray(),
-                    SelectedAccountId = current.SelectedAccountId == accountId ? null : current.SelectedAccountId
-                };
-                await PersistAccountEndpointAsync(updated, cancellationToken).ConfigureAwait(false);
+                var updated = current with { Accounts = [], SelectedAccountId = null };
+                await PersistCredentialSettingsAsync(WithAccountEndpoint(updated), current.Id, cancellationToken).ConfigureAwait(false);
                 return updated;
             }
             finally
@@ -147,38 +147,68 @@ namespace MajMusic.Infrastructure.Application
         }
 
         /// <inheritdoc />
-        public async Task LoginSavedAccountAsync(EndpointConfiguration endpoint, string accountId, CancellationToken cancellationToken = default)
+        public Task LoginSavedAccountAsync(EndpointConfiguration endpoint, string accountId, CancellationToken cancellationToken = default)
+        {
+            return LoginSavedAccountCoreAsync(endpoint, accountId, automatic: false, cancellationToken);
+        }
+
+        /// <summary>Reads a committed credential after rechecking the current manual or automatic choice.</summary>
+        /// <param name="endpoint">The saved source and API root.</param>
+        /// <param name="accountId">The saved identity requested by the caller.</param>
+        /// <param name="automatic">Whether the latest preferences must still authorize automatic login.</param>
+        /// <param name="cancellationToken">Cancels waiting, vault lookup and authentication.</param>
+        /// <returns>Whether the requested login was performed.</returns>
+        private async Task<bool> LoginSavedAccountCoreAsync(EndpointConfiguration endpoint, string accountId, bool automatic, CancellationToken cancellationToken)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(accountId);
             EndpointConfiguration current;
             SavedEndpointAccount account;
             long choice;
-            lock (_stateGate)
+            while (true)
             {
-                current = ReadAccountEndpoint(endpoint);
-                account = current.Accounts.FirstOrDefault(item => item.Id == accountId)
-                    ?? throw new InvalidOperationException("所选账号已移除。");
-                if (current.SelectedAccountId != accountId)
+                lock (_stateGate)
                 {
-                    throw new InvalidOperationException("请先选择该账号。");
+                    current = ReadAccountEndpoint(endpoint);
+                    var saved = current.Accounts.FirstOrDefault(item => item.Id == accountId);
+                    if (automatic && (current.SelectedAccountId != accountId || saved is not { AutoLogin: true, RememberPassword: true }
+                        || !_networkPolicy.IsEnabled || (_connections.TryGetValue(current.Id, out var session)
+                            && session.Endpoint.BaseUri == current.BaseUri && session.Provider.IsLoggedIn && session.Username == saved.Username)))
+                    {
+                        return false;
+                    }
+
+                    account = saved ?? throw new InvalidOperationException("所选账号已移除。");
+                    if (current.SelectedAccountId != accountId)
+                    {
+                        throw new InvalidOperationException("请先选择该账号。");
+                    }
+
+                    if (!_networkPolicy.IsEnabled)
+                    {
+                        throw new InvalidOperationException("请先开启在线模式。");
+                    }
+
+                    if (!account.RememberPassword)
+                    {
+                        throw new InvalidOperationException("请重新输入密码。");
+                    }
+
+                    if (!_editingCredentialEndpoints.Contains(current.Id))
+                    {
+                        choice = _accountChoices.GetValueOrDefault(current.Id);
+                        break;
+                    }
                 }
 
-                if (!_networkPolicy.IsEnabled)
-                {
-                    throw new InvalidOperationException("请先开启在线模式。");
-                }
-
-                choice = _accountChoices.GetValueOrDefault(current.Id);
-            }
-
-            if (!account.RememberPassword)
-            {
-                throw new InvalidOperationException("请重新输入密码。");
+                // Only this endpoint needs to wait. Never hold the settings writer across a login's vault read or HTTP.
+                await _settingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                _settingsGate.Release();
             }
 
             var password = await _credentialStore.ReadAsync(GetCredentialKey(current, account.Id), cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("已保存的密码不可用，请重新输入。");
             await LoginCoreAsync(current, account.Username, password, choice, account.Id, cancellationToken).ConfigureAwait(false);
+            return true;
         }
 
         /// <inheritdoc />
@@ -214,16 +244,12 @@ namespace MajMusic.Infrastructure.Application
                         continue;
                     }
 
-                    var session = GetEndpointSessions().FirstOrDefault(item => item.EndpointId == endpoint.Id);
-                    if (session is { IsLoggedIn: true } && session.Username == account.Username)
-                    {
-                        continue;
-                    }
-
                     try
                     {
-                        await LoginSavedAccountAsync(endpoint, account.Id, cancellationToken).ConfigureAwait(false);
-                        results.Add(new AutoLoginResult { EndpointId = endpoint.Id, AccountId = account.Id, Succeeded = true });
+                        if (await LoginSavedAccountCoreAsync(endpoint, account.Id, automatic: true, cancellationToken).ConfigureAwait(false))
+                        {
+                            results.Add(new AutoLoginResult { EndpointId = endpoint.Id, AccountId = account.Id, Succeeded = true });
+                        }
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
@@ -255,6 +281,36 @@ namespace MajMusic.Infrastructure.Application
             }
         }
 
+        /// <summary>Retains the chosen legacy account or the first stored slot for Guest without selecting it.</summary>
+        /// <param name="settings">The settings read from storage or passed to a full settings save.</param>
+        /// <returns>The original snapshot when already canonical, otherwise a validated single-account snapshot.</returns>
+        private static AppSettings NormalizeSingleAccountSettings(AppSettings settings)
+        {
+            if (settings.Endpoints?.Any(endpoint => endpoint?.Accounts is { Count: > 1 }) != true)
+            {
+                return settings;
+            }
+
+            JsonSettingsStore.Validate(settings, allowLegacyAccounts: true);
+            return settings with
+            {
+                Endpoints = settings.Endpoints.Select(endpoint => endpoint.Accounts.Count <= 1 ? endpoint : endpoint with
+                {
+                    Accounts = [endpoint.SelectedAccountId is null ? endpoint.Accounts[0]
+                        : endpoint.Accounts.Single(account => account.Id == endpoint.SelectedAccountId)]
+                }).ToArray()
+            };
+        }
+
+        /// <summary>Checks whether normalization replaced the legacy endpoint list.</summary>
+        /// <param name="original">The settings read from storage.</param>
+        /// <param name="normalized">The single-account settings snapshot.</param>
+        /// <returns>Whether the migration must be persisted.</returns>
+        private static bool AccountShapeChanged(AppSettings original, AppSettings normalized)
+        {
+            return !ReferenceEquals(original.Endpoints, normalized.Endpoints);
+        }
+
         /// <summary>Reads the latest saved endpoint instead of trusting a stale editor snapshot.</summary>
         /// <param name="endpoint">The requested endpoint identity and API root.</param>
         /// <returns>The latest saved configuration.</returns>
@@ -270,22 +326,18 @@ namespace MajMusic.Infrastructure.Application
             }
         }
 
-        /// <summary>Persists one account edit while retaining other endpoints and the current online permission.</summary>
-        /// <param name="updated">The latest endpoint carrying edited non-secret account preferences.</param>
-        /// <param name="cancellationToken">Cancels persistence.</param>
-        /// <returns>A task representing the atomic preference update.</returns>
-        private Task PersistAccountEndpointAsync(EndpointConfiguration updated, CancellationToken cancellationToken)
+        /// <summary>Builds a narrow account update from current settings under the writer gate.</summary>
+        /// <param name="updated">The saved source carrying the new account preferences.</param>
+        /// <returns>The preferences with only this endpoint replaced.</returns>
+        private AppSettings WithAccountEndpoint(EndpointConfiguration updated)
         {
-            AppSettings settings;
             lock (_stateGate)
             {
-                settings = _settings with
+                return _settings with
                 {
                     Endpoints = _settings.Endpoints.Select(item => item.Id == updated.Id ? updated : item).ToArray()
                 };
             }
-
-            return PersistSettingsAsync(settings, null, cancellationToken);
         }
 
         /// <summary>Invalidates pending logins and retains a session only when it already belongs to the chosen account.</summary>
@@ -302,8 +354,8 @@ namespace MajMusic.Infrastructure.Application
                     pending.Retire();
                 }
 
-                if (username is not null && _connections.TryGetValue(endpoint.Id, out var current)
-                    && current.Endpoint.BaseUri == endpoint.BaseUri && current.Provider.IsLoggedIn && current.Username == username)
+                if (!_connections.TryGetValue(endpoint.Id, out var current) || (username is not null
+                    && current.Endpoint.BaseUri == endpoint.BaseUri && current.Provider.IsLoggedIn && current.Username == username))
                 {
                     return;
                 }
@@ -322,10 +374,11 @@ namespace MajMusic.Infrastructure.Application
             return "MajMusic/account/" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(scope)));
         }
 
-        /// <summary>Retains account names and clears saved authentication and upload choices when an API root changes.</summary>
+        /// <summary>Retains account names and clears saved authentication and upload choices when an API root or a retained slot's username changes.</summary>
         /// <param name="settings">The proposed non-secret preferences.</param>
+        /// <param name="previousSettings">The persisted snapshot when editing before the workspace has loaded.</param>
         /// <returns>The preferences requiring new authentication and collection authorization for changed addresses.</returns>
-        private AppSettings NormalizeAccountAddressChanges(AppSettings settings)
+        private AppSettings NormalizeAccountAddressChanges(AppSettings settings, AppSettings? previousSettings = null)
         {
             lock (_stateGate)
             {
@@ -333,50 +386,22 @@ namespace MajMusic.Infrastructure.Application
                 {
                     Endpoints = settings.Endpoints.Select(endpoint =>
                     {
-                        var previous = _settings.Endpoints.FirstOrDefault(item => item.Id == endpoint.Id);
-                        if (previous is null || previous.BaseUri == endpoint.BaseUri)
+                        var previous = (previousSettings ?? _settings).Endpoints.FirstOrDefault(item => item.Id == endpoint.Id);
+                        var account = endpoint.Accounts.FirstOrDefault();
+                        if (previous is null || account is null || (previous.BaseUri == endpoint.BaseUri
+                            && !previous.Accounts.Any(item => item.Id == account.Id && item.Username != account.Username)))
                         {
                             return endpoint;
                         }
 
                         return endpoint with
                         {
-                            Accounts = endpoint.Accounts.Select(account => account with
-                            {
-                                RememberPassword = false,
-                                AutoLogin = false,
-                                UseCloudCollections = false
-                            }).ToArray()
+                            Accounts = [account with { RememberPassword = false, AutoLogin = false, UseCloudCollections = false }]
                         };
                     }).ToArray()
                 };
             }
         }
 
-        /// <summary>Removes vault passwords whose configuration, address or remember choice was removed.</summary>
-        /// <param name="settings">The validated next preferences.</param>
-        /// <param name="cancellationToken">Cancels credential cleanup before settings publication.</param>
-        /// <returns>A task representing all required credential removals.</returns>
-        private async Task RemoveUnusedCredentialsAsync(AppSettings settings, CancellationToken cancellationToken)
-        {
-            EndpointConfiguration[] previous;
-            lock (_stateGate)
-            {
-                previous = _settings.Endpoints.ToArray();
-            }
-
-            foreach (var endpoint in previous)
-            {
-                var replacement = settings.Endpoints.FirstOrDefault(item => item.Id == endpoint.Id && item.BaseUri == endpoint.BaseUri);
-                foreach (var account in endpoint.Accounts.Where(item => item.RememberPassword))
-                {
-                    var retained = replacement?.Accounts.Any(item => item.Id == account.Id && item.Username == account.Username && item.RememberPassword) == true;
-                    if (!retained)
-                    {
-                        await _credentialStore.DeleteAsync(GetCredentialKey(endpoint, account.Id), cancellationToken).ConfigureAwait(false);
-                    }
-                }
-            }
-        }
     }
 }

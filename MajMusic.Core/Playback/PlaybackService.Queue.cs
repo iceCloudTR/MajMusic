@@ -33,10 +33,19 @@ namespace MajMusic.Core.Playback
                     return false;
                 }
 
-                var committed = new PlaybackQueue();
-                committed.RestoreState(_committedQueue);
-                committed.TryExtend(expected, extended);
-                _committedQueue = committed.CaptureState();
+                if (_preparation is null)
+                {
+                    _committedQueue = Queue.CaptureState();
+                }
+                else
+                {
+                    var committed = new PlaybackQueue();
+                    committed.RestoreState(_committedQueue);
+                    if (committed.Owns(expectedPrefix) && committed.TryExtend(expected, extended))
+                    {
+                        _committedQueue = committed.CaptureState();
+                    }
+                }
                 return true;
             }
         }

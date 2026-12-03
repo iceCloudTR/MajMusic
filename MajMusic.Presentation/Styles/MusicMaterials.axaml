@@ -1,0 +1,67 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:theme="using:MajMusic.Presentation.Theme"
+        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc">
+    <!-- Document surfaces use opaque neutral colors. Only elevated controls use the optical rim.
+         Cover art supplies the transport's hue and the underlying pixels of the cover shortcut. -->
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="MusicCanvasBrush" Color="#141416" />
+                    <SolidColorBrush x:Key="MusicPanelBrush" Color="#1C1C1F" />
+                    <SolidColorBrush x:Key="MusicRaisedBrush" Color="#27272C" />
+                    <SolidColorBrush x:Key="MusicLineBrush" Color="#36363D" />
+                    <SolidColorBrush x:Key="MusicTextBrush" Color="#F4F4F5" />
+                    <SolidColorBrush x:Key="MusicMutedBrush" Color="#A1A1AA" />
+                    <SolidColorBrush x:Key="MusicAccentBrush" Color="#8B8CF8" />
+                    <SolidColorBrush x:Key="MusicAccentTextBrush" Color="#161625" />
+                    <SolidColorBrush x:Key="MusicSelectionBrush" Color="#2D2B48" />
+                    <SolidColorBrush x:Key="MusicDownloadBrush" Color="#35353D" />
+                    <SolidColorBrush x:Key="MusicHairlineBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="MusicWellBrush" Color="#262629" />
+                    <SolidColorBrush x:Key="MusicActionBrush" Color="#F2F2F4" />
+                    <SolidColorBrush x:Key="MusicActionInkBrush" Color="#202023" />
+                    <SolidColorBrush x:Key="MusicPlayerLabelBrush" Color="#CBC9D2" />
+                    <SolidColorBrush x:Key="MusicPlayerSecondaryBrush" Color="#C6C4CB" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="MusicCanvasBrush" Color="#F5F5F7" />
+                    <SolidColorBrush x:Key="MusicPanelBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="MusicRaisedBrush" Color="#EEEEF1" />
+                    <SolidColorBrush x:Key="MusicLineBrush" Color="#DCDCE2" />
+                    <SolidColorBrush x:Key="MusicTextBrush" Color="#202024" />
+                    <SolidColorBrush x:Key="MusicMutedBrush" Color="#66666F" />
+                    <SolidColorBrush x:Key="MusicAccentBrush" Color="#5B5BD6" />
+                    <SolidColorBrush x:Key="MusicAccentTextBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="MusicSelectionBrush" Color="#EBEAFB" />
+                    <SolidColorBrush x:Key="MusicDownloadBrush" Color="#E3E3EA" />
+                    <SolidColorBrush x:Key="MusicHairlineBrush" Color="#170E1013" />
+                    <SolidColorBrush x:Key="MusicWellBrush" Color="#EEEEF0" />
+                    <SolidColorBrush x:Key="MusicActionBrush" Color="#28282C" />
+                    <SolidColorBrush x:Key="MusicActionInkBrush" Color="#FAFAFC" />
+                    <SolidColorBrush x:Key="MusicPlayerLabelBrush" Color="#51515A" />
+                    <SolidColorBrush x:Key="MusicPlayerSecondaryBrush" Color="#494951" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
+    <!-- Arc creates select panels lazily in a separate popup root. The named surface is its menu chrome. -->
+    <Style Selector=":is(arc|ArcPopup)">
+        <Setter Property="theme:PopupMaterial.Follow" Value="True" />
+    </Style>
+    <Style Selector="arc|PopoverSurface">
+        <Setter Property="Background" Value="{DynamicResource MusicPopupBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicOpticalEdgeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="12" />
+    </Style>
+    <Style Selector="arc|MenuSurface">
+        <Setter Property="Background" Value="{DynamicResource MusicPopupBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicOpticalEdgeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="6" />
+    </Style>
+</Styles>

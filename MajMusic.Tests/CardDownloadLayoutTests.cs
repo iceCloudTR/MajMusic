@@ -193,7 +193,8 @@ namespace MajMusic.Tests
             encoded.Position = 0;
             using var pixels = SKBitmap.Decode(encoded);
             var paneOrigin = pane.TranslatePoint(default, card)!.Value;
-            var x = (int)Math.Ceiling(paneOrigin.X + 3);
+            // Sample inside the narrowest metadata margin so glyphs and the download cue cannot tint the pixel.
+            var x = (int)Math.Ceiling(paneOrigin.X + 1);
             foreach (var fraction in new[] { 0.12, 0.5, 0.88 })
             {
                 var y = (int)Math.Round(paneOrigin.Y + pane.Bounds.Height * fraction);

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <ItemGroup>
+        <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
+        <ProjectReference Include="../MajMusic.Core/MajMusic.Core.csproj" />
+        <AvaloniaResource Include="Assets/Skins/**/*.png" />
+        <AvaloniaResource Include="Assets/Effects/*.png" />
+        <EmbeddedResource Include="Assets/Audio/*.wav" LogicalName="MajMusicView.Audio.%(Filename)%(Extension)" />
+        <AvaloniaResource Include="Assets/Fonts/MajMusicCombo.ttf" />
+        <InternalsVisibleTo Include="MajMusic.Tests" />
+    </ItemGroup>
+</Project>

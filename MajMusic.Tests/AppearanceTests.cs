@@ -69,7 +69,7 @@ namespace MajMusic.Tests
             using (var workspace = new MusicWorkspace(root, client, client))
             {
                 var legacy = await workspace.LoadSettingsAsync();
-                TestAssert.True(legacy.Appearance == AppearancePreference.Dark && !legacy.OnlineEnabled,
+                TestAssert.True(legacy.Appearance == AppearancePreference.Dark && legacy.Material == SurfaceStyle.LiquidGlass && !legacy.OnlineEnabled,
                     "An existing settings file without appearance must retain dark mode and offline permission.");
                 var endpoint = new EndpointConfiguration
                 {
@@ -81,13 +81,15 @@ namespace MajMusic.Tests
                 };
                 await workspace.SaveSettingsAsync(legacy with { Endpoints = [endpoint], ActiveEndpointId = endpoint.Id, CacheLimitBytes = 123456789 });
                 await Task.WhenAll(workspace.UpdateAppearanceAsync(AppearancePreference.Light),
+                    workspace.UpdateVisualPreferencesAsync(null, SurfaceStyle.GaussianBlur),
                     workspace.UpdateAudioOutputAsync(new AudioOutputPreferences { Volume = 37, Muted = true }));
                 var saved = await workspace.LoadSettingsAsync();
-                TestAssert.True(saved.Appearance == AppearancePreference.Light && saved.AudioOutput is { Volume: 37, Muted: true }
+                TestAssert.True(saved.Appearance == AppearancePreference.Light && saved.Material == SurfaceStyle.GaussianBlur && saved.AudioOutput is { Volume: 37, Muted: true }
                     && saved.CacheLimitBytes == 123456789 && saved.Endpoints.Single().Accounts.Single().UseCloudCollections
                     && saved.Endpoints.Single().SelectedAccountId == "account" && !saved.OnlineEnabled,
                     "An appearance write and a concurrent audio write must preserve each other, saved identities and offline permission.");
                 await TestAssert.ThrowsAsync<ArgumentOutOfRangeException>(() => workspace.UpdateAppearanceAsync((AppearancePreference)777));
+                await TestAssert.ThrowsAsync<ArgumentOutOfRangeException>(() => workspace.UpdateVisualPreferencesAsync(null, (SurfaceStyle)777));
                 using var canceled = new CancellationTokenSource();
                 canceled.Cancel();
                 await TestAssert.ThrowsAsync<OperationCanceledException>(() => workspace.UpdateAppearanceAsync(AppearancePreference.System, canceled.Token));
@@ -100,12 +102,15 @@ namespace MajMusic.Tests
                 await using var view = new MainViewModel(reopened, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
                 await view.InitializeAsync();
                 TestAssert.Equal(AppearancePreference.Light, view.ThemePreference, "Restarted view models must restore the saved appearance.");
+                TestAssert.Equal(SurfaceStyle.GaussianBlur, view.MaterialPreference, "Restart restores the material independently of the theme.");
+                view.MaterialPreference = SurfaceStyle.LiquidGlass;
                 view.ThemePreference = AppearancePreference.Dark;
                 view.ThemePreference = AppearancePreference.Light;
                 view.ThemePreference = AppearancePreference.System;
                 TestAssert.True(view.ThemePreference == AppearancePreference.System && view.IsIdle,
                     "Rapid appearance edits must apply immediately without occupying the global user-operation state.");
                 await view.DisposeAsync();
+                TestAssert.Equal(SurfaceStyle.LiquidGlass, (await reopened.LoadSettingsAsync()).Material, "Closing drains the material edit too.");
                 TestAssert.Equal(AppearancePreference.System, (await reopened.LoadSettingsAsync()).Appearance,
                     "Closing immediately after an appearance edit must drain its final local preference save.");
             }
@@ -126,6 +131,7 @@ namespace MajMusic.Tests
             using var transport = new NoNetworkTransport();
             using var client = new HttpClient(transport);
             var store = new GateStore(Path.Combine(root, "settings.json"));
+            await store.SaveAsync(new AppSettings { Material = SurfaceStyle.GaussianBlur });
             using var workspace = new MusicWorkspace(root, client, client, store);
             await using var view = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
             view.ThemePreference = AppearancePreference.Light;
@@ -133,6 +139,7 @@ namespace MajMusic.Tests
             await view.AppearanceSettingsUpdate;
             TestAssert.Equal(AppearancePreference.Light, (await workspace.LoadSettingsAsync()).Appearance,
                 "An explicit appearance choice made before startup completes must survive preference restoration.");
+            TestAssert.Equal(SurfaceStyle.GaussianBlur, view.MaterialPreference, "An early theme edit must preserve the previously saved material.");
             store.HoldNext();
             view.ThemePreference = AppearancePreference.Dark;
             await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -141,6 +148,9 @@ namespace MajMusic.Tests
             {
                 view.ThemePreference = AppearancePreference.Light;
                 view.ThemePreference = AppearancePreference.System;
+                view.MaterialPreference = SurfaceStyle.GaussianBlur;
+                view.MaterialPreference = SurfaceStyle.LiquidGlass;
+                view.MaterialPreference = SurfaceStyle.GaussianBlur;
             }
             finally
             {
@@ -149,8 +159,16 @@ namespace MajMusic.Tests
 
             await Task.WhenAll(view.AppearanceSettingsUpdate, audio).WaitAsync(TimeSpan.FromSeconds(3));
             var saved = await workspace.LoadSettingsAsync();
-            TestAssert.True(saved.Appearance == AppearancePreference.System && saved.AudioOutput.Volume == 61 && !saved.OnlineEnabled,
+            TestAssert.True(saved.Appearance == AppearancePreference.System && saved.Material == SurfaceStyle.GaussianBlur && saved.AudioOutput.Volume == 61 && !saved.OnlineEnabled,
                 "The final merged appearance choice cannot restore an older choice or replace a concurrent audio edit.");
+            await using var earlyMaterial = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
+            earlyMaterial.MaterialPreference = SurfaceStyle.GaussianBlur;
+            earlyMaterial.MaterialPreference = SurfaceStyle.LiquidGlass;
+            await earlyMaterial.InitializeAsync();
+            await earlyMaterial.AppearanceSettingsUpdate;
+            saved = await workspace.LoadSettingsAsync();
+            TestAssert.True(saved.Material == SurfaceStyle.LiquidGlass && saved.Appearance == AppearancePreference.System,
+                "A material choice made during startup must preserve the saved system theme.");
             TestAssert.Equal(0, transport.Requests, "Merged appearance persistence must remain entirely local.");
         }
 
@@ -195,9 +213,12 @@ namespace MajMusic.Tests
                     window.Show();
                     Layout(window);
                     AssertPalette(view, false);
-                    Capture(window, Path.Combine(output, "ui-appearance-dark.png"), Color.Parse("#141416"));
+                    Capture(window, Path.Combine(output, "ui-appearance-dark.png"));
                     view.NavigateToSection(4);
                     Layout(window);
+                    var desktopMaterial = view.FindControl<MaterialPicker>("DesktopMaterialPicker")!;
+                    ChooseMaterial(window, desktopMaterial, "GaussianOption");
+                    TestAssert.Equal(SurfaceStyle.GaussianBlur, model.MaterialPreference, "A desktop swatch must apply immediately.");
                     var picker = view.FindControl<ArcSelect>("AppearancePicker")!;
                     Choose(picker, model, AppearancePreference.Light);
                     TestAssert.True(model.ThemePreference == AppearancePreference.Light && ArcTheme.State.Appearance == ArcAppearance.Light
@@ -205,13 +226,13 @@ namespace MajMusic.Tests
                         "Changing the real desktop appearance picker must update both Arc tokens and Avalonia's theme immediately.");
                     Layout(window);
                     AssertPalette(view, true);
-                    Capture(window, Path.Combine(output, "ui-appearance-light.png"), Color.Parse("#F5F5F7"));
+                    Capture(window, Path.Combine(output, "ui-appearance-light.png"));
                     await model.AppearanceSettingsUpdate;
                     TestAssert.Equal(AppearancePreference.Light, (await workspace.LoadSettingsAsync()).Appearance,
                         "The rendered light choice must also reach the existing local settings file.");
                     view.NavigateToSection(0);
                     Layout(window);
-                    Capture(window, Path.Combine(output, "ui-appearance-library-light.png"), Color.Parse("#F5F5F7"));
+                    Capture(window, Path.Combine(output, "ui-appearance-library-light.png"));
                     view.NavigateToSection(4);
                     Layout(window);
 
@@ -221,14 +242,18 @@ namespace MajMusic.Tests
                     var mobile = view.GetVisualDescendants().OfType<MobileMusicView>().Single();
                     var mobilePicker = mobile.GetVisualDescendants().OfType<ArcSelect>().Single(control => control.Name == "MobileAppearancePicker");
                     TestAssert.True(mobilePicker.Bounds.Height >= 44, "The phone appearance picker must retain a 44-DIP touch target.");
+                    var phoneMaterial = mobile.GetVisualDescendants().OfType<MaterialPicker>().Single(item => item.IsEffectivelyVisible);
+                    TestAssert.True(phoneMaterial.FindControl<RadioButton>("GaussianOption")?.IsChecked == true, "Responsive layout must retain the material selection.");
+                    ChooseMaterial(window, phoneMaterial, "GlassOption");
+                    TestAssert.Equal(SurfaceStyle.LiquidGlass, model.MaterialPreference, "The phone swatch must change the same setting.");
                     Choose(mobilePicker, model, AppearancePreference.Dark);
                     Layout(window);
                     AssertPalette(view, false);
-                    Capture(window, Path.Combine(output, "ui-appearance-phone-dark.png"), Color.Parse("#141416"));
+                    Capture(window, Path.Combine(output, "ui-appearance-phone-dark.png"));
                     Choose(mobilePicker, model, AppearancePreference.Light);
                     Layout(window);
                     AssertPalette(view, true);
-                    Capture(window, Path.Combine(output, "ui-appearance-phone-light.png"), Color.Parse("#F5F5F7"));
+                    Capture(window, Path.Combine(output, "ui-appearance-phone-light.png"));
                     Choose(mobilePicker, model, AppearancePreference.System);
                     Layout(window);
                     var expectedDark = Application.Current!.PlatformSettings!.GetColorValues().ThemeVariant == PlatformThemeVariant.Dark;
@@ -246,6 +271,15 @@ namespace MajMusic.Tests
 
                 return true;
             }, timeout.Token);
+        }
+
+        private static void ChooseMaterial(Window window, MaterialPicker picker, string name)
+        {
+            var option = picker.FindControl<RadioButton>(name)!;
+            var point = option.TranslatePoint(new Point(option.Bounds.Width / 2, option.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(point, Avalonia.Input.MouseButton.Left);
+            window.MouseUp(point, Avalonia.Input.MouseButton.Left);
+            Layout(window);
         }
 
         /// <summary>Selects an actual bound appearance option while preserving the control's two-way binding.</summary>
@@ -316,17 +350,21 @@ namespace MajMusic.Tests
         /// <summary>Renders a real frame and verifies that the new palette reaches painted pixels.</summary>
         /// <param name="window">The actual rendering window.</param>
         /// <param name="path">The ignored diagnostic image destination.</param>
-        /// <param name="expectedCanvas">The expected color of the exposed music canvas between outer panels.</param>
-        private static void Capture(Window window, string path, Color expectedCanvas)
+        private static void Capture(Window window, string path)
         {
             Layout(window);
             using var bitmap = new RenderTargetBitmap(new PixelSize((int)window.Width, (int)window.Height));
             bitmap.Render(window);
             bitmap.Save(path, PngBitmapEncoderOptions.Default);
             using var image = SKBitmap.Decode(path);
-            var pixel = image.GetPixel(1, image.Height / 2);
-            TestAssert.True(pixel.Red == expectedCanvas.R && pixel.Green == expectedCanvas.G && pixel.Blue == expectedCanvas.B,
-                "The chosen appearance must reach the actual rendered canvas, rather than changing only the selector or view-model value.");
+            var view = (MainView)window.Content!;
+            var canvas = Brush(view, "MusicCanvasBrush");
+            foreach (var y in new[] { image.Height / 3, image.Height / 2, image.Height * 2 / 3 })
+            {
+                var actual = image.GetPixel(1, y);
+                TestAssert.True(Math.Abs(actual.Red - canvas.R) <= 2 && Math.Abs(actual.Green - canvas.G) <= 2 && Math.Abs(actual.Blue - canvas.B) <= 2,
+                    $"Document backgrounds must paint the active matte canvas at y={y}. Expected {canvas}, got {actual}.");
+            }
         }
 
         /// <summary>Completes layout and real rendering after synchronous theme changes.</summary>

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../../../MajMusicView/MajMusicView.csproj" />
+        <ProjectReference Include="../../../../MajMusic.Audio.Desktop/MajMusic.Audio.Desktop.csproj" />
+        <PackageReference Include="Avalonia.Headless" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+        <PackageReference Include="SoundTouch.Net" Version="2.3.2" />
+        <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+        <Compile Include="../../../../MajMusic/Preview/DesktopChartMedia.cs;../../../../MajMusic/Preview/DesktopChartVideo.cs" />
+        <Compile Include="../../../../MajMusic/Preview/DesktopChartPcm.cs;../../../../MajMusic/Preview/DesktopChartWaveform.cs" />
+        <Compile Include="../../../../MajMusic/Preview/DesktopChartEffects.cs;../../../../MajMusic/Preview/DesktopChartEffectMixer.cs" />
+    </ItemGroup>
+</Project>

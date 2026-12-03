@@ -76,8 +76,8 @@ namespace MajMusic.Infrastructure.Storage
                 {
                     settings = settings with { MediaStorageDirectory = null };
                 }
-                settings = LocalDirectorySettings.Normalize(settings);
-                Validate(settings);
+                settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(settings));
+                Validate(settings, allowLegacyAccounts: true);
                 return settings;
             }
             catch (FileNotFoundException)
@@ -103,7 +103,7 @@ namespace MajMusic.Infrastructure.Storage
         public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(settings);
-            settings = LocalDirectorySettings.Normalize(settings);
+            settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(settings));
             Validate(settings);
             await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             var temporaryPath = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -133,8 +133,9 @@ namespace MajMusic.Infrastructure.Storage
 
         /// <summary>Rejects invalid settings without repairing or silently replacing user configuration.</summary>
         /// <param name="settings">The preferences to validate.</param>
+        /// <param name="allowLegacyAccounts">Whether multiple valid account slots may be read for migration.</param>
         /// <exception cref="InvalidDataException">A preference or endpoint is invalid.</exception>
-        internal static void Validate(AppSettings settings)
+        internal static void Validate(AppSettings settings, bool allowLegacyAccounts = false)
         {
             foreach (var root in new[] { settings.MediaStorageDirectory })
             {
@@ -149,6 +150,11 @@ namespace MajMusic.Infrastructure.Storage
                 throw new InvalidDataException("The appearance preference must be light, dark or system.");
             }
 
+            if (!Enum.IsDefined(settings.Material))
+            {
+                throw new InvalidDataException("Unknown visual material preference.");
+            }
+
             if (!Enum.IsDefined(settings.CardLayout))
             {
                 throw new InvalidDataException("The card layout must be spacious, compact or small.");
@@ -160,7 +166,7 @@ namespace MajMusic.Infrastructure.Storage
                 throw new InvalidDataException("Audio volume must be between zero and one hundred and the output device identity must be valid.");
             }
 
-            settings = LocalDirectorySettings.Normalize(settings);
+            settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(settings));
             if (settings.CacheLimitBytes < 0 || settings.Endpoints is null || settings.LocalMusicDirectories is null)
             {
                 throw new InvalidDataException("Cache size must be nonnegative and endpoints must be an array.");
@@ -189,6 +195,11 @@ namespace MajMusic.Infrastructure.Storage
                 if (endpoint.Accounts is null)
                 {
                     throw new InvalidDataException("Each endpoint's saved accounts must be an array.");
+                }
+
+                if (!allowLegacyAccounts && endpoint.Accounts.Count > 1)
+                {
+                    throw new InvalidDataException("Only one saved account is supported per endpoint.");
                 }
 
                 var accountIds = new HashSet<string>(StringComparer.Ordinal);

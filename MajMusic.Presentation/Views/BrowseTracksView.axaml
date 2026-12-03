@@ -16,7 +16,7 @@
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
             <Setter Property="ItemsPanel">
                 <ItemsPanelTemplate>
-                    <VirtualizingStackPanel />
+                    <views:SongRowsPanel />
                 </ItemsPanelTemplate>
             </Setter>
         </Style>
@@ -91,7 +91,7 @@
     </UserControl.DataTemplates>
     <theme:MusicSurfaceHost x:Name="BrowseSurfaceTransition"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-        <Grid x:Name="BrowseSurface" SizeChanged="OnBrowseSizeChanged" ClipToBounds="True" Background="{arc:ArcDesignTokenResource Surface}">
+        <Grid x:Name="BrowseSurface" SizeChanged="OnBrowseSizeChanged" ClipToBounds="True" Background="Transparent">
             <Grid x:Name="BrowseContentPresentation">
                 <views:ResidentBrowseStrip x:Name="BrowseStrip">
                     <Grid x:Name="RecommendationBrowsePage">
@@ -105,8 +105,17 @@
                     </Grid>
                 </views:ResidentBrowseStrip>
             </Grid>
+            <Grid x:Name="BrowseEmptyPresentation" x:DataType="vm:BrowseEmptyPrompt" DataContext="{x:Null}"
+                  IsVisible="False" Background="Transparent">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" Spacing="12">
+                    <TextBlock x:Name="BrowseEmptyTitle" Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"
+                               TextAlignment="Center" TextWrapping="Wrap" />
+                    <arc:Button x:Name="BrowseEmptyAction" HorizontalAlignment="Center" MinHeight="44" Variant="Secondary"
+                                Content="{Binding ActionLabel}" Command="{Binding Action}" Click="OnBrowseEmptyActionClicked" />
+                </StackPanel>
+            </Grid>
             <Grid x:Name="BrowseSkeletonPresentation" IsVisible="False" IsHitTestVisible="False" ClipToBounds="True"
-                  Background="{arc:ArcDesignTokenResource Surface}">
+                  Background="Transparent">
                 <ScrollViewer x:Name="BrowseSkeletonScroll" Padding="0" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
                     <views:BrowseSkeletonView x:Name="BrowseSkeletonSurface" />
                 </ScrollViewer>

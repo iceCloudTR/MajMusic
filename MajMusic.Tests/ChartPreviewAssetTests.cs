@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using MajMusic.Core.Models;
 using MajMusic.Infrastructure.Application;
+using MajMusicView;
 
 namespace MajMusic.Tests
 {
@@ -49,7 +50,9 @@ namespace MajMusic.Tests
             var originalChartBytes = await File.ReadAllBytesAsync(chart);
             using var handler = new PreviewTransport();
             using var client = new HttpClient(handler, false);
-            using var workspace = new MusicWorkspace(Path.Combine(root, "local-data"), client, client);
+            using var workspace = new MusicWorkspace(Path.Combine(root, "local-data"), client, client,
+                createNativePreview: (assets, open) => new MajMusicPreviewSession(assets,
+                    () => throw new InvalidOperationException("Cached preparation must not open media."), open));
             await workspace.LoadSettingsAsync();
             var imported = (await workspace.IndexDirectoryAsync(Path.Combine(root, "originals"))).Tracks.Single();
             var expected = new[] { new ChartPreviewDifficulty(2, "4"), new ChartPreviewDifficulty(5, "13+"), new ChartPreviewDifficulty(7, null) };
@@ -59,6 +62,9 @@ namespace MajMusic.Tests
             {
                 TestAssert.True((await workspace.GetChartPreviewDifficultiesAsync(imported)).SequenceEqual(expected),
                     "Local difficulty lookup must not open the audio, even when the selected audio file is temporarily unavailable.");
+                var source = await workspace.TryReadCachedChartSourceAsync(imported);
+                TestAssert.True(source?.Document.Text == ChartText && source.Difficulties.SequenceEqual(expected),
+                    "The moving drawer can read the local score and its levels while the audio file is unavailable.");
             }
             finally
             {
@@ -72,6 +78,22 @@ namespace MajMusic.Tests
             TestAssert.True(withVideo.Difficulties.SequenceEqual(expected), "Difficulty slots must be selectable even when nonconsecutive or missing a level label.");
             var withoutVideo = await workspace.ResolveChartPreviewAsync(imported, false);
             TestAssert.True(withoutVideo.VideoPath is null && handler.Requests.Count == 0, "Disabling local PV must not perform network requests.");
+            var prepared = await workspace.TryPrepareCachedNativePreviewAsync(imported, false)
+                ?? throw new InvalidOperationException("A complete local song should be available for native preparation.");
+            await using (prepared.Session)
+            {
+                TestAssert.Equal(ChartText, prepared.Session.Assets?.ChartText, "Cached preparation must preserve the original chart.");
+                TestAssert.True(await prepared.IsCurrentAsync(default), "An unchanged preview should be reusable.");
+                try
+                {
+                    await File.AppendAllTextAsync(chart, "\r\n|| updated chart\r\n");
+                    TestAssert.True(!await prepared.IsCurrentAsync(default), "An original chart edited after preparation must reload on selection.");
+                }
+                finally
+                {
+                    await File.WriteAllBytesAsync(chart, originalChartBytes);
+                }
+            }
             using var exported = new MemoryStream();
             await workspace.WriteTrackArchiveAsync(imported, exported);
             exported.Position = 0;
@@ -103,7 +125,9 @@ namespace MajMusic.Tests
             var source = new EndpointConfiguration { Id = "preview-a", Name = "Preview A", BaseUri = new Uri("https://preview.test/api/") };
             var other = source with { Id = "preview-b", Name = "Preview B" };
             string? videoPath;
-            using (var workspace = new MusicWorkspace(data, client, client))
+            using (var workspace = new MusicWorkspace(data, client, client,
+                createNativePreview: (assets, open) => new MajMusicPreviewSession(assets,
+                    () => throw new InvalidOperationException("Cached preparation must not open media."), open)))
             {
                 var settings = await workspace.LoadSettingsAsync();
                 await workspace.SaveSettingsAsync(settings with { OnlineEnabled = true, Endpoints = [source, other] });
@@ -118,12 +142,20 @@ namespace MajMusic.Tests
                     "Synchronizing the music library cannot pull preview-only assets.");
 
                 handler.Requests.Clear();
+                TestAssert.True(await workspace.TryPrepareCachedNativePreviewAsync(first, true) is null && handler.Requests.Count == 0,
+                    "Native preparation must never resolve unavailable online assets over the network.");
+                TestAssert.True(await workspace.TryReadCachedChartSourceAsync(first) is null && handler.Requests.Count == 0,
+                    "Opening the compact drawer for an uncached online song must leave all online assets untouched.");
                 var difficulties = await workspace.GetChartPreviewDifficultiesAsync(first);
                 TestAssert.True(difficulties.Select(item => item.Number).SequenceEqual([2, 5, 7])
                     && handler.Requests.Count(request => request == ("/api/asset-chart", "Alice")) == 1
                     && handler.Requests.All(request => request.Account == "Alice"
                         && (request.Path.EndsWith("/info", StringComparison.Ordinal) || request.Path == "/api/asset-chart")),
                     "Online difficulty lookup must use the song's account and only request the chart, never the music, cover, or video.");
+                var requestsAfterChart = handler.Requests.Count;
+                var cachedSource = await workspace.TryReadCachedChartSourceAsync(first);
+                TestAssert.True(cachedSource?.Document.Text.Contains("&title=Alice", StringComparison.Ordinal) == true && handler.Requests.Count == requestsAfterChart,
+                    "An already cached score must supply drawer data without fetching any audio or video.");
                 var noVideo = await workspace.ResolveChartPreviewAsync(first, false);
                 TestAssert.True(noVideo.ChartText.Contains("&title=Alice", StringComparison.Ordinal) && noVideo.VideoPath is null,
                     "The song's owning endpoint session must supply the chart, with no implicit PV download.");
@@ -160,6 +192,8 @@ namespace MajMusic.Tests
                 using (var archive = new ZipArchive(noPv, ZipArchiveMode.Read, leaveOpen: true))
                 {
                     TestAssert.Equal(3, archive.Entries.Count, "A missing optional PV must not prevent the archive.");
+                    TestAssert.Equal("cover-Bob", Encoding.UTF8.GetString(await ReadArchiveEntryAsync(archive, "bg.jpg")),
+                        "An empty full-size response must fall back to the selected endpoint's thumbnail.");
                 }
                 using var cancelled = new CancellationTokenSource();
                 cancelled.Cancel();
@@ -275,7 +309,7 @@ namespace MajMusic.Tests
                     "/api/maichart/same-song/chart" => Text(ChartText.Replace("Generated chart", account, StringComparison.Ordinal)),
                     "/api/maichart/same-song/video" => Text("pv-" + account),
                     "/api/maichart/same-song/track" => Text("audio-" + account),
-                    "/api/maichart/same-song/image" when request.RequestUri.Query == "?fullImage=true" => Text("full-cover-" + account),
+                    "/api/maichart/same-song/image" when request.RequestUri.Query == "?fullImage=true" => Text(account == "Bob" ? string.Empty : "full-cover-" + account),
                     "/api/maichart/same-song/image" => Text("cover-" + account),
                     _ => new HttpResponseMessage(HttpStatusCode.NotFound)
                 };

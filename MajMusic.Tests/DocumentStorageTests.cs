@@ -59,7 +59,7 @@ namespace MajMusic.Tests
             var provider = new FakeProvider();
             var tree = provider.Folder("tree", "My charts");
             var nested = provider.Folder("nested", "Numeric 123", tree);
-            var chartBytes = Encoding.UTF8.GetBytes("&title=从谱面读取的歌名\n&artist=文档作者\n&inote_1=(120){4}1,2,3,4,E\n");
+            var chartBytes = Encoding.UTF8.GetBytes("&title=从谱面读取的歌名\n&artist=文档作者\n&des=文档谱师\n&inote_1=(120){4}1,2,3,4,E\n");
             provider.File("chart-opaque", "maidata.txt", chartBytes, nested);
             var audio = provider.File("audio-opaque", "track.aac", "large original music bytes"u8.ToArray(), nested);
             using var pixels = new SKBitmap(32, 32);
@@ -71,7 +71,8 @@ namespace MajMusic.Tests
                 Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { Name = "Portable favorites", SongHashs = new[] { hash }, IsPlayList = true, Extension = "retained" })), tree);
             var indexes = provider.Folder("indexes", "majcollection", tree);
             provider.File("playlist-opaque", "Set.json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { Name = "Provider playlist", SongHashs = new[] { hash, "unresolved" } })), indexes);
-            var documents = new AvaloniaDocumentStorage(() => provider.Storage, Path.Combine(root, "DocumentCovers"));
+            var displayCoverRoot = Path.Combine(root, "DocumentCovers");
+            var documents = new AvaloniaDocumentStorage(() => provider.Storage, displayCoverRoot);
             var resolvedByHost = false;
             var hostReference = await StoragePickerBridge.GetDirectoryReferenceAsync(tree.Storage, folder =>
             {
@@ -89,18 +90,14 @@ namespace MajMusic.Tests
             await workspace.SaveSettingsAsync(new AppSettings { LocalDirectorySources = [new LocalDirectorySource { Id = "saf", Name = tree.Name, Path = reference }] });
             var result = await workspace.IndexDirectoryAsync(reference);
             var track = result.Tracks.Single();
-            TestAssert.True(result.ScannedDirectoryCount == 3 && track.Title == "从谱面读取的歌名" && track.Artist == "文档作者" && track.MajChartHash == hash,
+            TestAssert.True(result.ScannedDirectoryCount == 3 && track.Title == "从谱面读取的歌名" && track.Artist == "文档作者" && track.Designer == "文档谱师" && track.MajChartHash == hash,
                 "Nested document charts must use canonical TXT title, artist and original-byte Maj identity.");
+            TestAssert.Equal(track.Id, (await workspace.SearchAsync("谱师：文档谱师")).Single().Id, "Android document credits can be searched offline.");
             TestAssert.True(track.Audio.LocalPath == audio.Path.AbsoluteUri && audio.ReadBytes == 0,
                 "Indexing references original content audio without reading or copying its bytes.");
             TestAssert.Equal(audio.Path.AbsoluteUri, await workspace.ResolveAudioAsync(track, false), "Native playback receives the original granted audio URI.");
             TestAssert.Equal(0L, audio.ReadBytes, "Validating playback access cannot copy the original music into private storage.");
-            var cachedCover = await workspace.ResolveCoverAsync(track);
-            TestAssert.True(cachedCover is not null && File.ReadAllBytes(cachedCover).SequenceEqual(cover.Bytes),
-                "Only requested artwork is copied to the private image cache for ordinary decoders.");
-            provider.Available = false;
-            TestAssert.Equal(cachedCover, await workspace.ResolveCoverAsync(track), "An existing private cover remains usable without reopening a temporarily unavailable provider.");
-            provider.Available = true;
+            var progressBeforeExport = workspace.CurrentAudioDownloadProgress;
             using (var songZip = new MemoryStream())
             {
                 await workspace.WriteTrackArchiveAsync(track, songZip);
@@ -109,8 +106,36 @@ namespace MajMusic.Tests
                 var entry = archive.GetEntry("track.aac");
                 TestAssert.True(entry is not null && archive.GetEntry("maidata.txt") is not null && archive.GetEntry("bg.png") is not null,
                     "A provider-only song must export its original format, chart, and cover even with opaque content URIs.");
+                using var storedCover = archive.GetEntry("bg.png")!.Open();
+                using var image = new MemoryStream();
+                await storedCover.CopyToAsync(image);
+                TestAssert.True(cover.Bytes.SequenceEqual(image.ToArray()), "The ZIP must contain the original document artwork.");
                 using var storedAudio = new StreamReader(entry!.Open());
                 TestAssert.Equal("large original music bytes", await storedAudio.ReadToEndAsync(), "The archive must stream the original granted audio bytes.");
+            }
+            TestAssert.True(!Directory.Exists(displayCoverRoot) && workspace.CurrentAudioDownloadProgress == progressBeforeExport,
+                "Exporting an imported document song must neither populate the display cache nor start an audio download operation.");
+            var cachedCover = await workspace.ResolveCoverAsync(track);
+            TestAssert.True(cachedCover is not null && File.ReadAllBytes(cachedCover).SequenceEqual(cover.Bytes),
+                "Only requested artwork is copied to the private image cache for ordinary decoders.");
+            provider.Available = false;
+            TestAssert.Equal(cachedCover, await workspace.ResolveCoverAsync(track), "An existing private cover remains usable without reopening a temporarily unavailable provider.");
+            provider.Available = true;
+            provider.Items.Remove(cover.Path);
+            try
+            {
+                using var fallbackZip = new MemoryStream();
+                await workspace.WriteTrackArchiveAsync(track, fallbackZip);
+                fallbackZip.Position = 0;
+                using var archive = new ZipArchive(fallbackZip, ZipArchiveMode.Read);
+                using var stored = archive.GetEntry("bg.png")!.Open();
+                using var image = new MemoryStream();
+                await stored.CopyToAsync(image);
+                TestAssert.True(cover.Bytes.SequenceEqual(image.ToArray()), "An unavailable original cover must still use its existing display copy.");
+            }
+            finally
+            {
+                provider.Items.Add(cover.Path, cover);
             }
             await using (var covers = new CoverThumbnailCache(workspace, CancellationToken.None))
             using (var card = new SongCardViewModel(track with { RemoteId = "legacy-document-reference" }, covers))

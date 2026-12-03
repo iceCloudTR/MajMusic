@@ -17,6 +17,9 @@ namespace MajMusic.Tests
                 ("account-preferences", AccountPreferencesTests.RunAsync, true),
                 ("cloud-collection-preferences", CloudCollectionPreferenceTests.RunAsync, true),
                 ("online-preferences", OnlinePreferencesTests.RunAsync, true),
+                ("search-preferences", SearchPreferencesTests.RunAsync, true),
+                ("advanced-search", AdvancedSearchTests.RunAsync, true),
+                Headless("search-menu", SearchMenuTests.RunAsync),
                 ("app-updates", AppUpdateTests.RunAsync, true),
                 ("portable-data", PortableDataDirectoryTests.RunAsync, true),
                 ("majview-runtime", MajViewRuntimeTests.RunAsync, true),
@@ -37,18 +40,35 @@ namespace MajMusic.Tests
                 ("social-network", SocialNetworkTests.RunAsync, true),
                 ("social-presentation", SocialPresentationTests.RunAsync, true),
                 ("song-details-layout", SongDetailsLayoutTests.RunAsync, true),
+                ("song-details-columns", SongDetailsLayoutTests.RunDesktopColumnResizingAsync, true),
+                Headless("song-details-tab-stability", SongDetailsLayoutTests.RunTabStabilityAsync),
+                Headless("song-details-tab-motion", SongDetailsLayoutTests.RunTabMotionAsync),
+                ("home-columns", SongDetailsLayoutTests.RunDesktopHomeColumnResizingAsync, true),
+                Headless("xxlb-companion", SongDetailsLayoutTests.RunCompanionAsync),
+                Headless("xxlb-motion", XxlbMotionTests.RunAsync),
                 ("chart-preview-assets", ChartPreviewAssetTests.RunAsync, true),
+                ("simai-source", SimaiSourceTests.RunAsync, true),
+                ("native-chart", MajMusicChartTests.RunAsync, true),
+                ("native-chart-session", NativeChartSessionTests.RunAsync, true),
+                Headless("majmusic-playfield", MajMusicPlayfieldTests.RunAsync),
+                Headless("native-chart-entry", SongDetailsLayoutTests.RunNativeEntryAsync),
+                Headless("mobile-chart-drawer", SongDetailsLayoutTests.RunMobileChartDrawerAsync),
+                ("chart-drafts", ChartDraftWorkspaceTests.RunAsync, true),
+                ("chart-source-layout", SongDetailsLayoutTests.RunChartSourceAsync, true),
                 ("cloud-collection-sync", CloudCollectionSyncTests.RunAsync, true),
                 ("cloud-collection-ui", CloudCollectionPresentationTests.RunAsync, true),
                 ("media-cache-concurrency", MediaCacheConcurrencyTests.RunAsync, true),
                 ("offline-covers", OfflineCoverTests.RunAsync, true),
                 ("playback", PlaybackTests.RunAsync, true),
                 ("transport-responsiveness", TransportResponsivenessTests.RunAsync, true),
+                ("timeline-cursor", TimelineCursorTests.RunAsync, true),
                 ("audio-download-progress", AudioDownloadProgressTests.RunAsync, true),
                 ("download-metadata", DownloadMetadataPresentationTests.RunAsync, true),
                 ("card-download-ui", CardDownloadPresentationTests.RunAsync, true),
                 Headless("card-download-layout", CardDownloadLayoutTests.RunAsync),
                 ("audio-output", AudioOutputTests.RunAsync, true),
+                ("android-media-session", AndroidMediaSessionTests.RunAsync, true),
+                ("android-media-seek", AndroidMediaSeekTests.RunAsync, true),
                 ("audio-settings-ui", AudioSettingsPresentationTests.RunAsync, true),
                 ("workspace", WorkspaceTests.RunAsync, true),
                 ("independent-media-storage", IndependentMediaStorageTests.RunAsync, true),
@@ -77,6 +97,8 @@ namespace MajMusic.Tests
                 Headless("arc-motion", ArcMotionTests.RunAsync),
                 Headless("rapid-nav-icons", RapidNavigationIconTests.RunAsync),
                 Headless("appearance", AppearanceTests.RunAsync),
+                Headless("glass-appearance", GlassAppearanceTests.RunAsync),
+                Headless("glass-lighting", GlassAppearanceTests.RunLightingAsync),
                 Headless("surface-motion", SurfaceMotionTests.RunAsync),
                 Headless("browse-loading", BrowseLoadingPresentationTests.RunAsync),
                 Headless("browse-placeholder-lifecycle", BrowsePlaceholderLifecycleTests.RunAsync),
@@ -91,6 +113,8 @@ namespace MajMusic.Tests
                 Headless("recommendation-paging-layout", RecommendationPagingLayoutTests.RunAsync),
                 ("recommendation-playback", RecommendationPlaybackTests.RunAsync, true),
                 Headless("card-feedback", SongCardFeedbackTests.RunAsync),
+                Headless("card-playback", CardPlaybackIndicatorTests.RunAsync),
+                Headless("desktop-locate", DesktopLocateTrackTests.RunAsync),
                 ("cover-play-feedback", CoverPlayFeedbackTests.RunAsync, true),
                 ("context-actions", ContextActionTests.RunAsync, true),
                 Headless("playback-region-motion", PlaybackRegionMotionTests.RunAsync),
@@ -103,14 +127,15 @@ namespace MajMusic.Tests
                 ("native-vault", CredentialStoreTests.RunNativeAsync, false),
                 ("desktop-audio-controls", AudioOutputTests.RunNativeAsync, false)
             };
-            var selected = groups.Where(group => args.Length == 0 ? group.RunByDefault
-                : args.Contains(group.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
-            if (selected.Length == 0)
+            var requested = args.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var unknown = requested.Except(groups.Select(group => group.Name), StringComparer.OrdinalIgnoreCase).ToArray();
+            if (unknown.Length > 0)
             {
-                Console.Error.WriteLine("Unknown validation group.");
+                Console.Error.WriteLine($"Unknown validation group: {string.Join(", ", unknown)}");
                 return 1;
             }
 
+            var selected = groups.Where(group => requested.Count == 0 ? group.RunByDefault : requested.Contains(group.Name)).ToArray();
             foreach (var group in selected)
             {
                 try

@@ -52,6 +52,8 @@ namespace MajMusic.Presentation.ViewModels
             SaveEndpointCommand = Command(() => owner.SaveEndpointCardAsync(this), () => HasValidAddress);
             SynchronizeCommand = Command(() => owner.SynchronizeEndpointCardAsync(this), () => HasValidAddress && owner.OnlineEnabled);
             RemoveEndpointCommand = Command(() => owner.RemoveEndpointCardAsync(this));
+            MoveSearchEndpointUpCommand = Command(() => owner.MoveSearchEndpointAsync(Id, -1), () => !IsNew && owner.CanMoveSearchEndpoint(Id, -1));
+            MoveSearchEndpointDownCommand = Command(() => owner.MoveSearchEndpointAsync(Id, 1), () => !IsNew && owner.CanMoveSearchEndpoint(Id, 1));
             NewAccountCommand = Command(() =>
             {
                 SelectedAccount = null;
@@ -59,7 +61,7 @@ namespace MajMusic.Presentation.ViewModels
                 _accountDraft = true;
                 return Task.CompletedTask;
             });
-            RemoveAccountCommand = Command(() => owner.RemoveCardAccountAsync(this), () => SelectedAccount?.AccountId is not null);
+            RemoveAccountCommand = Command(() => owner.RemoveCardAccountAsync(this), () => HasSavedAccount);
             SaveAccountCommand = Command(() => owner.SaveCardAccountAsync(this), () => CanSaveAccount);
             LoginCommand = Command(() => owner.LoginEndpointCardAsync(this), () => owner.OnlineEnabled && CanSaveAccount
                 && (!string.IsNullOrEmpty(Password) || HasRememberedPassword));
@@ -88,9 +90,13 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets whether an account rather than Guest is being edited.</summary>
         public bool IsGuest => SelectedAccount is { AccountId: null };
         /// <summary>Gets whether account fields can be edited.</summary>
-        public bool CanEditAccount => IsIdle && !IsGuest;
-        /// <summary>Gets the source's remembered account options and Guest.</summary>
+        public bool CanEditAccount => IsIdle;
+        /// <summary>Gets whether this endpoint currently has one persisted account.</summary>
+        public bool HasSavedAccount => _configuration?.Accounts.Count > 0;
+        /// <summary>Gets the source's current account and Guest choice.</summary>
         public IReadOnlyList<SavedAccountOption> Accounts { get; private set; } = Array.Empty<SavedAccountOption>();
+        /// <summary>Gets the account identity shown while editing this endpoint.</summary>
+        public string AccountChoiceText => SelectedAccount?.Account?.Username ?? "Guest";
         /// <summary>Gets the current independent account-session label.</summary>
         public string Status
         {
@@ -118,6 +124,7 @@ namespace MajMusic.Presentation.ViewModels
                 if (SetField(ref _endpointUrl, value) && !_loading)
                 {
                     _endpointDraft = true;
+                    RestoreCloudCollectionUsage(SelectedAccount);
                 }
             }
         }
@@ -127,9 +134,13 @@ namespace MajMusic.Presentation.ViewModels
             get => _selectedAccount;
             set
             {
-                if (SetField(ref _selectedAccount, value) && !_loading)
+                if (SetField(ref _selectedAccount, value))
                 {
-                    LoadAccountFields(value);
+                    OnPropertyChanged(nameof(AccountChoiceText));
+                    if (!_loading)
+                    {
+                        LoadAccountFields(value);
+                    }
                 }
             }
         }
@@ -142,6 +153,7 @@ namespace MajMusic.Presentation.ViewModels
                 if (SetField(ref _username, value) && !_loading)
                 {
                     _accountDraft = true;
+                    RestoreCloudCollectionUsage(SelectedAccount);
                 }
             }
         }
@@ -195,6 +207,10 @@ namespace MajMusic.Presentation.ViewModels
         public AsyncCommand SynchronizeCommand { get; }
         /// <summary>Gets the source-card removal action.</summary>
         public AsyncCommand RemoveEndpointCommand { get; }
+        /// <summary>Gets the action moving this endpoint earlier in keyword-search results.</summary>
+        public AsyncCommand MoveSearchEndpointUpCommand { get; }
+        /// <summary>Gets the action moving this endpoint later in keyword-search results.</summary>
+        public AsyncCommand MoveSearchEndpointDownCommand { get; }
         /// <summary>Gets the action creating a new account draft inside this card.</summary>
         public AsyncCommand NewAccountCommand { get; }
         /// <summary>Gets the saved-account removal action.</summary>
@@ -208,9 +224,14 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets whether the displayed source address has unsaved edits.</summary>
         internal bool HasEndpointDraft => IsNew || _endpointDraft;
         /// <summary>Gets whether an existing vault password matches the edited username.</summary>
-        internal bool HasRememberedPassword => SelectedAccount?.Account is { RememberPassword: true } account && account.Username == Username.Trim();
+        internal bool HasRememberedPassword => EditedSavedAccount is { RememberPassword: true };
+        /// <summary>Gets the saved identity matching both the edited name and the displayed API root.</summary>
+        private SavedEndpointAccount? EditedSavedAccount => _configuration is { } endpoint && SelectedAccount?.AccountId is { } id
+            && Uri.TryCreate(EndpointUrl.Trim(), UriKind.Absolute, out var root)
+            && root.AbsoluteUri.TrimEnd('/') == endpoint.BaseUri.AbsoluteUri.TrimEnd('/')
+            ? endpoint.Accounts.FirstOrDefault(account => account.Id == id && account.Username == Username.Trim()) : null;
         /// <summary>Gets whether account preferences can be saved with the present fields.</summary>
-        private bool CanSaveAccount => HasValidAddress && !IsGuest && !string.IsNullOrWhiteSpace(Username)
+        private bool CanSaveAccount => CanEditAccount && HasValidAddress && !string.IsNullOrWhiteSpace(Username)
             && (!RememberPassword || !string.IsNullOrEmpty(Password) || HasRememberedPassword);
         /// <summary>Gets whether this source has a complete display name and absolute HTTPS root.</summary>
         private bool HasValidAddress => !string.IsNullOrWhiteSpace(EndpointName) && Uri.TryCreate(EndpointUrl, UriKind.Absolute, out var uri)
@@ -234,16 +255,20 @@ namespace MajMusic.Presentation.ViewModels
                     _endpointDraft = false;
                 }
 
-                if (force || forceAccount || previous is null || !previous.Accounts.SequenceEqual(profile.Configuration.Accounts)
+                if (force || forceAccount || previous is null || previous.BaseUri != profile.Configuration.BaseUri || !previous.Accounts.SequenceEqual(profile.Configuration.Accounts)
                     || previous.SelectedAccountId != profile.Configuration.SelectedAccountId)
                 {
-                    var preserveDraft = !force && !forceAccount && _accountDraft;
+                    var savedAccount = profile.Configuration.Accounts.FirstOrDefault();
+                    var preserveDraft = !force && !forceAccount && _accountDraft && previous?.BaseUri == profile.Configuration.BaseUri
+                        && (SelectedAccount?.AccountId is null || SelectedAccount.AccountId == savedAccount?.Id);
                     var selection = preserveDraft ? SelectedAccount?.AccountId : profile.Configuration.SelectedAccountId;
                     var newAccountDraft = preserveDraft && SelectedAccount is null;
-                    Accounts = new[] { new SavedAccountOption(null) }.Concat(profile.Configuration.Accounts.Select(account => new SavedAccountOption(account))).ToArray();
+                    Accounts = savedAccount is null ? [new SavedAccountOption(null)] : [new SavedAccountOption(null), new SavedAccountOption(savedAccount)];
                     OnPropertyChanged(nameof(Accounts));
-                    _selectedAccount = newAccountDraft ? null : Accounts.FirstOrDefault(item => item.AccountId == selection);
+                    _selectedAccount = newAccountDraft ? null : Accounts.First(option => option.AccountId == selection);
                     OnPropertyChanged(nameof(SelectedAccount));
+                    OnPropertyChanged(nameof(AccountChoiceText));
+                    OnPropertyChanged(nameof(HasSavedAccount));
                     if (!preserveDraft)
                     {
                         LoadAccountFields(SelectedAccount);
@@ -283,9 +308,10 @@ namespace MajMusic.Presentation.ViewModels
             OnPropertyChanged(nameof(IsIdle));
             OnPropertyChanged(nameof(IsGuest));
             OnPropertyChanged(nameof(CanEditAccount));
+            OnPropertyChanged(nameof(HasSavedAccount));
             OnPropertyChanged(nameof(CanUseCloudCollections));
             foreach (var command in new[] { SaveEndpointCommand, SynchronizeCommand, RemoveEndpointCommand, NewAccountCommand,
-                RemoveAccountCommand, SaveAccountCommand, LoginCommand, SelectAccountCommand })
+                MoveSearchEndpointUpCommand, MoveSearchEndpointDownCommand, RemoveAccountCommand, SaveAccountCommand, LoginCommand, SelectAccountCommand })
             {
                 command?.NotifyCanExecuteChanged();
             }
@@ -295,7 +321,6 @@ namespace MajMusic.Presentation.ViewModels
         public void Dispose()
         {
             _disposed = true;
-            _cloudCollectionEdits.Clear();
             ClearPassword();
         }
 

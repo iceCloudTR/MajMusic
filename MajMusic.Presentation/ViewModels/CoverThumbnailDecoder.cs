@@ -28,6 +28,16 @@ namespace MajMusic.Presentation.ViewModels
             return Decode(path, 512, true) ?? throw new InvalidDataException("The selected artwork cannot be decoded.");
         }
 
+        /// <summary>Creates an independently owned thumbnail of an already decoded cover.</summary>
+        internal static Bitmap CopyThumbnail(Bitmap original, int maximumEdge = MaximumEdge)
+        {
+            var size = original.PixelSize;
+            var scale = Math.Min(1, maximumEdge / (double)Math.Max(size.Width, size.Height));
+            var target = new Avalonia.PixelSize(Math.Max(1, (int)Math.Round(size.Width * scale)),
+                Math.Max(1, (int)Math.Round(size.Height * scale)));
+            return original.CreateScaledBitmap(target, BitmapInterpolationMode.MediumQuality);
+        }
+
         /// <summary>Decodes recognized headers directly at their target size while preserving existing support for other image codecs.</summary>
         /// <param name="path">The original read-only image.</param>
         /// <param name="maximumEdge">The maximum retained dimension.</param>
@@ -45,10 +55,7 @@ namespace MajMusic.Presentation.ViewModels
 
                 stream.Position = 0;
                 using var original = new Bitmap(stream);
-                var size = original.PixelSize;
-                var ratio = Math.Min(1, maximumEdge / (double)Math.Max(size.Width, size.Height));
-                return original.CreateScaledBitmap(new Avalonia.PixelSize(Math.Max(1, (int)Math.Round(size.Width * ratio)),
-                    Math.Max(1, (int)Math.Round(size.Height * ratio))), BitmapInterpolationMode.MediumQuality);
+                return CopyThumbnail(original, maximumEdge);
             }
 
             stream.Position = 0;

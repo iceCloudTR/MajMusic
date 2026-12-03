@@ -51,10 +51,10 @@ index 0000000..03a899b
 +fileFormatVersion: 2
 +guid: 1a345a7f3ad5403babce49465f90a20e
 diff --git a/Assets/HandleJSMessages.cs b/Assets/HandleJSMessages.cs
-index 2418265..9a5bdbd 100644
+index 2418265..f429a0c 100644
 --- a/Assets/HandleJSMessages.cs
 +++ b/Assets/HandleJSMessages.cs
-@@ -11,45 +11,175 @@ public class HandleJSMessages : MonoBehaviour
+@@ -11,45 +11,189 @@ public class HandleJSMessages : MonoBehaviour
      [DllImport("__Internal")]
      private static extern void UnityLoaded();
  
@@ -108,11 +108,11 @@ index 2418265..9a5bdbd 100644
 +    private void LateUpdate()
 +    {
 +        var game = gameMainManager;
-+        if (game == null || game.bgm.clip == null || !game.menuManager.PlayPause.interactable)
++        if (game == null || game.timeProvider.Duration <= 0f || !game.menuManager.PlayPause.interactable)
 +        {
 +            return;
 +        }
-+        var duration = game.bgm.clip.length;
++        var duration = game.timeProvider.Duration;
 +        if (duration <= 0f || SimaiProcess.notelist.Count == 0)
 +        {
 +            return;
@@ -133,8 +133,8 @@ index 2418265..9a5bdbd 100644
 +    // slide heads count independently as TAP or BREAK, including simultaneous heads.
 +    private static void PublishNoteTimes()
 +    {
-+        const int tap = 0, hold = 1, slide = 2, touch = 3, brk = 4;
-+        var times = new[] { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };
++        const int tap = 0, hold = 1, slide = 2, ex = 3, touch = 4, brk = 5;
++        var times = new[] { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };
 +        foreach (var point in SimaiProcess.notelist)
 +        {
 +            foreach (var note in point.getNotes())
@@ -144,14 +144,16 @@ index 2418265..9a5bdbd 100644
 +                {
 +                    if (!note.isSlideNoHead)
 +                    {
-+                        times[note.isBreak ? brk : tap].Add(Milliseconds(point.time));
++                        var head = note.isEx ? ex : note.isBreak ? brk : tap;
++                        times[head].Add(Milliseconds(point.time));
 +                    }
-+                    times[note.isSlideBreak ? brk : slide].Add(Milliseconds(note.slideStartTime + note.slideTime));
++                    var tail = note.isEx ? ex : note.isSlideBreak ? brk : slide;
++                    times[tail].Add(Milliseconds(note.slideStartTime + note.slideTime));
 +                }
 +                else
 +                {
 +                    var longNote = note.noteType == SimaiNoteType.Hold || note.noteType == SimaiNoteType.TouchHold;
-+                    var kind = note.isBreak ? brk : longNote ? hold : note.noteType == SimaiNoteType.Touch ? touch : tap;
++                    var kind = note.isEx ? ex : note.isBreak ? brk : longNote ? hold : note.noteType == SimaiNoteType.Touch ? touch : tap;
 +                    times[kind].Add(Milliseconds(point.time + (longNote ? note.holdTime : 0)));
 +                }
              }
@@ -176,7 +178,7 @@ index 2418265..9a5bdbd 100644
 +        var game = gameMainManager;
 +        reportedPlaying = game.timeProvider.isStart;
 +        nextReport = Time.unscaledTime + (reportedPlaying ? 0.10f : 1f);
-+        MajMusicPosition(game.timeProvider.AudioTime, game.bgm.clip.length, reportedPlaying ? 1 : 0);
++        MajMusicPosition(game.timeProvider.AudioTime, game.timeProvider.Duration, reportedPlaying ? 1 : 0);
      }
 -    IEnumerator startAfter()
 +
@@ -193,12 +195,7 @@ index 2418265..9a5bdbd 100644
 +        }
 +        ReportPosition();
 +    }
- 
--        gameMainManager.WebLoad(apiroot+ "maidata.txt",
--            apiroot +  "bg.jpg",
--            apiroot + "track.mp3",
--            apiroot + "bg.mp4",
--            6);
++
 +    public void SeekPreview(float seconds)
 +    {
 +        if (ready)
@@ -212,8 +209,16 @@ index 2418265..9a5bdbd 100644
 +    private sealed class Options
 +    {
 +        public float noteSpeed, touchSpeed, shade, offsetMs, gain, effects, speed;
++        public float bgmVolume = 1f, answerVolume = 1f, judgeVolume = 1f, slideVolume = 1f, breakVolume = 1f;
++        public float exVolume = 1f, touchVolume = 1f, hanabiVolume = 1f, othersVolume = 1f;
++        public bool showCombo = true;
 +    }
-+
+ 
+-        gameMainManager.WebLoad(apiroot+ "maidata.txt",
+-            apiroot +  "bg.jpg",
+-            apiroot + "track.mp3",
+-            apiroot + "bg.mp4",
+-            6);
 +    public void ConfigurePreview(string json)
 +    {
 +        var options = JsonUtility.FromJson<Options>(json);
@@ -224,25 +229,34 @@ index 2418265..9a5bdbd 100644
 +        settings.hostTouchSpeed = options.touchSpeed;
 +        settings.hostShade = options.shade;
 +        settings.hostOffset = options.offsetMs / 1000f;
++        settings.combo = options.showCombo;
 +        game.simailoader.noteSpeed = settings.noteSpeed;
 +        game.simailoader.touchSpeed = settings.touchSpeed;
 +        if (!Mathf.Approximately(game.audioSpeed, options.speed))
 +        {
 +            game.WebSetPlaybackSpeed(options.speed.ToString(System.Globalization.CultureInfo.InvariantCulture));
 +        }
-+        // Music uses the same linear gain as the native player. The legacy BGM mixer attenuates it by 3 dB.
-+        game.bgm.outputAudioMixerGroup = null;
-+        game.bgm.spatialBlend = 0f;
-+        game.bgm.volume = options.gain;
 +        var effects = game.SE;
 +        var gain = options.gain * options.effects;
-+        effects.answerStream.volume = effects.judgeStream.volume = effects.judgeBreakStream.volume = gain;
-+        effects.breakStream.volume = effects.judgeExStream.volume = effects.hanabiStream.volume = gain;
-+        effects.holdRiserStream.volume = effects.trackStartStream.volume = effects.slideStream.volume = gain;
-+        effects.touchStream.volume = effects.allperfectStream.volume = effects.clockStream.volume = gain;
++        effects.answerStream.volume = gain * options.answerVolume;
++        effects.judgeStream.volume = gain * options.judgeVolume;
++        effects.judgeBreakStream.volume = gain * options.breakVolume;
++        effects.breakStream.volume = gain * options.breakVolume;
++        effects.judgeExStream.volume = gain * options.exVolume;
++        effects.hanabiStream.volume = gain * options.hanabiVolume;
++        effects.slideStream.volume = gain * options.slideVolume;
++        effects.holdRiserStream.volume = gain * options.slideVolume;
++        effects.touchStream.volume = gain * options.touchVolume;
++        effects.allperfectStream.volume = gain * options.othersVolume;
++        effects.clockStream.volume = gain * options.othersVolume;
++        effects.trackStartStream.volume = gain * options.othersVolume;
 +        if (effects.fanfareStream != null)
 +        {
-+            effects.fanfareStream.volume = gain;
++            effects.fanfareStream.volume = gain * options.othersVolume;
++        }
++        if (game.objectCounter != null)
++        {
++            game.objectCounter.ComboSetActive(settings.combo);
 +        }
 +        if (redraw)
 +        {
@@ -253,7 +267,7 @@ index 2418265..9a5bdbd 100644
  
      /// <summary>
      /// Receive message from the nextjs app that has webgl-nextjs package
-@@ -74,4 +204,4 @@ public class HandleJSMessages : MonoBehaviour
+@@ -74,4 +218,4 @@ public class HandleJSMessages : MonoBehaviour
              int.Parse(level[2].ToString()));
          
      }
@@ -261,17 +275,28 @@ index 2418265..9a5bdbd 100644
 \ No newline at end of file
 +}
 diff --git a/Assets/JSScript.jslib b/Assets/JSScript.jslib
-index e8b9136..e46fc98 100644
+index e8b9136..8e6c5bf 100644
 --- a/Assets/JSScript.jslib
 +++ b/Assets/JSScript.jslib
-@@ -7,6 +7,16 @@ mergeInto(LibraryManager.library,
- 		else
- 			console.log("window.onUnityLoaded is undefined")
-   	},
-+    MajMusicAudioClock__deps: ['$WEBAudio'],
-+    MajMusicAudioClock: function() {
-+        return WEBAudio.audioContext.currentTime;
+@@ -1,12 +1,20 @@
+ mergeInto(LibraryManager.library,
+ {
+-	UnityLoaded: function () {
+-		console.log("Handle JS Message Ready")
+-    	if(window.onUnityLoaded !== undefined)
+-			window.onUnityLoaded()
+-		else
+-			console.log("window.onUnityLoaded is undefined")
+-  	},
++    UnityLoaded__deps: ['$WEBAudio'],
++    UnityLoaded: function() {
++        if (window.onUnityLoaded) window.onUnityLoaded(WEBAudio.audioContext);
 +    },
++    MajTrackDuration: function() { return window.majTrack ? window.majTrack.duration : 0; },
++    MajTrackPosition: function() { return window.majTrack.position(); },
++    MajTrackStart: function(position, rate) { window.majTrack.start(position, rate); },
++    MajTrackSetRate: function(rate) { window.majTrack.setRate(rate); },
++    MajTrackPause: function() { if (window.majTrack) window.majTrack.pause(); },
 +	MajMusicPosition: function(time, duration, playing) {
 +        if (window.majPosition) window.majPosition(time, duration, playing !== 0);
 +    },
@@ -281,7 +306,7 @@ index e8b9136..e46fc98 100644
  	SetLocalStorge: function(name, value) {
  		localStorage.setItem(UTF8ToString(name), UTF8ToString(value));
  	},
-@@ -19,4 +29,4 @@ mergeInto(LibraryManager.library,
+@@ -19,4 +27,4 @@ mergeInto(LibraryManager.library,
      	stringToUTF8(returnStr, buffer, bufferSize);
      	return buffer;
  	}
@@ -458,17 +483,17 @@ index 41a66f0..591fd99 100644
      }
  }
 diff --git a/Assets/Scripts/Core/AudioTimeProvider.cs b/Assets/Scripts/Core/AudioTimeProvider.cs
-index bde87bd..d52767b 100644
+index bde87bd..828b254 100644
 --- a/Assets/Scripts/Core/AudioTimeProvider.cs
 +++ b/Assets/Scripts/Core/AudioTimeProvider.cs
-@@ -1,87 +1,89 @@
+@@ -1,87 +1,94 @@
 -﻿using System.Collections;
 -using System.Collections.Generic;
 +using System.Runtime.InteropServices;
  using UnityEngine;
 -using System;
  
-+// Sample Web Audio before the notes and the PV consume this frame's position.
++// The notes, effects and PV consume the same source-song clock as the tempo processor.
 +[DefaultExecutionOrder(-100)]
  public class AudioTimeProvider : MonoBehaviour
  {
@@ -485,48 +510,58 @@ index bde87bd..d52767b 100644
      public AudioSource bgm;
      public SoundEffect SE;
      public SettingsManager settings;
-+    private bool heardTrack;
-+    private float speed = 1f;
-+    private double startedAt;
++    public float PlaybackSpeed { get; private set; } = 1f;
 +
 +#if UNITY_WEBGL && !UNITY_EDITOR
-+    [DllImport("__Internal")]
-+    private static extern double MajMusicAudioClock();
++    [DllImport("__Internal")] private static extern float MajTrackDuration();
++    [DllImport("__Internal")] private static extern float MajTrackPosition();
++    [DllImport("__Internal")] private static extern void MajTrackStart(float position, float rate);
++    [DllImport("__Internal")] private static extern void MajTrackSetRate(float rate);
++    [DllImport("__Internal")] private static extern void MajTrackPause();
++    public float Duration => MajTrackDuration();
 +#else
-+    private static double MajMusicAudioClock() => AudioSettings.dspTime;
++    public float Duration => bgm.clip != null ? bgm.clip.length : 0f;
 +#endif
  
 -    public void SetStartTime(float _playStartTime, float _speed)
-+    private float ReadTrackTime()
++    public void SetStartTime(float position, float speed)
      {
 -        playStartTime = _playStartTime;
 -        AudioTime = playStartTime;
 -        speed = _speed;
 -        SE.generateSoundEffectList(playStartTime);
--        bgm.pitch = speed;
++        AudioTime = Mathf.Clamp(position, 0f, Duration);
++        PlaybackSpeed = speed;
++        SE.SeekEffects(AudioTime + settings.offset);
++        Resume();
++    }
++
++    public void SetPlaybackSpeed(float speed)
++    {
++        PlaybackSpeed = speed;
++        if (!isStart) return;
++#if UNITY_WEBGL && !UNITY_EDITOR
++        MajTrackSetRate(speed);
++#else
+         bgm.pitch = speed;
 -        bgm.time = AudioTime;
 -        bgm.Play();
 -        startTime = Time.realtimeSinceStartup;
 -        isStart = true;
-+        return Mathf.Clamp(playStartTime + (float)(MajMusicAudioClock() - startedAt) * speed, 0f, bgm.clip.length);
-+    }
-+
-+    public void SetStartTime(float position, float speed)
-+    {
-+        AudioTime = Mathf.Clamp(position, 0f, bgm.clip.length);
-+        SE.SeekEffects(AudioTime + settings.offset);
-+        this.speed = speed;
-+        Resume();
++#endif
      }
  
      public void Pause()
      {
-+        if (isStart && bgm.isPlaying)
-+        {
-+            AudioTime = ReadTrackTime();
-+        }
-         isStart = false;
+-        isStart = false;
++#if UNITY_WEBGL && !UNITY_EDITOR
++        if (isStart) AudioTime = MajTrackPosition();
++        MajTrackPause();
++#else
++        if (bgm.isPlaying) AudioTime = bgm.time;
          bgm.Stop();
++#endif
++        isStart = false;
 +        SE.StopEffects();
      }
  
@@ -535,14 +570,13 @@ index bde87bd..d52767b 100644
 -        startTime = Time.realtimeSinceStartup;
          playStartTime = AudioTime;
 -        isStart = true;
-+        // The pinned WebGL backend divides the initial buffer offset by pitch. Start at unity
-+        // pitch, then set the rate on the same Web Audio source before returning to the browser.
-+        bgm.pitch = 1f;
++#if UNITY_WEBGL && !UNITY_EDITOR
++        MajTrackStart(AudioTime, PlaybackSpeed);
++#else
          bgm.time = AudioTime;
-+        startedAt = MajMusicAudioClock();
++        bgm.pitch = PlaybackSpeed;
          bgm.Play();
-+        bgm.pitch = speed;
-+        heardTrack = bgm.isPlaying;
++#endif
 +        isStart = true;
      }
  
@@ -552,14 +586,12 @@ index bde87bd..d52767b 100644
 +        Pause();
          AudioTime = playStartTime;
 -        bgm.Stop();
-     }
- 
+-    }
+-
 -    void Update()
-+    private void Update()
-     {
+-    {
 -        if (isStart)
-+        if (!isStart)
-         {
+-        {
 -            audioOffset = settings.offset;
 -            if(speed !=1)
 -                AudioTime = (bgm.time);
@@ -579,27 +611,27 @@ index bde87bd..d52767b 100644
 -                else
 -                    startTime -= Mathf.Abs(delta)*0.7f;
 -            }
-+            return;
-         }
--    }
--
+-        }
+     }
+ 
 -    private void FixedUpdate()
--    {
++    private void Update()
+     {
 -       if(isStart)
-+        if (bgm.isPlaying)
-+        {
-+            heardTrack = true;
-+            AudioTime = ReadTrackTime();
-+            SE.SoundEffectUpdate(settings.offset);
-+        }
-+        else if (heardTrack)
++        if (!isStart) return;
++#if UNITY_WEBGL && !UNITY_EDITOR
++        AudioTime = MajTrackPosition();
++#else
++        AudioTime = bgm.isPlaying ? bgm.time : Duration;
++#endif
++        if (AudioTime >= Duration)
          {
 -            SE.SoundEffectUpdate(audioOffset);
-+            // The source resets its cursor to zero on completion. Keep the final frame parked.
-+            AudioTime = bgm.clip.length;
-+            isStart = false;
-+            SE.StopEffects();
++            Pause();
++            AudioTime = Duration;
++            return;
          }
++        SE.SoundEffectUpdate(settings.offset);
      }
  }
 diff --git a/Assets/Scripts/Core/SimaiDataLoader.cs b/Assets/Scripts/Core/SimaiDataLoader.cs
@@ -634,7 +666,7 @@ index ab5886c..083ec73 100644
                  }
                  for (int i = 0; i < timing.noteList.Count; i++)
 diff --git a/Assets/Scripts/Core/SoundEffect.cs b/Assets/Scripts/Core/SoundEffect.cs
-index 3b04143..e14c5dc 100644
+index 3b04143..0152634 100644
 --- a/Assets/Scripts/Core/SoundEffect.cs
 +++ b/Assets/Scripts/Core/SoundEffect.cs
 @@ -73,6 +73,46 @@ public class SoundEffect: MonoBehaviour
@@ -684,14 +716,32 @@ index 3b04143..e14c5dc 100644
      public class audioUrl
      {
          public string downloadUrl;
-@@ -108,13 +148,12 @@ public class SoundEffect: MonoBehaviour
-         
+@@ -80,6 +120,12 @@ public class SoundEffect: MonoBehaviour
+     // Download audio and assign to bgm after uploaded
+     public IEnumerator LoadWebAudio(string path, Action<float> callback = null, Action successcallback = null)
+     {
++#if UNITY_WEBGL && !UNITY_EDITOR
++        // The page finishes decoding and buffering the soundtrack before requesting the chart.
++        callback?.Invoke(1f);
++        successcallback?.Invoke();
++        yield break;
++#else
+         if (path == string.Empty) {Debug.LogError("Empty path!"); yield break;}
+         Debug.Log("Downloading audio from " + path);
+         UnityWebRequest trackreq = UnityWebRequest.Get(path);
+@@ -105,16 +151,15 @@ public class SoundEffect: MonoBehaviour
+             }
+             else { Debug.LogError("AudioClip is null!"); }
+         }
+-        
++#endif
      }
  
 -    public void generateSoundEffectList(double startTime)
 +    private void BuildEffectTimeline()
      {
-         songLength = bgmStream.clip.length;
+-        songLength = bgmStream.clip.length;
++        songLength = timeProvider.Duration;
          waitToBePlayed = new List<SoundEffectTiming>();
          foreach (var noteGroup in SimaiProcess.notelist)
          {
@@ -699,7 +749,7 @@ index 3b04143..e14c5dc 100644
  
              SoundEffectTiming stobj;
  
-@@ -316,7 +355,7 @@ public class SoundEffect: MonoBehaviour
+@@ -316,7 +361,7 @@ public class SoundEffect: MonoBehaviour
                  waitToBePlayed.Add(stobj);
              }
          }
@@ -708,7 +758,7 @@ index 3b04143..e14c5dc 100644
  
          double apTime = GetAllPerfectStartTime();
          if (songLength < apTime + 4.0)
-@@ -367,70 +406,69 @@ public class SoundEffect: MonoBehaviour
+@@ -367,70 +412,69 @@ public class SoundEffect: MonoBehaviour
      public void SoundEffectUpdate(float audioOffset)
      {
  
@@ -724,7 +774,7 @@ index 3b04143..e14c5dc 100644
 +        {
 +            var se = waitToBePlayed[nextEffect++];
 +            // Drop stale one-shots after a suspended or very slow frame. Never queue them behind new beats.
-+            if (currentTime - se.time > 0.1 * bgmStream.pitch)
++            if (currentTime - se.time > 0.1 * timeProvider.PlaybackSpeed)
              {
 -                SoundEffectTiming se = waitToBePlayed[0];
 -                waitToBePlayed.RemoveAt(0);
@@ -842,7 +892,7 @@ index 3b04143..e14c5dc 100644
      }
  }
 diff --git a/Assets/Scripts/GameMainManager.cs b/Assets/Scripts/GameMainManager.cs
-index 57fc45f..f044039 100644
+index 57fc45f..621ee0a 100644
 --- a/Assets/Scripts/GameMainManager.cs
 +++ b/Assets/Scripts/GameMainManager.cs
 @@ -40,9 +40,8 @@ public class GameMainManager : MonoBehaviour
@@ -1099,7 +1149,7 @@ index 57fc45f..f044039 100644
  
          if (wasPlaying)
          {
-@@ -460,12 +361,16 @@ public class GameMainManager : MonoBehaviour
+@@ -460,37 +361,22 @@ public class GameMainManager : MonoBehaviour
      public void WebSetPlaybackSpeed(string rawSpeed)
      {
          float speed;
@@ -1109,23 +1159,40 @@ index 57fc45f..f044039 100644
              return;
          }
  
-         audioSpeed = Mathf.Clamp(speed, 0.25f, 2f);
+-        audioSpeed = Mathf.Clamp(speed, 0.25f, 2f);
+-
+-        var timeline = startTime;
+-        var wasPlaying = false;
+-
+-        if (timeProvider != null)
++        audioSpeed = Mathf.Clamp(speed, 0.1f, 2f);
 +        if (inited && !timeProvider.isStart)
-+        {
+         {
+-            timeline = Mathf.Max(0f, timeProvider.AudioTime);
+-            wasPlaying = inited && timeProvider.isStart;
+-
+-            if (wasPlaying)
+-            {
+-                timeProvider.Pause();
+-                startTime = timeline;
+-                timeProvider.SetStartTime(Mathf.Max(0f, timeline - offset), audioSpeed);
+-            }
 +            pausedWindow = true;
-+        }
+         }
  
-         var timeline = startTime;
-         var wasPlaying = false;
-@@ -489,7 +394,7 @@ public class GameMainManager : MonoBehaviour
- 
-             if (wasPlaying)
-             {
++        // Tempo changes keep the running song clock and pending hits intact.
++        timeProvider.SetPlaybackSpeed(audioSpeed);
+         if (bgManager != null && bgManager.videoPlayer != null && bgManager.videoPlayer.isPrepared)
+         {
+             bgManager.SetPlayBackSpeed(audioSpeed);
+-
+-            if (wasPlaying)
+-            {
 -                QueueVideoSeek(timeline, true, "PlaybackSpeed");
-+                SyncVideo(timeline, true, "PlaybackSpeed");
-             }
+-            }
          }
      }
+ 
 diff --git a/Assets/Scripts/SettingsManager.cs b/Assets/Scripts/SettingsManager.cs
 index cc92ce7..d9c2182 100644
 --- a/Assets/Scripts/SettingsManager.cs
@@ -1182,3 +1249,18 @@ index 0000000..1a688f4
 @@ -0,0 +1,2 @@
 +fileFormatVersion: 2
 +guid: 35492780ed864cf9b5be204fb7935a7c
+diff --git a/Assets/Scripts/UI/TimelineSlider.cs b/Assets/Scripts/UI/TimelineSlider.cs
+index bcaf7e0..cfdacef 100644
+--- a/Assets/Scripts/UI/TimelineSlider.cs
++++ b/Assets/Scripts/UI/TimelineSlider.cs
+@@ -24,8 +24,8 @@ public class TimelineSlider : MonoBehaviour
+     // Update is called once per frame
+     void Update()
+     {
+-        if(timeProvider.bgm.clip)
+-            slider.maxValue = timeProvider.bgm.clip.length;
++        if (timeProvider.Duration > 0f)
++            slider.maxValue = timeProvider.Duration;
+         if (!isDragging)
+         {
+             slider.value = timeProvider.AudioTime;

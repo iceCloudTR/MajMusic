@@ -66,8 +66,7 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $renderer = ./Tools/Prepare-MajViewRuntime.ps1 -ReleaseRuntime
-          ./Tools/Publish-Windows.ps1 -DotNet dotnet -Version $env:VERSION -MajViewDirectory $renderer.Directory
+          ./Tools/Publish-Windows.ps1 -DotNet dotnet -Version $env:VERSION
           New-Item -ItemType Directory -Path dist | Out-Null
           $package = Get-Item -Path 'artifacts/win-x64-self-contained-*/MajMusic-win-x64-self-contained.zip'
           Copy-Item -LiteralPath $package.FullName -Destination 'dist/MajMusic-win-x64.zip'
@@ -113,7 +112,6 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $releaseSigning = $env:PUBLISH -eq 'true'
-          $renderer = ./Tools/Prepare-MajViewRuntime.ps1 -ReleaseRuntime
           New-Item -ItemType Directory -Path dist | Out-Null
           try {
               if ($releaseSigning) {
@@ -125,7 +123,7 @@ jobs:
               }
               foreach ($rid in 'android-arm', 'android-arm64') {
                   ./Tools/Publish-Android.ps1 -DotNet dotnet -RuntimeIdentifier $rid -Version $env:VERSION -VersionCode $env:VERSION_CODE `
-                      -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME -MajViewDirectory $renderer.Directory -ReleaseSigning:$releaseSigning
+                      -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME -ReleaseSigning:$releaseSigning
                   $package = Get-Item -Path "artifacts/$rid-*/MajMusic-$rid.apk"
                   Copy-Item -LiteralPath $package.FullName -Destination "dist/MajMusic-$rid.apk"
               }

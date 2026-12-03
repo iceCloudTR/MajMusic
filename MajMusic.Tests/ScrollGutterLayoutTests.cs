@@ -96,6 +96,9 @@ namespace MajMusic.Tests
                         await WaitUntilAsync(() => plain.Offset.Y > 0, window, timeout.Token);
                         var beforeDrag = plain.Offset.Y;
                         var thumb = bar.GetVisualDescendants().OfType<Thumb>().Single();
+                        var ink = thumb.GetVisualDescendants().OfType<Border>().SingleOrDefault(border => border.Name == "ScrollInk");
+                        TestAssert.True(ink is not null && ink.Bounds.Width <= 5 && bar.Bounds.Width >= 10,
+                            $"Scroll ink must fit inside the wider draggable lane. Ink {ink?.Bounds}, lane {bar.Bounds}.");
                         var start = Center(thumb, window);
                         var end = start + new Vector(0, 30);
                         window.MouseMove(start);

@@ -29,7 +29,7 @@ namespace MajMusic.Core.Abstractions
         void SetOnlineEnabled(bool enabled);
 
         /// <summary>Searches the persisted local metadata index.</summary>
-        /// <param name="query">The optional literal keyword.</param>
+        /// <param name="query">The optional keyword or field expression.</param>
         /// <param name="cancellationToken">Cancels the query.</param>
         /// <returns>The matching entries.</returns>
         Task<IReadOnlyList<MusicTrack>> SearchAsync(string? query, CancellationToken cancellationToken = default);

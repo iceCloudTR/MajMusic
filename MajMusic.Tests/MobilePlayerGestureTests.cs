@@ -11,6 +11,7 @@ using MajMusic.Core.Playback;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Views;
 using MajMusic.Presentation.Theme;
+using TKCode.Arc.Motion;
 using ArcSheet = TKCode.Arc.Mobile.Sheet;
 using ArcSlider = TKCode.Arc.Slider;
 
@@ -30,7 +31,7 @@ namespace MajMusic.Tests
         /// <returns>A task representing the real mobile pointer regressions.</returns>
         private static async Task RunHeadlessAsync()
         {
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestApplication));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessFullMotionTestApplication));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await session.Dispatch<bool>(async () =>
             {
@@ -50,14 +51,16 @@ namespace MajMusic.Tests
                 await model.HomeUpdate.WaitAsync(timeout.Token);
                 var mobile = new MobileMusicView { DataContext = model };
                 var window = new Window { Content = mobile, Width = 390, Height = 844 };
+                ArcMotion.SetLevel(window, ArcMotionLevel.Off);
                 try
                 {
                     window.Show();
                     Layout(window);
                     var player = mobile.FindControl<Border>("MobileMiniPlayer")!;
+                    var grabber = mobile.FindControl<Border>("MobilePlayerGrabber")!;
                     var sheet = mobile.FindControl<ArcSheet>("MobileTrackSheet")!;
                     Swipe(window, PlayerPoint(player, window), new Vector(0, -90));
-                    TestAssert.True(!sheet.IsOpen && model.PlaybackTrack is null,
+                    TestAssert.True(!sheet.IsOpen && model.PlaybackTrack is null && (!grabber.IsEffectivelyVisible || grabber.Opacity == 0),
                         "An empty player's upward swipe cannot open an unrelated browsing selection.");
 
                     var playing = model.Tracks[0];
@@ -66,12 +69,18 @@ namespace MajMusic.Tests
                     await model.PlaySelectedAsync().WaitAsync(timeout.Token);
                     await WaitAsync(() => model.PlaybackTrack?.Id == playing.Id, timeout.Token);
                     model.SelectedTrack = selected;
-                    Swipe(window, PlayerPoint(player, window), new Vector(0, -90));
+                    Layout(window);
+                    CheckSingleGrabber(window, mobile, grabber, player);
+                    await CheckPlayerPullAsync(window, mobile, player, (InterruptibleSongSheet)sheet, timeout.Token);
+                    model.SelectedTrack = selected;
+                    Swipe(window, CenterInWindow(grabber, window), new Vector(0, -90));
                     await WaitAsync(() => sheet.IsOpen, timeout.Token);
+                    Layout(window);
+                    CheckSingleGrabber(window, mobile, grabber, player);
                     TestAssert.True(model.SelectedTrack?.Id == playing.Id && playback.Queue.Current?.Id == playing.Id
                         && model.IsPlaying && playback.Queue.Tracks.Count == 120,
                         "The player gesture must inspect actual playing A even when browsing selected B, while retaining the loaded queue and transport.");
-                    await ValidateSheetDetentsAsync(window, (InterruptibleSongSheet)sheet, model, playback, timeout.Token);
+                    await ValidateSheetDetentsAsync(window, mobile, (InterruptibleSongSheet)sheet, model, playback, timeout.Token);
                     sheet.IsOpen = false;
                     await ((InterruptibleSongSheet)sheet).SheetUpdate.WaitAsync(timeout.Token);
                     Layout(window);
@@ -96,10 +105,11 @@ namespace MajMusic.Tests
                     Layout(window);
                     TestAssert.True(((InterruptibleSongSheet)sheet).IsExpanded && model.IsSongDetailsExpanded,
                         "A single pull from the player into the upper half must reach expanded details.");
-                    var footerTop = player.TranslatePoint(default, window)!.Value.Y;
+                    var footerTop = mobile.FindControl<Control>("MobilePlayerSlot")!.TranslatePoint(default, window)!.Value.Y;
                     var sheetBottom = sheet.TranslatePoint(new Point(0, sheet.Bounds.Height), window)!.Value.Y;
-                    TestAssert.True(sheetBottom <= footerTop + 1 && player.IsEffectivelyVisible,
-                        "Expanded details must end above the persistent transport.");
+                    var playButton = mobile.FindControl<Control>("MobilePlayPauseButton")!;
+                    TestAssert.True(sheetBottom <= footerTop + 1 && playButton.IsEffectivelyVisible && CenterInWindow(playButton, window).Y > sheetBottom,
+                        "The expanded content must stop above the transport controls inside the shared card.");
                     sheet.IsOpen = false;
                     await ((InterruptibleSongSheet)sheet).SheetUpdate.WaitAsync(timeout.Token);
                     Layout(window);
@@ -130,6 +140,24 @@ namespace MajMusic.Tests
                     await WaitAsync(() => backend.SeekCount > before, timeout.Token);
                     TestAssert.True(!sheet.IsOpen && model.PlaybackTrack?.Id == playing.Id,
                         "A horizontal touch on the existing timeline must still seek the playing song instead of opening details.");
+
+                    Swipe(window, PlayerPoint(player, window), default);
+                    await ((InterruptibleSongSheet)sheet).SheetUpdate.WaitAsync(timeout.Token);
+                    foreach (var controlName in new[] { "MobileNextButton", "MobilePreviousButton" })
+                    {
+                        var control = mobile.FindControl<Control>(controlName)!;
+                        Swipe(window, control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value, default);
+                        await model.TransportUpdate.WaitAsync(timeout.Token);
+                        Layout(window);
+                        var switchedAway = controlName == "MobileNextButton";
+                        var slot = mobile.FindControl<Control>("MobilePlayerSlot")!;
+                        TestAssert.True(sheet.IsOpen && model.SelectedTrack?.Id == playing.Id
+                            && model.TransportTrack?.Id == (switchedAway ? selected.Id : playing.Id)
+                            && mobile.FindControl<Control>("MobileSongIdentity")!.IsEffectivelyVisible == switchedAway
+                            && (player.Bounds.Height > slot.Bounds.Height + 1) != switchedAway,
+                            "Skipping away from or back to the inspected song updates both cards without closing the drawer.");
+                    }
+                    await ValidateScaledDrawerAsync(window, mobile, model, timeout.Token);
                 }
                 finally
                 {
@@ -140,62 +168,302 @@ namespace MajMusic.Tests
             }, timeout.Token);
         }
 
+        /// <summary>Checks that fractional glass travel cannot feed the next layout pass via the footer's measured height.</summary>
+        private static async Task ValidateScaledDrawerAsync(Window window, MobileMusicView mobile, MainViewModel model, CancellationToken token)
+        {
+            var sheet = mobile.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!;
+            var glass = mobile.FindControl<Border>("MobileMiniPlayer")!;
+            var slot = mobile.FindControl<Control>("MobilePlayerSlot")!;
+            var handle = sheet.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "PART_Handle");
+            foreach (var scale in new[] { 1.25, 1.5 })
+            {
+                sheet.IsOpen = false;
+                window.SetRenderScaling(scale);
+                window.Width = 421.6;
+                window.Height = 759.2;
+                Layout(window);
+                TestAssert.Equal(scale, window.RenderScaling, "Use the platform's fractional pixel grid.");
+                var restingHeight = slot.Bounds.Height;
+                var contactPoint = PlayerPoint(glass, window);
+                using (var finger = window.TouchBegin(contactPoint, RawInputModifiers.None))
+                {
+                    foreach (var dy in new[] { 8.2, 9.7, 11.15, 47.35 })
+                    {
+                        window.TouchMove(finger, contactPoint - new Vector(0, dy), RawInputModifiers.None);
+                        Layout(window);
+                        TestAssert.True(sheet.TransitionProgress is > 0 and < 1 && Math.Abs(slot.Bounds.Height - restingHeight) < .01,
+                            $"A partial glass reveal must leave the measured footer unchanged: {scale}x, pull {dy:F2}, slot {restingHeight:F3} -> {slot.Bounds.Height:F3}.");
+                    }
+                    window.TouchEnd(finger, contactPoint - new Vector(0, 47.35), RawInputModifiers.None);
+                }
+                await sheet.SheetUpdate.WaitAsync(token);
+                Layout(window);
+                TestAssert.True(sheet.IsOpen && !sheet.IsExpanded, "Release a short fractional drag at the compact detent.");
+                Swipe(window, CenterInWindow(handle, window), new Vector(0, -sheet.PanelOffset * .55));
+                await sheet.SheetUpdate.WaitAsync(token);
+                window.Height += 1 / scale;
+                Layout(window);
+                TestAssert.True(sheet.IsExpanded && sheet.PanelOffset < 1, "Resizing a full drawer by one physical pixel must keep it open.");
+                Swipe(window, CenterInWindow(handle, window), new Vector(0, 156.35));
+                await sheet.SheetUpdate.WaitAsync(token);
+                Layout(window);
+                foreach (var button in new[] { "MobileNextButton", "MobilePreviousButton" })
+                {
+                    var previous = model.TransportTrack?.Id;
+                    Swipe(window, CenterInWindow(mobile.FindControl<Control>(button)!, window), default);
+                    await model.TransportUpdate.WaitAsync(token);
+                    Layout(window);
+                    TestAssert.True(sheet.IsOpen && !sheet.IsExpanded && model.TransportTrack?.Id != previous,
+                        "A transport song change must leave compact details at their original detent.");
+                }
+            }
+        }
+
+        /// <summary>Checks the glass bounds during direct manipulation, cancellation and animated tap-to-open.</summary>
+        /// <param name="window">The touch input and layout root.</param>
+        /// <param name="mobile">The shared player and sheet layout.</param>
+        /// <param name="player">The original glass surface.</param>
+        /// <param name="sheet">The drawer that drives the glass animation.</param>
+        /// <param name="token">The fixture timeout.</param>
+        /// <returns>A task that completes after the drawer closes again.</returns>
+        private static async Task CheckPlayerPullAsync(Window window, MobileMusicView mobile, Border player, InterruptibleSongSheet sheet, CancellationToken token)
+        {
+            Layout(window);
+            var bottom = player.TranslatePoint(new Point(0, player.Bounds.Height), window)!.Value.Y;
+            var closedHeight = player.Bounds.Height;
+            var grip = mobile.FindControl<Border>("MobilePlayerGrabber")!;
+            var start = CenterInWindow(grip, window);
+            using (var finger = window.TouchBegin(start, RawInputModifiers.None))
+            {
+                window.TouchMove(finger, start + new Vector(0, -12), RawInputModifiers.None);
+                window.TouchMove(finger, start + new Vector(0, -30), RawInputModifiers.None);
+                Layout(window);
+                var firstHeight = player.Bounds.Height;
+                CheckSingleGrabber(window, mobile, grip, player);
+                window.TouchMove(finger, start + new Vector(0, -52), RawInputModifiers.None);
+                Layout(window);
+                CheckSingleGrabber(window, mobile, grip, player);
+                TestAssert.True(sheet.TransitionProgress is > 0 and < 1 && firstHeight > closedHeight + 3
+                    && player.Bounds.Height > firstHeight + 3 && Math.Abs(player.TranslatePoint(new Point(0, player.Bounds.Height), window)!.Value.Y - bottom) <= 1,
+                    $"The visible glass must grow with the finger while its bottom stays anchored: {closedHeight}, {firstHeight}, {player.Bounds.Height}.");
+            }
+
+            await sheet.SheetUpdate.WaitAsync(token);
+            Layout(window);
+            TestAssert.True(!sheet.IsOpen && Math.Abs(player.Bounds.Height - closedHeight) <= 1
+                && Math.Abs(player.TranslatePoint(new Point(0, player.Bounds.Height), window)!.Value.Y - bottom) <= 1,
+                "Cancelling a partial player pull restores the original card without leaving a separate song sheet.");
+
+            ArcMotion.SetLevel(sheet, ArcMotionLevel.Full);
+            var sizes = new List<double>();
+            void RecordHeight(object? sender, SizeChangedEventArgs e) => sizes.Add(e.NewSize.Height);
+            player.SizeChanged += RecordHeight;
+            try
+            {
+                Swipe(window, PlayerPoint(player, window), default);
+                while (!sheet.SheetUpdate.IsCompleted)
+                {
+                    await Task.Delay(10, token);
+                    Layout(window);
+                }
+                Layout(window);
+                var openHeight = player.Bounds.Height;
+                TestAssert.True(sheet.IsOpen && sizes.Any(height => height > closedHeight + 1 && height < openHeight - 1)
+                    && Math.Abs(player.TranslatePoint(new Point(0, player.Bounds.Height), window)!.Value.Y - bottom) <= 1,
+                    $"Tapping the player must animate the glass from {closedHeight} through intermediate sizes to {openHeight} while anchored at {bottom}. "
+                    + $"Observed heights [{string.Join(", ", sizes)}], open {sheet.IsOpen}, motion {ArcMotion.GetEffectiveLevel(sheet)}.");
+            }
+            finally
+            {
+                player.SizeChanged -= RecordHeight;
+                ArcMotion.SetLevel(sheet, ArcMotionLevel.Off);
+                sheet.IsOpen = false;
+                Layout(window);
+            }
+        }
+
         /// <summary>Exercises real half-to-full handle dragging and cancellation at both resting points without changing playback.</summary>
         /// <param name="window">The headless native input owner.</param>
+        /// <param name="mobile">The player and card sharing the drawer's lower edge.</param>
         /// <param name="sheet">The actual production details sheet.</param>
         /// <param name="model">The inspected-song presentation owner.</param>
         /// <param name="playback">The existing playing queue.</param>
         /// <param name="token">Cancels a missing gesture settlement.</param>
         /// <returns>A task representing direct tracking, expansion and cancellation.</returns>
-        private static async Task ValidateSheetDetentsAsync(Window window, InterruptibleSongSheet sheet, MainViewModel model,
+        private static async Task ValidateSheetDetentsAsync(Window window, MobileMusicView mobile, InterruptibleSongSheet sheet, MainViewModel model,
             PlaybackService playback, CancellationToken token)
         {
             await sheet.SheetUpdate.WaitAsync(token);
             Layout(window);
             var track = playback.Snapshot.Track!.Id;
             var handle = sheet.GetVisualDescendants().OfType<Control>().Single(control => control.Name == "PART_Handle");
+            var player = mobile.FindControl<Control>("MobileMiniPlayer")!;
+            var slot = mobile.FindControl<Control>("MobilePlayerSlot")!;
+            var details = mobile.FindControl<Control>("MobileSongDetails")!;
+            var face = sheet.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Surface");
+            var compactBounds = new Rect(player.TranslatePoint(default, window)!.Value, player.Bounds.Size);
+            void CheckJoinedGlass()
+            {
+                var glassTop = player.TranslatePoint(default, window)!.Value.Y;
+                var handleTop = handle.TranslatePoint(default, window)!.Value.Y;
+                var glassBottom = glassTop + player.Bounds.Height;
+                TestAssert.True(Math.Abs(glassTop - handleTop) <= 2 && Math.Abs(glassBottom - compactBounds.Bottom) <= 1 && face.Opacity == 0,
+                    $"One glass must run from the grabber to the fixed player bottom at expansion {sheet.ExpansionProgress:F2}: glass {glassTop:F1}..{glassBottom:F1}, handle {handleTop:F1}, bottom {compactBounds.Bottom:F1}, sheet face {face.Opacity:F2}.");
+            }
             var compactOffset = sheet.PanelOffset;
             TestAssert.True(sheet.IsOpen && !sheet.IsExpanded && compactOffset > 100,
                 "A player pull must begin at the compact song-details resting point.");
-            var start = handle.TranslatePoint(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2), window)!.Value;
-            using (var cancelled = window.TouchBegin(start, RawInputModifiers.None))
-            {
-                window.TouchMove(cancelled, start + new Vector(0, -20), RawInputModifiers.None);
-                window.TouchMove(cancelled, start + new Vector(0, -70), RawInputModifiers.None);
-                Layout(window);
-                TestAssert.True(sheet.PanelOffset < compactOffset - 20 && sheet.PanelOffset > 0,
-                    "A held upward handle movement must directly expose more content before committing a detent.");
-            }
+            ArcMotion.SetLevel(sheet, ArcMotionLevel.Full);
+            CheckJoinedGlass();
+            await TraceHandleReversalAsync(window, handle, details, -compactOffset, CheckJoinedGlass, token);
             Layout(window);
             await sheet.SheetUpdate.WaitAsync(token);
             TestAssert.True(sheet.IsOpen && !sheet.IsExpanded && Math.Abs(sheet.PanelOffset - compactOffset) < 2,
                 "Cancelling an upward contact must restore the compact card without expanding or dismissing it.");
 
-            start = handle.TranslatePoint(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2), window)!.Value;
-            Swipe(window, start, new Vector(0, -90));
+            var rest = CenterInWindow(handle, window);
+            using (var contact = window.TouchBegin(rest, RawInputModifiers.None))
+            {
+                window.TouchMove(contact, rest + new Vector(0, -20), RawInputModifiers.None);
+                window.TouchMove(contact, rest + new Vector(0, -100), RawInputModifiers.None);
+                window.TouchMove(contact, rest, RawInputModifiers.None);
+                window.TouchEnd(contact, rest, RawInputModifiers.None);
+            }
+            await sheet.SheetUpdate.WaitAsync(token);
+            Layout(window);
+            TestAssert.True(sheet.IsOpen && !sheet.IsExpanded && Math.Abs(sheet.PanelOffset - compactOffset) < 2,
+                "Releasing back at the compact starting point must stay there, even after a quick final reversal.");
+
+            var summary = mobile.FindControl<Control>("MobileJoinedSourceAudio")!;
+            Swipe(window, CenterInWindow(summary, window), new Vector(0, -90));
             await sheet.SheetUpdate.WaitAsync(token);
             Layout(window);
             TestAssert.True(sheet.IsOpen && sheet.IsExpanded && model.IsSongDetailsExpanded && sheet.PanelOffset < 1,
-                "A committed upward handle gesture must move the existing details pane to its full resting point.");
-            start = handle.TranslatePoint(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2), window)!.Value;
-            using (var cancelled = window.TouchBegin(start, RawInputModifiers.None))
-            {
-                window.TouchMove(cancelled, start + new Vector(0, 15), RawInputModifiers.None);
-                window.TouchMove(cancelled, start + new Vector(0, 65), RawInputModifiers.None);
-                Layout(window);
-                TestAssert.True(sheet.PanelOffset > 20, "A held downward movement must track from the full resting point.");
-            }
+                "An upward drag on the compact song information must expand the same drawer without aiming for the grabber.");
+            CheckJoinedGlass();
+            await TraceHandleReversalAsync(window, handle, details, compactOffset, CheckJoinedGlass, token);
             Layout(window);
             await sheet.SheetUpdate.WaitAsync(token);
             TestAssert.True(sheet.IsOpen && sheet.IsExpanded && sheet.PanelOffset < 1,
                 "Cancelling a downward contact must restore full height instead of retaining the gesture's transient displacement.");
-            model.CloseExpandedSongDetailsCommand.Execute(null);
+            Swipe(window, CenterInWindow(handle, window), new Vector(0, compactOffset * .7));
             await sheet.SheetUpdate.WaitAsync(token);
             Layout(window);
             TestAssert.True(sheet.IsOpen && !sheet.IsExpanded && Math.Abs(sheet.PanelOffset - compactOffset) < 2
                 && playback.Snapshot.Track?.Id == track && playback.Queue.Current?.Id == track && model.IsPlaying,
                 "Returning to compact details must preserve the original loaded track, queue and playing state.");
+            var restored = new Rect(player.TranslatePoint(default, window)!.Value, player.Bounds.Size);
+            CheckJoinedGlass();
+            TestAssert.True(Math.Abs(restored.Top - compactBounds.Top) <= 1 && Math.Abs(restored.Bottom - compactBounds.Bottom) <= 1
+                && restored.Height > slot.Bounds.Height + 40 && !details.IsEffectivelyVisible,
+                $"Folding back must restore the original joined glass and fully hide expanded content. Before {compactBounds}, after {restored}.");
+            using var frame = HeadlessFrames.Capture(window);
+            // The previous footer top cuts across empty glass near its left edge. A second rounded card leaves a seam here.
+            var seam = slot.TranslatePoint(new Point(6, 0), window)!.Value * window.RenderScaling;
+            var above = frame.GetPixel((int)seam.X, (int)seam.Y - 6);
+            var below = frame.GetPixel((int)seam.X, (int)seam.Y + 6);
+            TestAssert.True(Math.Abs(above.Red - below.Red) <= 3 && Math.Abs(above.Green - below.Green) <= 3
+                && Math.Abs(above.Blue - below.Blue) <= 3,
+                $"The restored player must paint one continuous surface across its previous top edge: {above} above, {below} below.");
+            ArcMotion.SetLevel(sheet, ArcMotionLevel.Off);
+            await CheckContinuousTravelAsync(window, mobile, sheet, model, token);
         }
+
+        /// <summary>Follows the same painted mark from compact to full and back through compact to closed in a single downward contact.</summary>
+        private static async Task CheckContinuousTravelAsync(Window window, MobileMusicView mobile, InterruptibleSongSheet sheet, MainViewModel model, CancellationToken token)
+        {
+            var grip = mobile.FindControl<Border>("MobilePlayerGrabber")!;
+            var player = mobile.FindControl<Control>("MobileMiniPlayer")!;
+            var slot = mobile.FindControl<Control>("MobilePlayerSlot")!;
+            var compact = CenterInWindow(grip, window);
+            var travel = sheet.PanelOffset;
+            Swipe(window, compact, new Vector(0, -travel));
+            await sheet.SheetUpdate.WaitAsync(token);
+            Layout(window);
+            TestAssert.True(sheet.IsExpanded && sheet.IsOpen, "One pull on the compact handle must reach full details.");
+            CheckSingleGrabber(window, mobile, grip, player);
+
+            var top = CenterInWindow(grip, window);
+            using (var contact = window.TouchBegin(top, RawInputModifiers.None))
+            {
+                void Move(double y)
+                {
+                    window.TouchMove(contact, new Point(top.X, y), RawInputModifiers.None);
+                    Layout(window);
+                    CheckSingleGrabber(window, mobile, grip, player);
+                }
+
+                Move(top.Y + 12);
+                Move(compact.Y);
+                // The player's resting edge is settled once its extra chart rows have folded away.
+                var closed = slot.TranslatePoint(default, window)!.Value.Y + 8 + grip.Bounds.Height / 2;
+                var lower = compact.Y + (closed - compact.Y) * .6;
+                Move(lower);
+                var lowerMark = CenterInWindow(grip, window).Y;
+                TestAssert.True(sheet.ExpansionProgress == 0 && sheet.TransitionProgress is > 0 and < .9 && lowerMark > compact.Y + 15,
+                    $"The finger must travel past compact without releasing: compact {compact.Y:F1}, mark {lowerMark:F1}, progress {sheet.TransitionProgress:F2}.");
+                Move((top.Y + compact.Y) / 2);
+                TestAssert.True(sheet.ExpansionProgress is > .25 and < .8,
+                    "Reversing past compact within the same contact must reveal full details again.");
+                Move(lower);
+                TestAssert.True(Math.Abs(CenterInWindow(grip, window).Y - lowerMark) <= 1,
+                    "Returning to a previous drag position must restore the same grip position.");
+                Move(closed + 25);
+                window.TouchEnd(contact, new Point(top.X, closed + 25), RawInputModifiers.None);
+            }
+            await sheet.SheetUpdate.WaitAsync(token);
+            Layout(window);
+            TestAssert.True(!sheet.IsOpen && !model.IsSongDetailsExpanded && sheet.VisiblePanelHeight <= 1,
+                "Releasing a full-to-closed drag must close the drawer with one contact.");
+            CheckSingleGrabber(window, mobile, grip, player);
+        }
+
+        private static void CheckSingleGrabber(Window window, MobileMusicView mobile, Border grip, Control card)
+        {
+            var marks = mobile.GetVisualDescendants().OfType<Border>().Where(item => item.Classes.Contains("songGrabber")).ToArray();
+            var point = grip.TranslatePoint(default, window)!.Value;
+            var cardTop = card.TranslatePoint(default, window)!.Value.Y;
+            TestAssert.True(marks.Length == 1 && ReferenceEquals(marks[0], grip) && grip.IsEffectivelyVisible && grip.Opacity == 1
+                && grip.Bounds is { Width: > 0, Height: > 0 } && Math.Abs(point.Y - cardTop - 8) <= 1
+                && Math.Abs(CenterInWindow(grip, window).X - CenterInWindow(card, window).X) <= 1,
+                $"The single handle stays centered at a constant inset throughout the drag: count {marks.Length}, mark {point.Y:F1}, card {cardTop:F1}.");
+        }
+
+        /// <summary>Holds one finger on the grabber, reverses direction, then cancels from the middle of travel.</summary>
+        private static async Task TraceHandleReversalAsync(Window window, Control handle, Control details, double travel, Action checkGlass, CancellationToken token)
+        {
+            var start = CenterInWindow(handle, window);
+            using var finger = window.TouchBegin(start, RawInputModifiers.None);
+            (double HandleY, double Opacity) Move(double fraction)
+            {
+                window.TouchMove(finger, start + new Vector(0, travel * fraction), RawInputModifiers.None);
+                Layout(window);
+                checkGlass();
+                var opacity = details.IsEffectivelyVisible
+                    ? details.GetSelfAndVisualAncestors().Aggregate(1d, (value, ancestor) => value * ancestor.Opacity)
+                    : 0;
+                return (CenterInWindow(handle, window).Y, opacity);
+            }
+
+            Move(.02);
+            var first = Move(.3);
+            var second = Move(.65);
+            TestAssert.True(Math.Abs((second.HandleY - first.HandleY) - travel * .35) <= 3,
+                $"The grabber must follow the finger in screen coordinates, including changes to footer height: {first.HandleY} to {second.HandleY}, travel {travel * .35}.");
+            TestAssert.True(first.Opacity is > 0 and < 1 && second.Opacity is > 0 and < 1
+                && (travel < 0 ? second.Opacity > first.Opacity : second.Opacity < first.Opacity),
+                $"Expanded detail opacity must follow both directions throughout a single drag: {first.Opacity}, {second.Opacity}, travel {travel}.");
+            await Task.Delay(80, token);
+            Layout(window);
+            TestAssert.True(Math.Abs(CenterInWindow(handle, window).Y - second.HandleY) <= 1,
+                "Holding the finger still cannot start a settle or jump the panel to a detent.");
+            var back = Move(.3);
+            TestAssert.True(Math.Abs(back.HandleY - first.HandleY) <= 1 && Math.Abs(back.Opacity - first.Opacity) <= .015,
+                $"Reversing to the same position must restore the same painted frame: {first} versus {back}.");
+        }
+
+        private static Point CenterInWindow(Control control, Window window) =>
+            control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
 
         /// <summary>Locates the noninteractive information area inside the persistent player.</summary>
         /// <param name="player">The bottom player panel.</param>

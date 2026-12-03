@@ -13,45 +13,57 @@ namespace MajMusic.Infrastructure.Application
         public async Task<EndpointConfiguration> SaveEndpointAsync(EndpointConfiguration endpoint, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(endpoint);
+            var settings = await SaveEndpointEditAsync(endpoint, null, select: false, cancellationToken).ConfigureAwait(false);
+            return settings.Endpoints.Single(item => item.Id == endpoint.Id);
+        }
+
+        /// <inheritdoc />
+        public Task<AppSettings> SaveEndpointSelectionAsync(string? activeId, EndpointConfiguration? edit, CancellationToken cancellationToken = default) =>
+            SaveEndpointEditAsync(edit, activeId, select: true, cancellationToken);
+
+        private async Task<AppSettings> SaveEndpointEditAsync(EndpointConfiguration? edit, string? activeId, bool select, CancellationToken cancellationToken)
+        {
             await _settingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 AppSettings candidate;
                 lock (_stateGate)
                 {
-                    ObjectDisposedException.ThrowIf(_disposed, this);
-                    if (!_settingsLoaded)
+                    EnsureEndpointPreferencesLoaded();
+                    var endpoints = _settings.Endpoints;
+                    if (edit is not null)
                     {
-                        throw new InvalidOperationException("Load preferences before editing endpoints.");
+                        var previous = endpoints.FirstOrDefault(item => item.Id == edit.Id);
+                        var updated = previous is null ? edit with
+                        {
+                            Accounts = Array.Empty<SavedEndpointAccount>(), SelectedAccountId = null, ServerId = null
+                        } : previous with
+                        {
+                            Name = edit.Name, BaseUri = edit.BaseUri,
+                            ServerId = previous.BaseUri == edit.BaseUri ? previous.ServerId : null
+                        };
+                        endpoints = previous is null ? endpoints.Append(updated).ToArray()
+                            : endpoints.Select(item => item.Id == updated.Id ? updated : item).ToArray();
                     }
-
-                    var previous = _settings.Endpoints.FirstOrDefault(item => item.Id == endpoint.Id);
-                    var updated = previous is null ? endpoint with
-                    {
-                        Accounts = Array.Empty<SavedEndpointAccount>(),
-                        SelectedAccountId = null,
-                        ServerId = null
-                    } : previous with
-                    {
-                        Name = endpoint.Name,
-                        BaseUri = endpoint.BaseUri,
-                        ServerId = previous.BaseUri == endpoint.BaseUri ? previous.ServerId : null
-                    };
                     candidate = _settings with
                     {
-                        Endpoints = previous is null ? _settings.Endpoints.Append(updated).ToArray()
-                            : _settings.Endpoints.Select(item => item.Id == updated.Id ? updated : item).ToArray(),
-                        ActiveEndpointId = _settings.ActiveEndpointId ?? updated.Id
+                        Endpoints = endpoints,
+                        ActiveEndpointId = select ? activeId : _settings.ActiveEndpointId ?? edit?.Id
                     };
                 }
-
-                JsonSettingsStore.Validate(candidate);
                 candidate = NormalizeAccountAddressChanges(candidate);
-                await RemoveUnusedCredentialsAsync(candidate, cancellationToken).ConfigureAwait(false);
-                await PersistSettingsAsync(candidate, null, cancellationToken).ConfigureAwait(false);
+                JsonSettingsStore.Validate(candidate);
+                if (edit is null)
+                {
+                    await PersistSettingsAsync(candidate, null, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await PersistCredentialSettingsAsync(candidate, edit.Id, cancellationToken).ConfigureAwait(false);
+                }
                 lock (_stateGate)
                 {
-                    return _settings.Endpoints.Single(item => item.Id == endpoint.Id);
+                    return _settings;
                 }
             }
             finally
@@ -70,7 +82,12 @@ namespace MajMusic.Infrastructure.Application
                 AppSettings candidate;
                 lock (_stateGate)
                 {
-                    ObjectDisposedException.ThrowIf(_disposed, this);
+                    EnsureEndpointPreferencesLoaded();
+                    if (!_settings.Endpoints.Any(endpoint => endpoint.Id == endpointId))
+                    {
+                        return;
+                    }
+
                     var remaining = _settings.Endpoints.Where(item => item.Id != endpointId).ToArray();
                     candidate = _settings with
                     {
@@ -79,12 +96,21 @@ namespace MajMusic.Infrastructure.Application
                     };
                 }
 
-                await RemoveUnusedCredentialsAsync(candidate, cancellationToken).ConfigureAwait(false);
-                await PersistSettingsAsync(candidate, null, cancellationToken).ConfigureAwait(false);
+                await PersistCredentialSettingsAsync(candidate, endpointId, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
                 _settingsGate.Release();
+            }
+        }
+
+        /// <summary>Requires a loaded settings snapshot before an endpoint edit can replace the file.</summary>
+        private void EnsureEndpointPreferencesLoaded()
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_settingsLoaded)
+            {
+                throw new InvalidOperationException("Load preferences before editing endpoints.");
             }
         }
     }

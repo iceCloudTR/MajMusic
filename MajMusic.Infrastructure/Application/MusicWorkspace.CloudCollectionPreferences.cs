@@ -17,22 +17,24 @@ namespace MajMusic.Infrastructure.Application
             try
             {
                 var current = ReadAccountEndpoint(endpoint);
-                if (!current.Accounts.Any(account => account.Id == accountId))
+                var account = current.Accounts.FirstOrDefault(item => item.Id == accountId)
+                    ?? throw new InvalidOperationException("所选账号已移除。");
+                if (account.UseCloudCollections == enabled)
                 {
-                    throw new InvalidOperationException("所选账号已移除。");
+                    return current;
                 }
 
-                if (current.Accounts.First(account => account.Id == accountId).UseCloudCollections != enabled)
+                var updated = current with { Accounts = [account with { UseCloudCollections = enabled }] };
+                var settings = WithAccountEndpoint(updated);
+                if (enabled)
                 {
-                    InvalidateCloudCollectionSync(endpoint.Id, accountId);
+                    await PersistSettingsAsync(settings, null, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await RevokeCloudCollectionUsageAsync(settings, current.Id, accountId, cancellationToken).ConfigureAwait(false);
                 }
 
-                var updated = current with
-                {
-                    Accounts = current.Accounts.Select(account => account.Id == accountId
-                        ? account with { UseCloudCollections = enabled } : account).ToArray()
-                };
-                await PersistAccountEndpointAsync(updated, cancellationToken).ConfigureAwait(false);
                 return updated;
             }
             finally

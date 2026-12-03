@@ -1,0 +1,287 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+        xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+        xmlns:theme="using:MajMusic.Presentation.Theme">
+    <!-- Arc Mobile's Page paints the safe area as well as the viewport. -->
+    <Style Selector="arcm|Page#MobilePage">
+        <Setter Property="Background" Value="{DynamicResource MusicCanvasBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+    </Style>
+    <Style Selector="arcm|Navbar.pageHeader">
+        <Setter Property="Background" Value="{DynamicResource MusicCanvasBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+    </Style>
+    <Style Selector="arcm|Navbar.pageHeader /template/ arc|ArcContentSwap#PART_Title,
+                     arcm|Navbar.pageHeader /template/ arc|ArcContentSwap#PART_LargeTitle">
+        <Setter Property="Mode" Value="Crossfade" />
+    </Style>
+
+    <!-- Both tracks retain Arc's single moving indicator and its original hit targets. -->
+    <Style Selector="arcm|Segmented#MobileHomeModes">
+        <Setter Property="Height" Value="52" />
+        <Setter Property="Padding" Value="2.75" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border x:Name="MobileModeTrack" CornerRadius="17" Background="{DynamicResource MusicWellBrush}"
+                        BorderBrush="Transparent" BorderThickness="{x:Static theme:MusicGeometry.OutlineThickness}"
+                        Padding="{TemplateBinding Padding}">
+                    <Panel>
+                        <arc:GlidingIndicator Name="PART_Glider" Fill="{DynamicResource MusicSelectionFace}" Stroke="{DynamicResource MusicRimLeading}"
+                                              StrokeThickness="1" CornerRadius="14" />
+                        <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                    </Panel>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="arcm|SegmentedItem">
+        <Setter Property="MinHeight" Value="44" />
+    </Style>
+    <Style Selector="arcm|Tabbar#MobileNavigationBar">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Margin="12,0,12,2" CornerRadius="0" Background="Transparent"
+                        BorderThickness="0">
+                    <Panel>
+                        <arc:GlidingIndicator Name="PART_Glider" Fill="{DynamicResource MusicSelectionFace}" Stroke="{DynamicResource MusicRimLeading}"
+                                              StrokeThickness="1" CornerRadius="14" />
+                        <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                    </Panel>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="arcm|TabbarItem">
+        <Setter Property="arc:ArcMotion.Level" Value="Reduced" />
+    </Style>
+    <Style Selector="arcm|TabbarItem, arcm|SegmentedItem">
+        <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
+    </Style>
+    <Style Selector="arcm|TabbarItem:selected, arcm|SegmentedItem:selected">
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style Selector="arcm|Page#MobilePage /template/ ContentPresenter#PART_Footer">
+        <Setter Property="ClipToBounds" Value="False" />
+    </Style>
+    <Style Selector="Border.songGrabber">
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="CornerRadius" Value="2.5" />
+        <Setter Property="Background" Value="{DynamicResource MusicMutedBrush}" />
+        <Setter Property="Width" Value="{arcm:SheetTokenResource GrabberWidth}" />
+        <Setter Property="Height" Value="{arcm:SheetTokenResource GrabberHeight}" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector=":is(arcm|Sheet)#MobileTrackSheet">
+        <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicHairlineBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+        <Setter Property="CornerRadius" Value="20" />
+        <Setter Property="Template">
+            <ControlTemplate TargetType="theme:InterruptibleSongSheet">
+                <Grid>
+                    <Border Name="PART_Scrim" Background="{arcm:SheetTokenResource ScrimColor}" Opacity="0" />
+                    <Border Margin="{TemplateBinding PanelGutter}" CornerRadius="{TemplateBinding CornerRadius}" ClipToBounds="True">
+                        <Border Name="PART_Panel" VerticalAlignment="Bottom" ClipToBounds="True" IsVisible="False"
+                                Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
+                            <Grid>
+                                <Border Name="PART_Surface" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" IsHitTestVisible="False" />
+                                <DockPanel Margin="{TemplateBinding BorderThickness}">
+                                    <Border Name="PART_Handle" DockPanel.Dock="Top" Background="Transparent" MinHeight="28" />
+                                    <Border Name="PART_SafeArea" DockPanel.Dock="Bottom" Height="{TemplateBinding EffectiveSafeAreaBottom}" />
+                                    <ScrollViewer Name="PART_Body" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                        <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                                          ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" />
+                                    </ScrollViewer>
+                                </DockPanel>
+                            </Grid>
+                        </Border>
+                    </Border>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector=":is(arcm|Sheet)#MobileTrackSheet.practiceFull">
+        <Setter Property="Background" Value="{DynamicResource MusicCanvasBrush}" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="SafeAreaBottom" Value="0" />
+    </Style>
+
+    <Style Selector="Border.mobilePanel">
+        <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Padding" Value="13" />
+    </Style>
+    <Style Selector="TextBlock.mobileLabel">
+        <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="ListBox.mobileList ListBoxItem">
+        <Setter Property="MinHeight" Value="56" />
+        <Setter Property="Height" Value="NaN" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Padding" Value="12,8" />
+    </Style>
+
+    <!-- Searchbar uses the TextField style key. Select paints its own trigger instead of binding Background. -->
+    <Style Selector=":is(arcm|TextField)">
+        <Setter Property="Background" Value="{DynamicResource MusicWellBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicHairlineBrush}" />
+        <Setter Property="BorderThickness" Value="{x:Static theme:MusicGeometry.OutlineThickness}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+        <Setter Property="PlaceholderForeground" Value="{DynamicResource MusicMutedBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource MusicTextBrush}" />
+    </Style>
+    <Style Selector=":is(arcm|TextField):focus">
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+    </Style>
+    <Style Selector="arc|Select">
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="BorderThickness" Value="{x:Static theme:MusicGeometry.OutlineThickness}" />
+    </Style>
+    <!-- Arc's stock trigger installs local colour tokens. Keep its popup, focus ring and announcer;
+         its public SelectedText follows the same formatter as the options, including custom sources. -->
+    <Style Selector="arc|Select.mobilePicker">
+        <Setter Property="Background" Value="{DynamicResource MusicWellBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicHairlineBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Template">
+            <ControlTemplate TargetType="arc:Select">
+                <Panel>
+                    <TextBlock Name="PART_Announcer" Width="1" Height="1" Opacity="0" IsHitTestVisible="False"
+                               HorizontalAlignment="Left" VerticalAlignment="Top" AutomationProperties.LiveSetting="Polite" />
+                    <Border Name="PART_Trigger" Cursor="Hand" Background="{TemplateBinding Background}"
+                            Padding="{arc:SelectTokenResource TriggerPadding}" CornerRadius="{TemplateBinding CornerRadius}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                        <DockPanel>
+                            <arc:ArcGlyph Name="PART_Chevron" DockPanel.Dock="Right" Data="{x:Static arc:ArcIcons.ChevronDown}"
+                                          Size="16" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MusicMutedBrush}"
+                                          RenderTransformOrigin="50%,50%" RenderTransform="rotate(0deg)" />
+                            <Panel VerticalAlignment="Center" ClipToBounds="True">
+                                <TextBlock Text="{TemplateBinding Placeholder}" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource MusicMutedBrush}"
+                                           IsVisible="{TemplateBinding SelectedText, Converter={x:Static ObjectConverters.IsNull}}" />
+                                <arc:ArcContentSwap Content="{TemplateBinding SelectedText}" Mode="Crossfade" HorizontalContentAlignment="Stretch">
+                                    <arc:ArcContentSwap.ContentTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource MusicTextBrush}" />
+                                        </DataTemplate>
+                                    </arc:ArcContentSwap.ContentTemplate>
+                                </arc:ArcContentSwap>
+                            </Panel>
+                        </DockPanel>
+                    </Border>
+                    <arc:ArcPopup Name="PART_Popup" Placement="Bottom" MarginToAnchor="4" EnterOffset="6" EnterScale="0.97"
+                                  IsExitInstant="True" IsLightDismissEnabled="True" TakesFocusFromNativeControl="False" WindowManagerAddShadowHint="False" />
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="arc|Select.mobilePicker:open /template/ Border#PART_Trigger,
+                     arc|Select.mobilePicker:focus-visible /template/ Border#PART_Trigger">
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+    </Style>
+
+    <Style Selector="arcm|Button">
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Background" Value="{DynamicResource MusicActionBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicActionInkBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="arcm|Button:tinted">
+        <Setter Property="Background" Value="{DynamicResource MusicWellBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+    </Style>
+    <Style Selector="arcm|Button:plain">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="arcm|IconButton">
+        <Setter Property="Width" Value="44" />
+        <Setter Property="Height" Value="44" />
+        <Setter Property="CornerRadius" Value="22" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+    </Style>
+    <Style Selector="arcm|IconButton.toolbarIcon">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Grid#MobileSongUtilityRow">
+        <Setter Property="Grid.Row" Value="1" />
+        <Setter Property="Grid.ColumnSpan" Value="5" />
+    </Style>
+    <Style Selector="Grid#MobileSongActions.expanded > Grid#MobileSongUtilityRow, Grid#MobileSongActions.joined > Grid#MobileSongUtilityRow">
+        <Setter Property="Grid.Row" Value="0" />
+        <Setter Property="Grid.ColumnSpan" Value="1" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="TextBlock#MobileJoinedSourceAudio, Grid#MobileSongActions.joined DockPanel#MobileExpandedMetadata, Grid#MobileSongActions.expanded DockPanel#MobileExpandedMetadata, Grid#MobileSongActions.joined > Grid#MobileSongIdentity, Grid#MobileSongActions.expanded > Grid#MobileSongIdentity">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Grid#MobileSongActions.joined > TextBlock#MobileJoinedSourceAudio">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="arcm|Button.playInspected">
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicAccentBrush}" />
+        <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style Selector="arcm|IconButton.sheetIcon">
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+    </Style>
+    <Style Selector="arcm|IconButton.sheetIcon /template/ Border#PART_Frame">
+        <Setter Property="BorderBrush" Value="{Binding $parent[Button].BorderBrush}" />
+        <Setter Property="BorderThickness" Value="{Binding $parent[Button].BorderThickness}" />
+    </Style>
+    <Style Selector="arcm|IconButton.sheetIcon /template/ arc|ArcGlyph#PART_Icon">
+        <Setter Property="Size" Value="20" />
+    </Style>
+    <Style Selector="arcm|IconButton.sheetIcon.active:not(:disabled)">
+        <Setter Property="Foreground" Value="{DynamicResource MusicAccentBrush}" />
+        <Setter Property="Background" Value="{DynamicResource MusicSelectionBrush}" />
+    </Style>
+    <Style Selector="arcm|IconButton.sheetIcon.favorite">
+        <Setter Property="ToolTip.Tip" Value="加入我喜欢" />
+        <Setter Property="AutomationProperties.Name" Value="加入我喜欢" />
+    </Style>
+    <Style Selector="arcm|IconButton.sheetIcon.favorite.active">
+        <Setter Property="ToolTip.Tip" Value="取消喜欢" />
+        <Setter Property="AutomationProperties.Name" Value="取消喜欢" />
+    </Style>
+    <Style Selector="arcm|IconButton.sheetIcon.detent">
+        <Setter Property="Icon" Value="{x:Static arc:ArcIcons.ChevronUp}" />
+        <Setter Property="ToolTip.Tip" Value="展开歌曲详情" />
+        <Setter Property="AutomationProperties.Name" Value="展开歌曲详情" />
+    </Style>
+    <Style Selector="arcm|IconButton.sheetIcon.detent.expanded">
+        <Setter Property="ToolTip.Tip" Value="收起歌曲详情" />
+        <Setter Property="AutomationProperties.Name" Value="收起歌曲详情" />
+    </Style>
+    <Style Selector="arcm|IconButton.playbackMode">
+        <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
+    </Style>
+    <Style Selector="arcm|IconButton.playbackMode.active">
+        <Setter Property="Background" Value="{DynamicResource MusicActionBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicActionInkBrush}" />
+    </Style>
+</Styles>

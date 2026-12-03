@@ -109,7 +109,17 @@ namespace MajMusic.Tests
 
                     foreach (var level in new[] { ArcMotionLevel.Reduced, ArcMotionLevel.Off })
                     {
-                        ArcMotion.SetLevel(host, level);
+                        ArcMotion.SetLevel(window, ArcMotionLevel.Full);
+                        host.ChangeVersion++;
+                        search.IsExpanded = !search.IsExpanded;
+                        clock.Advance(TimeSpan.FromMilliseconds(80), TimeSpan.FromMilliseconds(5));
+                        Pump(window);
+                        TestAssert.True(host.HasSnapshot && search.RevealProgress is > 0 and < 1,
+                            "The section and search field must both be travelling before the policy changes.");
+                        ArcMotion.SetLevel(window, level);
+                        Pump(window);
+                        TestAssert.True(!host.HasSnapshot && host.IncomingOffset == 0 && search.RevealProgress == (search.IsExpanded ? 1 : 0),
+                            "Reducing motion mid-navigation must immediately release the old frame and settle search at the latest target.");
                         host.Content = ReferenceEquals(host.Content, source) ? destination : source;
                         Pump(window);
                         TestAssert.True(host.TransitionProgress == 1 && !host.HasSnapshot && host.TransitionUpdate.IsCompleted,

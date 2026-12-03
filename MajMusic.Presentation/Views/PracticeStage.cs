@@ -2,12 +2,10 @@
 
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
-using Avalonia.VisualTree;
 
 namespace MajMusic.Presentation.Views
 {
-    /// <summary>Applies the practice transition directly to a platform surface above the app's drawing layer.</summary>
+    /// <summary>Applies the practice transition to the chart drawn inside the practice stage.</summary>
     public interface IPracticeDisc
     {
         /// <summary>Shows the centered fraction of the live chart without resizing its rendering buffer.</summary>
@@ -15,48 +13,58 @@ namespace MajMusic.Presentation.Views
         void SetAperture(double fraction);
     }
 
-    /// <summary>Identifies the playfield or one of the four native control groups around it.</summary>
+    /// <summary>Identifies the playfield or one of the overlay groups around it.</summary>
     public enum PracticeSlot
     {
         /// <summary>The square hosting the circular chart.</summary>
         Disc,
-        /// <summary>The back and practice lock actions.</summary>
+        /// <summary>The back, lock and speed actions.</summary>
         Navigation,
         /// <summary>The fullscreen and settings actions.</summary>
         Options,
-        /// <summary>The left group of note counts.</summary>
+        /// <summary>The first inline group or all six fullscreen counts.</summary>
         NotesLeft,
-        /// <summary>The right group of note counts.</summary>
-        NotesRight
+        /// <summary>The second group of counts in the inline preview.</summary>
+        NotesRight,
+        /// <summary>The fullscreen speed presets shown above the chart.</summary>
+        Speed,
+        /// <summary>The seekable waveform and density lanes.</summary>
+        Timeline,
+        /// <summary>The elapsed track time.</summary>
+        CurrentTime,
+        /// <summary>The total track duration.</summary>
+        Duration,
+        /// <summary>The playback toggle.</summary>
+        Play
     }
 
     /// <summary>Places the playfield and its controls in the inline, portrait or landscape practice view.</summary>
     internal enum PracticeLayout { Inline, Portrait, Landscape }
 
-    /// <summary>Fits a centered disc into the actual free space between the measured corner controls.</summary>
+    /// <summary>Fits the disc against the timeline while anchoring the practice controls independently.</summary>
     public sealed class PracticeStage : Panel
     {
         /// <summary>Associates a child with its place around the disc.</summary>
         public static readonly AttachedProperty<PracticeSlot> SlotProperty =
             AvaloniaProperty.RegisterAttached<PracticeStage, Control, PracticeSlot>("Slot");
 
-        /// <summary>Width reserved on each side of the centered landscape playfield.</summary>
-        internal const double TransportRail = 82;
         private const double Gap = 4;
+        private const double EdgeInset = 6;
+        private const double TimelineThickness = 68;
         private PracticeLayout _layout;
-        private bool _roundHost = true;
 
         /// <summary>Gets the child's place in the practice stage.</summary>
         /// <param name="child">The stage element to locate.</param>
         /// <returns>The element's assigned slot.</returns>
         public static PracticeSlot GetSlot(Control child) => child.GetValue(SlotProperty);
 
-        /// <summary>Assigns a child to its place in the practice stage.</summary>
+        /// <summary>Assigns a child to its place around the disc.</summary>
         /// <param name="child">The element to position.</param>
         /// <param name="value">The requested place around the playfield.</param>
         public static void SetSlot(Control child, PracticeSlot value) => child.SetValue(SlotProperty, value);
 
         /// <summary>Changes the stage arrangement without reparenting the native renderer.</summary>
+        /// <param name="layout">The responsive practice arrangement.</param>
         internal void SetLayout(PracticeLayout layout)
         {
             if (_layout != layout)
@@ -66,134 +74,102 @@ namespace MajMusic.Presentation.Views
             }
         }
 
-        /// <summary>Gets a centered circular aperture in the current native client pixels, including during rotation.</summary>
-        /// <param name="width">The measured client width.</param>
-        /// <param name="height">The measured client height.</param>
-        /// <param name="fraction">The visible fraction of the disc diameter.</param>
-        /// <returns>The pixel-aligned enclosing square.</returns>
-        public static PixelRect GetDiscClip(int width, int height, double fraction)
-        {
-            var diameter = (int)Math.Round(Math.Min(width, height) * Math.Clamp(fraction, 0, 1));
-            return new PixelRect((width - diameter) / 2, (height - diameter) / 2, diameter, diameter);
-        }
-
-        /// <summary>Reports whether this native view clips both painting and input to the circle.</summary>
-        /// <param name="host">The mounted platform renderer.</param>
-        /// <param name="round">Whether the native corners are available for app controls.</param>
-        public static void ReportNativeClip(Control host, bool round) => host.FindAncestorOfType<PracticeStage>()?.SetRoundHost(round);
-
-        /// <summary>Uses square clearance until the native surface can expose its corners to the app.</summary>
-        internal void SetRoundHost(bool round)
-        {
-            if (_roundHost != round)
-            {
-                _roundHost = round;
-                InvalidateMeasure();
-            }
-        }
-
         /// <inheritdoc />
         protected override Size MeasureOverride(Size availableSize)
         {
-            StackPanel? options = null;
-            var rightNotesHeight = 0d;
             foreach (var child in Children)
             {
                 child.Measure(availableSize);
-                if (GetSlot(child) == PracticeSlot.Options)
-                {
-                    options = child as StackPanel;
-                }
-                else if (GetSlot(child) == PracticeSlot.NotesRight)
-                {
-                    rightNotesHeight = child.DesiredSize.Height;
-                }
             }
-            if (options is not null)
-            {
-                // In a short inline pane the same two square buttons can release more space along the right edge.
-                var extent = options.DesiredSize;
-                var horizontal = options.Orientation == Orientation.Horizontal ? extent : new Size(extent.Height, extent.Width);
-                var area = new Rect(availableSize).Deflate(Gap);
-                var rotate = _layout == PracticeLayout.Inline && double.IsFinite(area.Width) && double.IsFinite(area.Height)
-                    && area.Width > area.Height && area.Height >= horizontal.Width + rightNotesHeight + Gap
-                    && Clearance(area.Center, new Rect(area.Right - horizontal.Width, area.Y, horizontal.Width, horizontal.Height)) < area.Height / 2;
-                var orientation = rotate ? Orientation.Vertical : Orientation.Horizontal;
-                if (options.Orientation != orientation)
-                {
-                    options.Orientation = orientation;
-                    options.Measure(availableSize);
-                }
-            }
-            // The parent's star cell owns the viewport. Native WebView measurements must not enlarge it.
+
+            // The parent supplies the viewport. Neither the renderer nor any overlay should enlarge it.
             return default;
         }
 
         /// <inheritdoc />
         protected override Size ArrangeOverride(Size finalSize)
         {
-            var width = finalSize.Width;
-            var height = finalSize.Height;
-            var inset = Math.Min(Gap, Math.Min(width, height) / 2);
-            var area = new Rect(finalSize).Deflate(inset);
-            Control? disc = null;
-            var navigation = default(Size);
-            var options = default(Size);
-            foreach (var child in Children)
-            {
-                switch (GetSlot(child))
-                {
-                    case PracticeSlot.Disc:
-                        disc = child;
-                        break;
-                    case PracticeSlot.Navigation:
-                        navigation = child.DesiredSize;
-                        break;
-                    case PracticeSlot.Options:
-                        options = child.DesiredSize;
-                        break;
-                }
-            }
-
-            var wide = _layout == PracticeLayout.Landscape;
+            var viewport = new Rect(finalSize);
+            var landscape = _layout == PracticeLayout.Landscape;
             var portrait = _layout == PracticeLayout.Portrait;
-            var rail = wide ? Math.Min(area.Width, Math.Max(TransportRail, Math.Max(navigation.Width, options.Width) + Gap)) : 0;
-            var field = area.Deflate(new Thickness(rail, 0, 0, 0));
-            var center = field.Center;
-            var radius = Math.Min(field.Width, field.Height) / 2;
-            var railTop = Math.Max(area.Y, area.Center.Y - (navigation.Height + Gap + options.Height) / 2);
-            var notesTop = area.Y + Math.Max(navigation.Height, options.Height) + Gap;
+            var free = new Size(landscape ? Math.Max(0, viewport.Width - TimelineThickness) : viewport.Width,
+                portrait ? Math.Max(0, viewport.Height - TimelineThickness) : viewport.Height);
+            var disc = FitDisc(viewport, free);
+            var inset = _layout == PracticeLayout.Inline ? 0 : Math.Min(EdgeInset, Math.Min(free.Width, free.Height) / 2);
+            var corners = new Rect(free).Deflate(inset);
+            var rail = landscape ? new Rect(free.Width, 0, viewport.Width - free.Width, viewport.Height)
+                : new Rect(0, free.Height, viewport.Width, viewport.Height - free.Height);
+
+            // Landscape captions bookend the rail. Portrait captions are the bottom row of the two corner stacks.
+            var current = PlaceCaption(DesiredSizeOf(PracticeSlot.CurrentTime), true, landscape, corners, rail);
+            var duration = PlaceCaption(DesiredSizeOf(PracticeSlot.Duration), false, landscape, corners, rail);
+            var timeline = landscape ? new Rect(rail.X, current.Bottom + Gap, rail.Width,
+                Math.Max(0, duration.Y - current.Bottom - 2 * Gap)) : rail;
+            var navigationHeight = DesiredSizeOf(PracticeSlot.Navigation).Height;
+            var notesBottom = portrait ? current.Y - Gap : corners.Bottom;
+            var playBottom = portrait ? duration.Y - Gap : corners.Bottom;
             foreach (var child in Children)
             {
-                var slot = GetSlot(child);
-                if (slot == PracticeSlot.Disc || !child.IsVisible)
+                if (!child.IsVisible)
                 {
                     continue;
                 }
-                var size = child.DesiredSize.Constrain(area.Size);
-                var position = slot switch
+                var slot = GetSlot(child);
+                var size = child.DesiredSize.Constrain(corners.Size);
+                var right = corners.Right - size.Width;
+                var bounds = slot switch
                 {
-                    PracticeSlot.Navigation => new Point(area.X, wide ? railTop : area.Y),
-                    PracticeSlot.Options => wide ? new Point(area.X, railTop + navigation.Height + Gap)
-                        : new Point(area.Right - size.Width, area.Y),
-                    PracticeSlot.NotesLeft => new Point(area.X, portrait ? notesTop : area.Bottom - size.Height),
-                    _ => new Point(area.Right - size.Width, portrait ? notesTop : area.Bottom - size.Height)
+                    PracticeSlot.Disc => disc,
+                    PracticeSlot.Timeline => timeline,
+                    PracticeSlot.CurrentTime => current,
+                    PracticeSlot.Duration => duration,
+                    PracticeSlot.Navigation => new Rect(corners.TopLeft, size),
+                    PracticeSlot.Options when _layout != PracticeLayout.Inline =>
+                        new Rect(corners.X, corners.Y + navigationHeight + Gap, size.Width, size.Height),
+                    PracticeSlot.Options or PracticeSlot.Speed => new Rect(right, corners.Y, size.Width, size.Height),
+                    PracticeSlot.NotesLeft => new Rect(corners.X, Math.Max(corners.Y, notesBottom - size.Height), size.Width, size.Height),
+                    PracticeSlot.NotesRight => new Rect(right, corners.Bottom - size.Height, size.Width, size.Height),
+                    PracticeSlot.Play => new Rect(right, Math.Max(corners.Y, playBottom - size.Height), size.Width, size.Height),
+                    _ => throw new ArgumentOutOfRangeException(nameof(slot))
                 };
-                var bounds = new Rect(position, size);
                 child.Arrange(bounds);
-                radius = Math.Min(radius, Clearance(center, bounds));
             }
-            var diameter = Math.Floor(Math.Max(0, 2 * radius));
-            disc?.Arrange(new Rect(center.X - diameter / 2, center.Y - diameter / 2, diameter, diameter));
             return finalSize;
         }
-        /// <summary>Returns the radius permitted by one measured control, including room for pixel rounding.</summary>
-        private double Clearance(Point center, Rect bounds)
+
+        /// <summary>Centers on the full viewport, shifting only as far as necessary to clear the timeline.</summary>
+        private static Rect FitDisc(Rect viewport, Size free)
         {
-            var dx = Math.Max(0, Math.Max(bounds.X - center.X, center.X - bounds.Right));
-            var dy = Math.Max(0, Math.Max(bounds.Y - center.Y, center.Y - bounds.Bottom));
-            // Circular native surfaces expose their corners; a rectangular fallback needs a free axis.
-            return Math.Max(0, (_roundHost ? Math.Sqrt(dx * dx + dy * dy) : Math.Max(dx, dy)) - Gap);
+            var diameter = Math.Min(free.Width, free.Height);
+            var left = Math.Min((viewport.Width - diameter) / 2, free.Width - diameter);
+            var top = Math.Min((viewport.Height - diameter) / 2, free.Height - diameter);
+            return new Rect(left, top, diameter, diameter);
+        }
+
+        private Size DesiredSizeOf(PracticeSlot slot)
+        {
+            foreach (var child in Children)
+            {
+                if (child.IsVisible && GetSlot(child) == slot)
+                {
+                    return child.DesiredSize;
+                }
+            }
+            return default;
+        }
+
+        private static Rect PlaceCaption(Size desired, bool elapsed, bool landscape, Rect corners, Rect rail)
+        {
+            if (landscape)
+            {
+                var size = desired.Constrain(new Size(rail.Width, Math.Max(0, rail.Height / 2 - 2 * Gap)));
+                var x = rail.Center.X - size.Width / 2;
+                var y = elapsed ? rail.Y + Gap : rail.Bottom - Gap - size.Height;
+                return new Rect(x, y, size.Width, size.Height);
+            }
+            var caption = desired.Constrain(corners.Size);
+            return new Rect(elapsed ? corners.X : corners.Right - caption.Width, corners.Bottom - caption.Height,
+                caption.Width, caption.Height);
         }
     }
 }

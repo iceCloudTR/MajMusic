@@ -5,22 +5,49 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Storage;
+using MajMusic.Presentation.Theme;
 
 namespace MajMusic.Presentation.Views
 {
     /// <summary>Provides a shared music view with platform file selection at its boundary.</summary>
     public partial class MainView : UserControl
     {
+        private GlassLighting? _glassLighting;
+
         /// <summary>Gets or sets a platform-specific directory grant resolver; null uses the standard storage-provider bookmark flow.</summary>
         public Func<IStorageFolder, Task<string>>? DirectoryReferenceResolver { get; set; }
 
         /// <summary>Initializes the shared view.</summary>
-        public MainView()
+        public MainView() : this(OperatingSystem.IsAndroid() || OperatingSystem.IsIOS())
         {
+        }
+
+        /// <summary>Constructs only the touch shell on platforms that never display the desktop layout.</summary>
+        internal MainView(bool mobileOnly)
+        {
+            AttachedToVisualTree += (_, _) => _glassLighting = new GlassLighting(this);
+            DetachedFromVisualTree += (_, _) =>
+            {
+                _glassLighting?.Dispose();
+                _glassLighting = null;
+            };
+            InitializeTimelineFrames();
+            if (mobileOnly)
+            {
+                var sharedStyles = new Uri("avares://MajMusic.Presentation/Styles/MusicStyles.axaml");
+                Styles.Add(new StyleInclude(sharedStyles) { Source = sharedStyles });
+                this[!BackgroundProperty] = new DynamicResourceExtension("MusicCanvasBrush");
+                SetValue(IsMobileLayoutProperty, true);
+                Content = GetMobileContent();
+                return;
+            }
+
             InitializeComponent();
             var timeline = this.FindControl<TKCode.Arc.Slider>("PlaybackTimeline")!;
             timeline.AddHandler(PointerPressedEvent, OnTimelinePointerPressed, RoutingStrategies.Tunnel, true);
@@ -28,7 +55,7 @@ namespace MajMusic.Presentation.Views
             timeline.AddHandler(KeyDownEvent, OnTimelineKeyPressed, RoutingStrategies.Tunnel, true);
             timeline.AddHandler(KeyUpEvent, OnTimelineKeyReleased, RoutingStrategies.Bubble, true);
             timeline.LostFocus += OnTimelineLostFocus;
-            this.FindControl<TextBox>("LibrarySearch")!.AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel, true);
+            SelectPopupSurfaceSizing.Attach(this.FindControl<TKCode.Arc.Select>("HomePlaylistPicker")!, 300d);
             DataContextChanged += OnViewDataContextChanged;
             InitializeResponsiveShell();
             InitializeDesktopSongDetails();
@@ -93,23 +120,6 @@ namespace MajMusic.Presentation.Views
             if (DataContext is MainViewModel viewModel && viewModel.CancelSearchCommand.CanExecute(null))
             {
                 viewModel.CancelSearchCommand.Execute(null);
-            }
-        }
-
-        /// <summary>Runs the existing observed search command when Enter is pressed in the search box.</summary>
-        /// <param name="sender">The search field.</param>
-        /// <param name="e">The keyboard event.</param>
-        private void OnSearchKeyDown(object? sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter && DataContext is MainViewModel viewModel && viewModel.SearchCommand.CanExecute(null))
-            {
-                viewModel.SearchCommand.Execute(null);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Escape && DataContext is MainViewModel current && current.CancelSearchCommand.CanExecute(null))
-            {
-                current.CancelSearchCommand.Execute(null);
-                e.Handled = true;
             }
         }
 

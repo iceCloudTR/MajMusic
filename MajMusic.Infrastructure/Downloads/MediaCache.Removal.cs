@@ -36,7 +36,7 @@ namespace MajMusic.Infrastructure.Downloads
             {
                 var index = await LoadIndexAsync(cancellationToken).ConfigureAwait(false);
                 hash ??= key is null ? null : index.GetValueOrDefault(key)?.ContentHash;
-                return hash is not null && index.Values.Any(entry => entry.ContentHash == hash);
+                return hash is not null && index.ContainsKey("sha256:" + hash);
             }
             finally
             {
@@ -84,9 +84,9 @@ namespace MajMusic.Infrastructure.Downloads
                     try
                     {
                         var index = await LoadIndexAsync(cancellationToken).ConfigureAwait(false);
-                        var hashes = descriptors.SelectMany(item => new[] { item.Hash,
-                            item.UriKey is null ? null : index.GetValueOrDefault(item.UriKey)?.ContentHash })
-                            .OfType<string>().Where(hash => !_requireIndexOwnership || index.Values.Any(entry => entry.ContentHash == hash)).ToHashSet(StringComparer.Ordinal);
+                        var hashes = descriptors.Select(item => item.Hash
+                            ?? (item.UriKey is null ? null : index.GetValueOrDefault(item.UriKey)?.ContentHash))
+                            .OfType<string>().Where(hash => !_requireIndexOwnership || index.ContainsKey("sha256:" + hash)).ToHashSet(StringComparer.Ordinal);
                         if (!hashes.Any(hash => _validationReaders.ContainsKey(hash)))
                         {
                             var candidate = new Dictionary<string, CacheEntry>(index, StringComparer.Ordinal);
@@ -99,7 +99,9 @@ namespace MajMusic.Infrastructure.Downloads
                                     continue;
                                 }
 
-                                removed[position] = item.UriKey is not null && candidate.Remove(item.UriKey)
+                                removed[position] = item.UriKey is not null
+                                    && (item.Hash is null || candidate.GetValueOrDefault(item.UriKey)?.ContentHash == item.Hash)
+                                    && candidate.Remove(item.UriKey)
                                     || item.Hash is not null && hashes.Contains(item.Hash) && File.Exists(GetObjectPath(item.Hash));
                             }
 

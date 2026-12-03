@@ -21,7 +21,8 @@ namespace MajMusic.Tests
             TestAssert.Equal(0, opened.Count, "A canceled preview must leave the packaged assets unopened.");
 
             runtime.EnsureAvailable(default);
-            TestAssert.True(opened.SequenceEqual(["Build.loader.js", "Build.framework.js", "Build.data", "Build.wasm"]),
+            var packagedFiles = MajViewRuntime.Files.Select(file => file.Name).ToArray();
+            TestAssert.True(packagedFiles.Length > 0 && opened.SequenceEqual(packagedFiles),
                 "The renderer must open each required file from the platform package.");
 
             var incomplete = new MajViewRuntime("unused", name => throw new FileNotFoundException(name));

@@ -332,6 +332,7 @@ namespace MajMusic.Tests
             var defaults = await store.LoadAsync();
             TestAssert.True(!defaults.OnlineEnabled, "New installation defaults to offline");
             TestAssert.Equal(0, defaults.Endpoints.Count, "No endpoint is bundled");
+            TestAssert.Equal(SongCardLayout.Small, defaults.CardLayout, "A new installation uses small cards");
             TestAssert.True(!File.Exists(path), "Reading defaults does not write a settings file");
 
             await store.SaveAsync(defaults);
@@ -339,6 +340,14 @@ namespace MajMusic.Tests
             TestAssert.True(!json.Contains("password", StringComparison.OrdinalIgnoreCase)
                 && !json.Contains("cookie", StringComparison.OrdinalIgnoreCase)
                 && !json.Contains("token", StringComparison.OrdinalIgnoreCase), "Settings do not contain credential fields");
+            await File.WriteAllTextAsync(path, "{}");
+            TestAssert.Equal(SongCardLayout.Small, (await store.LoadAsync()).CardLayout, "A missing layout preference uses small cards");
+            foreach (var layout in new[] { SongCardLayout.Loose, SongCardLayout.Compact, SongCardLayout.Small })
+            {
+                await store.SaveAsync(defaults with { CardLayout = layout });
+                TestAssert.Equal(layout, (await store.LoadAsync()).CardLayout, "An explicitly saved density survives reopening");
+            }
+
             var configured = defaults with
             {
                 OnlineEnabled = true,
@@ -379,11 +388,12 @@ namespace MajMusic.Tests
             byte[] coverBytes = [7, 8, 9];
             await File.WriteAllBytesAsync(audioPath, audioBytes);
             await File.WriteAllBytesAsync(coverPath, coverBytes);
-            await File.WriteAllTextAsync(Path.Combine(source, "maidata.txt"), "&title=Imported title\n&artist=Imported artist\n&inote_5=not parsed\n");
+            await File.WriteAllTextAsync(Path.Combine(source, "maidata.txt"), "&title=Imported title\n&inote_5=not parsed\n&artist=Imported artist\n&des=Import team\n");
             var importer = new LocalMusicImporter(library);
             var track = await importer.ImportDirectoryAsync(source);
             TestAssert.Equal("Imported title", track.Title, "Directory import reads title metadata");
-            TestAssert.Equal("Imported artist", track.Artist, "Directory import reads artist metadata");
+            TestAssert.Equal("Imported artist", track.Artist, "Managed imports retain credits placed after note blocks");
+            TestAssert.Equal("Import team", track.Designer, "Managed imports read chart designer credits");
             TestAssert.True(track.Audio.LocalPath is not null && track.Cover?.LocalPath is not null, "Audio and optional cover have managed paths");
             TestAssert.True((await File.ReadAllBytesAsync(track.Audio.LocalPath!)).SequenceEqual(audioBytes), "Managed audio matches the source");
             TestAssert.True((await File.ReadAllBytesAsync(audioPath)).SequenceEqual(audioBytes), "Import preserves the original audio");

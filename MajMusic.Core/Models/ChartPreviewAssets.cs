@@ -2,6 +2,9 @@
 
 namespace MajMusic.Core.Models
 {
+    /// <summary>Locally available score data for browsing before a media session opens.</summary>
+    public sealed record CachedChartSource(SimaiSourceDocument Document, IReadOnlyList<ChartPreviewDifficulty> Difficulties);
+
     /// <summary>Describes one playable difficulty in the original Simai slot numbering.</summary>
     /// <param name="Number">The one-based maidata difficulty slot.</param>
     /// <param name="Level">The level label supplied by the chart author, if present.</param>

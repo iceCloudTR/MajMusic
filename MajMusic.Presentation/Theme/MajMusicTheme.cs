@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Markup.Xaml.Styling;
 using MajMusic.Core.Models;
@@ -13,6 +14,8 @@ namespace MajMusic.Presentation.Theme
     /// <summary>Configures one Arc design system for desktop, mobile and deterministic rendering hosts.</summary>
     public static class MajMusicTheme
     {
+        private static readonly ConditionalWeakTable<Application, MaterialResources> Materials = new();
+
         /// <summary>Retains the music palette and consistent corner sizes across Arc controls.</summary>
         private static readonly ArcThemePreset Palette = ArcThemePreset.Create("MajMusic", palette => palette
             .Token("RadiusControl", "12")
@@ -47,21 +50,70 @@ namespace MajMusic.Presentation.Theme
             return builder.UseArc(arc => arc.UseArcControls().UseArcMobile()
                 .UseLanguages(LanguageTags.ZhCN, [LanguageTags.ZhCN, LanguageTags.EnUS])
                 .WithTheme(theme => theme.Appearance(appearance).Accent(ArcAccentPreset.Violet).MotionLevel(motion).Preset(Palette)))
-                .AfterSetup(_ => InstallScrollGutters());
+                .AfterSetup(_ => InstallSharedStyles());
         }
 
-        /// <summary>Applies the same reserved scroll tracks to every window, mobile surface and popup root.</summary>
-        private static void InstallScrollGutters()
+        /// <summary>Shares material brushes and scroll tracks with windows, mobile hosts and detached popups.</summary>
+        private static void InstallSharedStyles()
         {
             if (Application.Current is not { } application)
             {
                 return;
             }
 
-            var source = new Uri("avares://MajMusic.Presentation/Styles/ScrollGutterStyles.axaml");
-            if (!application.Styles.OfType<StyleInclude>().Any(style => style.Source == source))
+            Materials.GetValue(application, static owner => new MaterialResources(owner));
+            foreach (var name in new[] { "MusicMaterials", "ScrollGutterStyles" })
             {
-                application.Styles.Add(new StyleInclude(source) { Source = source });
+                var source = new Uri($"avares://MajMusic.Presentation/Styles/{name}.axaml");
+                if (!application.Styles.OfType<StyleInclude>().Any(style => style.Source == source))
+                {
+                    application.Styles.Add(new StyleInclude(source) { Source = source });
+                }
+            }
+        }
+
+        /// <summary>Switches optical resources for the whole application, including detached popup roots.</summary>
+        /// <param name="material">The chosen elevated surface style.</param>
+        public static void ApplyMaterial(SurfaceStyle material)
+        {
+            if (Application.Current is { } application)
+            {
+                Materials.GetValue(application, static owner => new MaterialResources(owner)).Select(material);
+            }
+        }
+
+        /// <summary>Only this dictionary slot is replaced. Both palettes keep responding to system theme changes.</summary>
+        private sealed class MaterialResources
+        {
+            private readonly Application _owner;
+            private readonly ResourceInclude _liquid = Include("LiquidGlass");
+            private readonly ResourceInclude _frost = Include("GaussianBlur");
+            private ResourceInclude _active;
+
+            public MaterialResources(Application owner)
+            {
+                _owner = owner;
+                _active = _liquid;
+                owner.Resources.MergedDictionaries.Add(_active);
+            }
+
+            public void Select(SurfaceStyle material)
+            {
+                var next = material == SurfaceStyle.GaussianBlur ? _frost : _liquid;
+                if (ReferenceEquals(_active, next))
+                {
+                    return;
+                }
+                var layers = _owner.Resources.MergedDictionaries;
+                var index = layers.IndexOf(_active);
+                _active = next;
+                layers[index] = next;
+            }
+
+            private static ResourceInclude Include(string name)
+            {
+                var source = new Uri($"avares://MajMusic.Presentation/Styles/{name}.axaml");
+                return new ResourceInclude(source) { Source = source };
             }
         }
 

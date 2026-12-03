@@ -60,7 +60,7 @@ namespace MajMusic.Presentation.Views
         /// <param name="viewport">The current browsing viewport in logical pixels.</param>
         /// <param name="columns">The target responsive artwork-column count.</param>
         /// <param name="layout">The selected shared song-card density.</param>
-        public void SetViewport(Size viewport, int columns, SongCardLayout layout = SongCardLayout.Loose)
+        public void SetViewport(Size viewport, int columns, SongCardLayout layout = AppSettings.DefaultCardLayout)
         {
             var started = Stopwatch.GetTimestamp();
             columns = Math.Clamp(columns, 1, 16);

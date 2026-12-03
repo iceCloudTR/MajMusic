@@ -12,6 +12,8 @@ namespace MajMusic.Presentation.Converters
         public static Func<object?, string?> Appearance { get; } = static item => (item as AppearanceOption)?.Name;
         /// <summary>Gets the localized name of a spacious, compact or small card layout.</summary>
         public static Func<object?, string?> CardLayout { get; } = static item => (item as CardLayoutOption)?.Name;
+        /// <summary>Gets the visible source-priority label for keyword searches.</summary>
+        public static Func<object?, string?> SearchSourcePriority { get; } = static item => (item as SearchSourcePriorityOption)?.Name;
         /// <summary>Gets the visible range used by an explicitly requested local-music cleanup.</summary>
         public static Func<object?, string?> LocalMediaCleanup { get; } = static item => (item as LocalMediaCleanupOption)?.Name;
         /// <summary>Gets the display label of an independent endpoint and its current account.</summary>

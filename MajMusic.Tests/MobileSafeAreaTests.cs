@@ -3,9 +3,12 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.Views;
+using TKCode.Arc.Motion;
 using ArcPage = TKCode.Arc.Mobile.Page;
 
 namespace MajMusic.Tests
@@ -63,6 +66,7 @@ namespace MajMusic.Tests
                     Layout(window);
                     TestAssert.Equal(default(Thickness), page.SafeArea,
                         "Disposing a mobile root must stop subsequent native safe-area callbacks from mutating its former page.");
+                    AssertDrawerGutters(window);
                 }
                 finally
                 {
@@ -71,6 +75,41 @@ namespace MajMusic.Tests
 
                 return true;
             }, timeout.Token);
+        }
+
+        /// <summary>Checks the full drawer's painted outline against the safe viewport with a top or side cutout.</summary>
+        /// <param name="window">The real test window hosting the mobile shell.</param>
+        private static void AssertDrawerGutters(Window window)
+        {
+            var mobile = new MobileMusicView();
+            window.Content = mobile;
+            var page = mobile.FindControl<ArcPage>("MobilePage")!;
+            page.UsePlatformSafeArea = false;
+            var sheet = mobile.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!;
+            ArcMotion.SetLevel(sheet, ArcMotionLevel.Off);
+            sheet.IsExpanded = true;
+            foreach (var (width, height, safe) in new[]
+                {
+                    (390, 844, new Thickness(0, 32, 0, 16)),
+                    (740, 360, new Thickness(40, 0, 8, 12))
+                })
+            {
+                window.Width = width;
+                window.Height = height;
+                page.SafeArea = safe;
+                Layout(window);
+                var panel = sheet.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Panel");
+                var scrim = sheet.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Scrim");
+                var origin = panel.TranslatePoint(default, window)!.Value;
+                var left = origin.X - safe.Left;
+                var right = window.ClientSize.Width - safe.Right - origin.X - panel.Bounds.Width;
+                var top = origin.Y - safe.Top;
+                TestAssert.True(left > 0 && Math.Abs(left - right) < 1 && Math.Abs(left - top) < 1,
+                    $"Expanded drawer gutters inside the safe area must match at {width}×{height}: {left}, {top}, {right}.");
+                var gap = new Point(origin.X + panel.Bounds.Width / 2, origin.Y - top / 2);
+                TestAssert.True(ReferenceEquals(window.InputHitTest(gap), scrim),
+                    "The gap above the expanded drawer must be darkened and dismissible.");
+            }
         }
 
         /// <summary>Checks the actual Arc border padding and root-relative header position.</summary>

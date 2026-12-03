@@ -62,17 +62,18 @@ namespace MajMusic.Tests
             var third = harness.Card("c");
             view.SelectedEndpointProfile = view.EndpointProfiles.Single(profile => profile.Configuration.Id == third.Id);
             await view.HomeUpdate.WaitAsync(TimeSpan.FromSeconds(4));
+            var selectedSource = view.SelectedEndpointProfile;
             await SaveAccountAsync(first, "Fixture Alice", "Generated-card-A-fixture", true, false);
             await SaveAccountAsync(second, "Fixture Bob", "Generated-card-B-fixture", true, false);
-            await SaveAccountAsync(third, "Fixture Guest choice", null, false, false);
-            await SaveAccountAsync(third, "Fixture other C account", null, false, false);
-            third.SelectedAccount = third.Accounts.Single(option => option.Account?.Username == "Fixture Guest choice");
-            await ExecuteCardAsync(third, third.SelectAccountCommand);
-            TestAssert.True(third.Username == "Fixture Guest choice" && third.Configuration?.SelectedAccountId == third.SelectedAccount?.AccountId,
-                "A card can independently restore a different remembered account selection.");
+            TestAssert.True(ReferenceEquals(selectedSource, view.SelectedEndpointProfile),
+                "Editing another source must keep the active browsing selector on its existing row.");
+            await SaveAccountAsync(third, "Fixture C", null, false, false);
+            TestAssert.True(third.Username == "Fixture C" && third.Configuration?.SelectedAccountId == third.SelectedAccount?.AccountId,
+                "Each source card keeps its own single saved account.");
             TestAssert.Equal(third.Id, view.SelectedEndpointProfile!.Configuration.Id, "Saving a card cannot switch the browsing source.");
-            TestAssert.True(first.Accounts.Count == 2 && second.Accounts.Count == 2 && first.SelectedAccount?.Account?.Username == "Fixture Alice"
-                && second.SelectedAccount?.Account?.Username == "Fixture Bob", "Each card retains its own remembered account options.");
+            TestAssert.True(first.Accounts.Count == 2 && second.Accounts.Count == 2 && third.Accounts.Count == 2
+                && first.SelectedAccount?.Account?.Username == "Fixture Alice" && second.SelectedAccount?.Account?.Username == "Fixture Bob",
+                "Each card retains its own Guest choice and one saved account.");
             await ValidateOnlineCommandNotificationsAsync(view, first);
             view.OnlineEnabled = true;
             await view.OnlineSettingsUpdate.WaitAsync(TimeSpan.FromSeconds(4));
@@ -188,10 +189,6 @@ namespace MajMusic.Tests
             var first = harness.Card("a");
             var second = harness.Card("b");
             await SaveAccountAsync(first, "Fixture previous owner", "Generated-previous-owner-fixture", true, false);
-            await SaveAccountAsync(first, "Fixture failed selection", "Generated-failed-selection-fixture", true, true);
-            var failingAccount = first.SelectedAccount!.AccountId;
-            first.SelectedAccount = first.Accounts.Single(option => option.Account?.Username == "Fixture previous owner");
-            await ExecuteCardAsync(first, first.SelectAccountCommand);
             view.OnlineEnabled = true;
             await view.OnlineSettingsUpdate.WaitAsync(TimeSpan.FromSeconds(4));
             await view.AutomaticLogin.WaitAsync(TimeSpan.FromSeconds(4));
@@ -254,16 +251,18 @@ namespace MajMusic.Tests
                 "A rejected login must not overwrite the previously remembered password.");
 
             harness.Transport.RejectedUsername = "Fixture failed selection";
-            first.SelectedAccount = first.Accounts.Single(option => option.AccountId == failingAccount);
-            TestAssert.True(first.SelectAccountCommand.CanExecute(null), "The alternate saved-account selection must be available.");
-            first.SelectAccountCommand.Execute(null);
+            first.Username = "Fixture failed selection";
+            first.Password = "Generated-failed-selection-fixture";
+            TestAssert.True(first.LoginCommand.CanExecute(null), "A card can retry with a newly typed replacement account.");
+            await ExecuteCardAsync(first, first.LoginCommand);
             await WaitUntilAsync(() => first.IsIdle && first.Status == "账号或密码错误");
-            TestAssert.Equal("账号或密码错误", view.Status, "A real rejected saved-account login must explain its credentials failure in both status locations.");
+            TestAssert.Equal("账号或密码错误", view.Status, "A rejected manual login must explain its credentials failure in both status locations.");
             TestAssert.True(!Session(harness.Workspace, first.Id).IsLoggedIn && view.SelectedEndpointProfile is { IsLoggedIn: false }
-                && view.SelectedEndpointProfile.Configuration.SelectedAccountId == failingAccount, "A failed automatic selection cannot leave the old account marked logged in.");
-            TestAssert.True(first.Configuration!.SelectedAccountId == failingAccount && first.Username == "Fixture failed selection" && first.Password.Length == 0,
-                "The failed-login editor must retain the actual saved account choice without a password.");
-            TestAssert.True(view.Tracks.Count == 0 && view.Playlists.All(playlist => !playlist.IsCloud), "A failed account selection clears the previous owner's recommendation and cloud snapshots.");
+                && view.SelectedEndpointProfile.Configuration.SelectedAccountId == first.Configuration!.SelectedAccountId,
+                "A failed replacement login cannot leave the previous source session marked logged in.");
+            TestAssert.True(first.Configuration!.Accounts.Single().Username == "Fixture previous owner" && first.Username == "Fixture failed selection" && first.Password.Length == 0,
+                "A failed login must retain the saved account and clear the transient password.");
+            TestAssert.True(view.Tracks.Count == 0 && view.Playlists.All(playlist => !playlist.IsCloud), "A failed login clears the previous owner's recommendation and cloud snapshots.");
         }
 
         /// <summary>Removes only the chosen account or source and invalidates credentials when its address changes.</summary>
@@ -390,7 +389,7 @@ namespace MajMusic.Tests
             await harness.Workspace.SaveAccountAsync(snapshot, "Later remembered A", "Generated-later-account-fixture", true, false);
             await endpoints.SaveEndpointAsync(snapshot with { Name = "Latest source A", Accounts = Array.Empty<SavedEndpointAccount>(), SelectedAccountId = null });
             var latest = (await harness.Store.LoadAsync()).Endpoints.Single(endpoint => endpoint.Id == "a");
-            TestAssert.True(latest.Name == "Latest source A" && latest.Accounts.Count == 2
+            TestAssert.True(latest.Name == "Latest source A" && latest.Accounts.Count == 1
                 && latest.Accounts.Single(account => account.Id == latest.SelectedAccountId).Username == "Later remembered A",
                 "A stale address-save snapshot retains account changes that completed after the snapshot was read.");
             using var reopened = new MusicWorkspace(root, harness.Client, harness.Client, credentialStore: harness.Vault);

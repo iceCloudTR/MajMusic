@@ -11,11 +11,14 @@
         <AndroidPackageFormats>apk</AndroidPackageFormats>
         <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
         <PublishTrimmed>false</PublishTrimmed>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <RunAOTCompilation>false</RunAOTCompilation>
         <CredentialStoreSource Condition="'$(CredentialStoreSource)' == ''">$(MSBuildProjectDirectory)/../MajMusic.Android/Security/AndroidCredentialStore.cs</CredentialStoreSource>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../MajMusic.Core/MajMusic.Core.csproj" />
+        <ProjectReference Include="../MajMusicView/MajMusicView.csproj" />
+        <Compile Include="../MajMusic.Android/Preview/AndroidChartDecoder.cs;../MajMusic.Android/Preview/AndroidChartEffects.cs;../MajMusic.Android/Preview/AndroidChartWaveform.cs" Link="Production/%(Filename)%(Extension)" />
         <Compile Include="$(CredentialStoreSource)" Link="Production/AndroidCredentialStore.cs" />
     </ItemGroup>
 </Project>

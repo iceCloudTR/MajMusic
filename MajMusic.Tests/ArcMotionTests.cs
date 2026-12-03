@@ -34,6 +34,13 @@ namespace MajMusic.Tests
             await session.Dispatch<bool>(async () =>
             {
                 var workspace = new CardDownloadPresentationTests.DownloadWorkspace();
+                workspace.Inner.Settings = workspace.Inner.Settings with
+                {
+                    LocalDirectorySources = Enumerable.Range(1, 16).Select(index => new LocalDirectorySource
+                    {
+                        Id = $"source-{index}", Path = Path.Combine(workspace.DataDirectory, $"directory-{index}")
+                    }).ToArray()
+                };
                 workspace.Inner.LocalPlaylists["motion-favorites"] = new MusicPlaylist { Id = "motion-favorites", Name = "Favorites", IsFavorite = true };
                 workspace.Inner.Library.Add(new MusicTrack
                 {
@@ -57,6 +64,7 @@ namespace MajMusic.Tests
                     await ValidateSegmentsAsync(window, view, model, output, timeout.Token);
                     await ValidateArtworkStabilityAsync(window, view, timeout.Token);
                     await ValidateRevealsAsync(window, view, model, output, timeout.Token);
+                    await ValidateDirectoryPagesAsync(window, view, model, timeout.Token);
                     await ValidateResponsiveInterruptionAsync(window, view, output, timeout.Token);
                 }
                 finally
@@ -174,24 +182,56 @@ namespace MajMusic.Tests
         private static async Task ValidateSegmentsAsync(Window window, MainView view, MainViewModel model, string output, CancellationToken token)
         {
             var selector = view.FindControl<SegmentedControl>("HomeModeSegments")!;
+            var tools = view.FindControl<MetadataTransition>("DesktopHomeToolsMotion")!;
+            var toolsMoved = false;
             var indicator = selector.GetVisualDescendants().OfType<GlidingIndicator>().Single(control => control.Name == "PART_Selection");
             var initial = indicator.CurrentRect.X;
             var target = selector.ContainerFromIndex(2)!;
             var point = Center(target, window);
             window.MouseDown(point, MouseButton.Left);
             window.MouseUp(point, MouseButton.Left);
-            var moving = await SampleAsync(window, () => indicator.CurrentRect.X, 140, token,
+            var moving = await SampleAsync(window, () =>
+            {
+                toolsMoved |= tools.HasSnapshot && tools.TransitionProgress is > 0 and < 1;
+                return indicator.CurrentRect.X;
+            }, 140, token,
                 () => SaveFrame(window, Path.Combine(output, "ui-arc-motion-segment-middle.png")));
             await SampleAsync(window, () => indicator.CurrentRect.X, 550, token);
             await WaitForHomeAsync(window, model, token);
             var settled = indicator.CurrentRect.X;
             TestAssert.True(model.IsLibraryMode && settled > initial + 50, "Selecting the real library segment must move both the browse mode and painted indicator.");
+            TestAssert.True(toolsMoved && !tools.HasSnapshot && view.FindControl<TKCode.Arc.Select>("BrowseLayoutPicker")!.IsEffectivelyVisible,
+                "The dependent home tools must transition to the live library picker together with the mode selection.");
             TestAssert.True(moving.Any(value => value > initial + 1 && value < settled - 1),
                 "The home indicator must be rendered between its initial and final choices while gliding.");
             var targetOrigin = target.TranslatePoint(default, indicator)!.Value;
             TestAssert.True(Math.Abs(settled - targetOrigin.X - 0.5) <= 1,
                 "The moving mode indicator must settle beneath its selected interactive item.");
             SaveFrame(window, Path.Combine(output, "ui-arc-motion-segment-settled.png"));
+        }
+
+        /// <summary>Checks both directory page directions and interrupts a forward slide using the real previous-page button.</summary>
+        private static async Task ValidateDirectoryPagesAsync(Window window, MainView view, MainViewModel model, CancellationToken token)
+        {
+            view.NavigateToSection(2);
+            await SampleAsync(window, static () => 0, 450, token);
+            var directory = view.FindControl<MusicSurfaceHost>("DirectoryPageMotion")!;
+            var controls = ((Control)view.FindControl<Avalonia.Controls.TabItem>("DirectoriesTab")!.Content!).GetVisualDescendants();
+            var next = controls.OfType<ArcButton>().Single(button => button.Command == model.NextDirectoryPageCommand);
+            var previous = controls.OfType<ArcButton>().Single(button => button.Command == model.PreviousDirectoryPageCommand);
+            var firstSource = model.VisibleDirectorySources[0];
+            Tap(window, next);
+            var forward = await SampleAsync(window, () => directory.IncomingOffset, 80, token);
+            TestAssert.True(model.DirectoryPageIndex == 1 && model.VisibleDirectorySources[0] != firstSource
+                && forward.Any(offset => offset > 0 && offset < directory.Bounds.Width),
+                "Paging directories must paint a forward slide over the incoming rows.");
+            Tap(window, previous);
+            var backward = await SampleAsync(window, () => directory.IncomingOffset, 450, token);
+            TestAssert.True(model.DirectoryPageIndex == 0 && model.VisibleDirectorySources[0] == firstSource && !directory.HasSnapshot
+                && backward.Any(offset => offset < 0 && offset > -directory.Bounds.Width),
+                "Reversing directory navigation must paint the return slide and finish with the original rows.");
+            view.NavigateToSection(0);
+            await SampleAsync(window, static () => 0, 400, token);
         }
 
         /// <summary>Observes horizontal page frames and search width frames, including cancellation by rapid repeated user actions.</summary>
@@ -510,6 +550,15 @@ namespace MajMusic.Tests
             AssertWidthTravel(closingFrames, collapsedWidth, expandedWidth, false);
             TestAssert.True(!search.IsVisible && !search.IsFocused && mobileSearch.RevealProgress <= 0.001 && Math.Abs(mobileSearch.DisplayedSearchWidth - 44) <= 1,
                 "Closing phone search must retract continuously to its icon without moving the browser.");
+            var mobileModes = (TKCode.Arc.Mobile.Segmented)modes;
+            var tools = (MetadataTransition)mobileSearch.Children[0];
+            var footer = mobile.GetVisualDescendants().OfType<MetadataTransition>().Single(region => region.Name == "MobileBrowseFooterMotion");
+            var expectedBrowser = BoundsIn(browser, window);
+            Tap(window, mobileModes.ContainerFromIndex(mobileModes.SelectedIndex == 1 ? 2 : 1)!);
+            var homeFrames = await SampleAsync(window, () => Math.Min(tools.TransitionProgress, footer.TransitionProgress), 220, token);
+            TestAssert.True(homeFrames.Any(progress => progress is > 0 and < 1)
+                && tools.TransitionProgress == 1 && footer.TransitionProgress == 1 && BoundsIn(browser, window) == expectedBrowser,
+                "Changing phone browse modes animates their tools and reserves the same browser viewport.");
             view.NavigateToSection(2);
             await SampleAsync(window, () => ReadSlideProgress(host), 25, token);
             window.Width = 1100;

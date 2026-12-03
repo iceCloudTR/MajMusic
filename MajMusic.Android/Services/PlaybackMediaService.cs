@@ -79,14 +79,8 @@ namespace MajMusic.Android.Services
         private bool _focusPauseInProgress;
         /// <summary>Indicates that a temporary focus loss may resume the same paused song.</summary>
         private bool _transientLoss;
-        /// <summary>Suppresses duplicate notification rebuilding during quarter-second backend polling.</summary>
-        private (string? Track, CorePlaybackState State)? _notified;
-        /// <summary>Stores the native session's last authoritative position.</summary>
-        private TimeSpan _sessionPosition;
-        /// <summary>Stores the elapsed real time corresponding to the last native session update.</summary>
-        private long _sessionUpdatedAt;
-        /// <summary>Stores the native session's last published transport state.</summary>
-        private CorePlaybackState _sessionState;
+        /// <summary>Tracks which parts of Android's system controls need refreshing.</summary>
+        private readonly MediaSessionPublication _publication = new();
 
         /// <summary>Connects the application-owned playback lifetime without starting a service or opening audio.</summary>
         /// <param name="playback">The sole Core playback service created by Android application composition.</param>
@@ -111,7 +105,7 @@ namespace MajMusic.Android.Services
         /// <summary>Starts foreground media ownership only after an actual Play request.</summary>
         /// <param name="token">Cancels waiting for foreground service startup.</param>
         /// <returns>A task completing after the ongoing notification has been published.</returns>
-        public static async Task EnsureForegroundAsync(CancellationToken token)
+        private static async Task EnsureForegroundAsync(CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             Task ready;
@@ -250,7 +244,7 @@ namespace MajMusic.Android.Services
         /// <returns>A nonsticky result so Android never restarts an empty or outdated queue automatically.</returns>
         public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
         {
-            using var notification = BuildNotification();
+            using var notification = BuildNotification(_observedPlayback?.Snapshot);
             if (OperatingSystem.IsAndroidVersionAtLeast(29))
             {
                 StartForeground(NotificationId, notification, ForegroundService.TypeMediaPlayback);
@@ -424,11 +418,8 @@ namespace MajMusic.Android.Services
             }
 
             var now = SystemClock.ElapsedRealtime();
-            var expectedPosition = _sessionPosition + (_sessionState == CorePlaybackState.Playing
-                ? TimeSpan.FromMilliseconds(now - _sessionUpdatedAt) : TimeSpan.Zero);
-            var identity = (snapshot.Track?.Id, snapshot.State);
-            var changed = _notified != identity;
-            if (changed || Math.Abs((snapshot.Position - expectedPosition).TotalMilliseconds) > 750)
+            var updates = _publication.Update(snapshot, now);
+            if (updates.Transport)
             {
                 var nativeState = snapshot.State switch
                 {
@@ -447,12 +438,9 @@ namespace MajMusic.Android.Services
                         snapshot.State == CorePlaybackState.Playing ? 1f : 0f, now)!
                     .Build();
                 _session.SetPlaybackState(state);
-                _sessionPosition = snapshot.Position;
-                _sessionUpdatedAt = now;
-                _sessionState = snapshot.State;
             }
 
-            if (changed)
+            if (updates.Metadata)
             {
                 using var metadata = new MediaMetadata.Builder()!
                     .PutString(MediaMetadata.MetadataKeyTitle, snapshot.Track?.Title ?? "MajMusic")!
@@ -460,20 +448,20 @@ namespace MajMusic.Android.Services
                     .PutLong(MediaMetadata.MetadataKeyDuration, (long)(snapshot.Duration?.TotalMilliseconds ?? 0))!
                     .Build();
                 _session.SetMetadata(metadata);
-                _notified = identity;
-                if (_foreground)
-                {
-                    using var notification = BuildNotification();
-                    (GetSystemService(NotificationService) as NotificationManager)?.Notify(NotificationId, notification);
-                }
+            }
+
+            if (updates.Notification && _foreground)
+            {
+                using var notification = BuildNotification(snapshot);
+                (GetSystemService(NotificationService) as NotificationManager)?.Notify(NotificationId, notification);
             }
         }
 
         /// <summary>Creates real media controls with explicit immutable service intents.</summary>
+        /// <param name="snapshot">The playback state being published to Android.</param>
         /// <returns>The caller-owned media notification.</returns>
-        private Notification BuildNotification()
+        private Notification BuildNotification(PlaybackSnapshot? snapshot)
         {
-            var snapshot = _observedPlayback?.Snapshot;
             var playing = snapshot?.State == CorePlaybackState.Playing;
             using var builder = OperatingSystem.IsAndroidVersionAtLeast(26)
                 ? new Notification.Builder(this, ChannelId) : new Notification.Builder(this);

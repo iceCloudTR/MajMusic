@@ -1,0 +1,47 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:arc="https://github.com/AIDotNet/TKCode.Arc" xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile">
+    <!-- Apply these materials only to explicit actions. All fills are neutral theme brushes. -->
+    <Style Selector=":is(Button).lens:not(:disabled)">
+        <Setter Property="Background" Value="{DynamicResource MusicControlFace}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicRimLeading}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector=":is(Button).lensTrailing:not(:disabled), :is(Button).lensDetail:not(:disabled)">
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicRimTrailing}" />
+    </Style>
+    <Style Selector=":is(Button).lensLowerLeading:not(:disabled)"><Setter Property="BorderBrush" Value="{DynamicResource MusicRimLowerLeading}" /></Style>
+    <Style Selector=":is(Button).lensLowerTrailing:not(:disabled)"><Setter Property="BorderBrush" Value="{DynamicResource MusicRimLowerTrailing}" /></Style>
+    <Style Selector=":is(Button).lensPrimary:not(:disabled)">
+        <Setter Property="Background" Value="{DynamicResource MusicPrimaryFace}" />
+    </Style>
+    <Style Selector=":is(Button).lens:not(:disabled):pointerover, :is(Button).lens:focus-visible, :is(Button).lens:not(:disabled):pressed">
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+    </Style>
+    <!-- Secondary transport actions keep their full input bounds while their faces take up less space. -->
+    <Style Selector="arc|Button.modeTransport.lens /template/ Border#PART_Frame">
+        <Setter Property="Margin" Value="3" />
+        <Setter Property="Background" Value="{DynamicResource MusicWellBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicHairlineBrush}" />
+    </Style>
+    <Style Selector="arcm|IconButton.lens /template/ Border#PART_Frame">
+        <Setter Property="Margin" Value="2" />
+        <Setter Property="BorderBrush" Value="{Binding $parent[Button].BorderBrush}" />
+        <Setter Property="BorderThickness" Value="{Binding $parent[Button].BorderThickness}" />
+    </Style>
+    <Style Selector="arcm|IconButton.playbackMode.active:not(:disabled), :is(Button).practiceSpeed.latched:not(:disabled)">
+        <Setter Property="Background" Value="{DynamicResource MusicPrimaryFace}" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicActionInkBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicRimLeading}" />
+    </Style>
+    <Style Selector=":is(Button)#PracticeLock.latched:not(:disabled)">
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="arc|Select.lens:not(:disabled) /template/ Border#PART_Trigger">
+        <Setter Property="Background" Value="{DynamicResource MusicControlFace}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicRimLowerLeading}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="arc|Select.lens:open /template/ Border#PART_Trigger, arc|Select.lens:focus-visible /template/ Border#PART_Trigger">
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
+    </Style>
+</Styles>

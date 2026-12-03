@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Rendering;
 using Avalonia.VisualTree;
 using MajMusic.Presentation.Views;
@@ -23,26 +24,19 @@ namespace MajMusic.Presentation.Theme
         public static readonly StyledProperty<IBrush?> AccentProperty = AvaloniaProperty.Register<CoverPlayGesture, IBrush?>(nameof(Accent), Brushes.MediumPurple);
         /// <summary>Identifies the theme-aware background underneath the translucent play glyph.</summary>
         public static readonly StyledProperty<IBrush?> SurfaceBrushProperty = AvaloniaProperty.Register<CoverPlayGesture, IBrush?>(nameof(SurfaceBrush), Brushes.Black);
+        /// <summary>Identifies the already decoded cover shared with the image below the lens.</summary>
+        public static readonly StyledProperty<IImage?> ArtworkProperty = AvaloniaProperty.Register<CoverPlayGesture, IImage?>(nameof(Artwork));
+        /// <summary>Chooses clear refraction or a diffused sample of the same underlying art.</summary>
+        public static readonly StyledProperty<bool> RefractsArtworkProperty = AvaloniaProperty.Register<CoverPlayGesture, bool>(nameof(RefractsArtwork), true);
+        private Bitmap? _frostedCover;
+        /// <summary>Identifies the directional edge highlight around the lens.</summary>
+        public static readonly StyledProperty<IBrush?> RimBrushProperty = AvaloniaProperty.Register<CoverPlayGesture, IBrush?>(nameof(RimBrush));
         /// <summary>Identifies the theme-aware play-glyph and focus-ring color.</summary>
         public static readonly StyledProperty<IBrush?> GlyphBrushProperty = AvaloniaProperty.Register<CoverPlayGesture, IBrush?>(nameof(GlyphBrush), Brushes.White);
         /// <summary>Exposes the real reversible paint progress without changing layout.</summary>
         public static readonly DirectProperty<CoverPlayGesture, double> ProgressProperty = AvaloniaProperty.RegisterDirect<CoverPlayGesture, double>(nameof(Progress), control => control.Progress);
         /// <summary>Retains a centered play shape on this control's dispatcher without allocating during an animation.</summary>
         private readonly Geometry _playGlyph = Geometry.Parse("M -2.7,-4.55 C -3.15,-4.8 -3.65,-4.5 -3.65,-3.98 L -3.65,3.98 C -3.65,4.5 -3.15,4.8 -2.7,4.55 L 4.35,.65 C 4.86,.36 4.86,-.36 4.35,-.65 Z");
-        /// <summary>Provides a restrained diagonal glass highlight without per-frame brush allocation.</summary>
-        private readonly LinearGradientBrush _glassHighlight = new()
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-            GradientStops = new GradientStops
-            {
-                new(Color.FromArgb(58, 255, 255, 255), 0),
-                new(Color.FromArgb(10, 255, 255, 255), .55),
-                new(Colors.Transparent, 1)
-            }
-        };
-        /// <summary>Keeps the resting button's ambient shadow centered so its two edge clearances remain equal.</summary>
-        private static readonly BoxShadows ButtonShadow = new(new BoxShadow { Blur = 8, Color = Color.FromArgb(42, 0, 0, 0) });
         /// <summary>Caps the actual speed of both the moving center and growing button edges in logical pixels per second.</summary>
         private const double MaximumEdgeSpeed = 2200;
         /// <summary>Prevents small cards from traversing the complete path too quickly.</summary>
@@ -140,6 +134,24 @@ namespace MajMusic.Presentation.Theme
             get => GetValue(SurfaceBrushProperty);
             set => SetValue(SurfaceBrushProperty, value);
         }
+        /// <summary>Gets or sets whether the material acts as a clear lens.</summary>
+        public bool RefractsArtwork
+        {
+            get => GetValue(RefractsArtworkProperty);
+            set => SetValue(RefractsArtworkProperty, value);
+        }
+        /// <summary>Gets or sets the cached artwork painted underneath this control.</summary>
+        public IImage? Artwork
+        {
+            get => GetValue(ArtworkProperty);
+            set => SetValue(ArtworkProperty, value);
+        }
+        /// <summary>Gets or sets the lens rim drawn on top of the tinted cover.</summary>
+        public IBrush? RimBrush
+        {
+            get => GetValue(RimBrushProperty);
+            set => SetValue(RimBrushProperty, value);
+        }
         /// <summary>Gets or sets the current theme's play-glyph color.</summary>
         public IBrush? GlyphBrush
         {
@@ -151,7 +163,7 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Gets completion of the current click, committed drag or rollback.</summary>
         public Task TransitionUpdate => _transitionUpdate;
 
-        /// <summary>Limits hit testing to the rounded corner button, including a modest minimum touch target.</summary>
+        /// <summary>Keeps the quick-play target within the artwork, with room for a fingertip even on small cards.</summary>
         /// <param name="point">The point relative to this full-card overlay.</param>
         /// <returns>Whether this point belongs to the initial play affordance.</returns>
         public bool HitTest(Point point)
@@ -161,14 +173,13 @@ namespace MajMusic.Presentation.Theme
                 return false;
             }
 
-            var (center, halfSize) = InitialButton();
-            var delta = point - center;
-            var hitHalfSize = Math.Max(18, halfSize);
-            var corner = hitHalfSize * .56;
-            var cornerX = Math.Max(0, Math.Abs(delta.X) - (hitHalfSize - corner));
-            var cornerY = Math.Max(0, Math.Abs(delta.Y) - (hitHalfSize - corner));
-            return new Rect(Bounds.Size).Contains(point) && Math.Abs(delta.X) <= hitHalfSize && Math.Abs(delta.Y) <= hitHalfSize
-                && cornerX * cornerX + cornerY * cornerY <= corner * corner;
+            var (center, halfSize) = InitialButton(out var cover);
+            // Keep a small gutter at the artwork seam: a rounded pointer coordinate on the title side still opens details.
+            var area = cover.Deflate(Math.Min(3, cover.Width / 4));
+            var side = Math.Min(area.Width, Math.Max(44, 2 * halfSize));
+            var left = Math.Clamp(center.X - side / 2, area.Left, Math.Max(area.Left, area.Right - side));
+            var top = Math.Clamp(center.Y - side / 2, area.Top, Math.Max(area.Top, area.Bottom - side));
+            return new Rect(left, top, side, side).Contains(point);
         }
 
         /// <inheritdoc />
@@ -176,6 +187,7 @@ namespace MajMusic.Presentation.Theme
         {
             base.OnAttachedToVisualTree(e);
             _attached = true;
+            RefreshFrost();
             _level = ArcMotion.GetEffectiveLevel(this);
             ResetGesture();
         }
@@ -184,6 +196,7 @@ namespace MajMusic.Presentation.Theme
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             _attached = false;
+            RefreshFrost();
             ResetGesture();
             base.OnDetachedFromVisualTree(e);
         }
@@ -192,7 +205,7 @@ namespace MajMusic.Presentation.Theme
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
             base.OnPropertyChanged(change);
-            if (change.Property == AccentProperty || change.Property == GlyphBrushProperty)
+            if (change.Property == AccentProperty || change.Property == RimBrushProperty)
             {
                 RefreshPens();
             }
@@ -204,7 +217,12 @@ namespace MajMusic.Presentation.Theme
                 ResetGesture();
             }
 
-            if (change.Property == AccentProperty || change.Property == SurfaceBrushProperty || change.Property == GlyphBrushProperty
+            if (change.Property == ArtworkProperty || change.Property == RefractsArtworkProperty || change.Property == IsVisibleProperty)
+            {
+                RefreshFrost();
+            }
+            if (change.Property == RefractsArtworkProperty || change.Property == ArtworkProperty || change.Property == RimBrushProperty || change.Property == AccentProperty
+                || change.Property == SurfaceBrushProperty || change.Property == GlyphBrushProperty
                 || change.Property == CoverFractionProperty || change.Property == IsFocusedProperty)
             {
                 InvalidateVisual();
@@ -276,7 +294,7 @@ namespace MajMusic.Presentation.Theme
 
             e.Handled = true;
             e.PreventGestureRecognition();
-            var (center, _) = InitialButton();
+            var (center, _) = InitialButton(out _);
             var travel = Math.Max(72, Bounds.Width - center.X);
             _targetProgress = Math.Clamp(distance.X / travel, 0, 1);
             RequestNextFrame();
@@ -295,7 +313,7 @@ namespace MajMusic.Presentation.Theme
             e.PreventGestureRecognition();
             var delta = e.GetPosition(this) - _pressPosition;
             var click = !_dragging && Math.Abs(delta.X) < DirectionSlop && Math.Abs(delta.Y) < DirectionSlop;
-            var (start, _) = InitialButton();
+            var (start, _) = InitialButton(out _);
             var releasedTarget = Math.Clamp(delta.X / Math.Max(72, Bounds.Width - start.X), 0, 1);
             var commit = click || _dragging && releasedTarget >= CommitProgress;
             ReleasePointer();
@@ -358,7 +376,7 @@ namespace MajMusic.Presentation.Theme
                 return;
             }
 
-            var (start, initialRadius) = InitialButton();
+            var (start, initialRadius) = InitialButton(out var cover);
             var center = start;
             var radius = initialRadius;
             var opacity = (IsEffectivelyEnabled ? 1 : .4) * _restoreOpacity;
@@ -378,21 +396,8 @@ namespace MajMusic.Presentation.Theme
             {
                 var rect = new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2);
                 var shape = new RoundedRect(rect, radius * .56);
-                using (context.PushOpacity(.58 + _progress * .1))
-                {
-                    context.DrawRectangle(SurfaceBrush, null, shape, ButtonShadow);
-                }
-
-                context.DrawRectangle(_glassHighlight, null, shape);
-                using (context.PushOpacity(.04 + _progress * .05))
-                {
-                    context.DrawRectangle(Accent, null, shape);
-                }
-
-                using (context.PushOpacity(.22 + _progress * .12))
-                {
-                    context.DrawRectangle(null, _edgePen, new RoundedRect(rect.Deflate(.375), Math.Max(0, radius * .56 - .375)));
-                }
+                ArtworkLens.Draw(context, Artwork, _frostedCover, RefractsArtwork, cover, rect, radius * .56);
+                context.DrawRectangle(SurfaceBrush, _edgePen, shape);
 
                 if (IsFocused && Classes.Contains(":focus-visible") && _progress == 0)
                 {
@@ -407,14 +412,22 @@ namespace MajMusic.Presentation.Theme
             }
         }
 
+        private void RefreshFrost()
+        {
+            _frostedCover?.Dispose();
+            _frostedCover = _attached && IsVisible && !RefractsArtwork && Artwork is Bitmap bitmap
+                ? FrostedArtwork.CreateImage(bitmap) : null;
+        }
+
         /// <summary>Places the button with identical right and bottom clearances inside the actual square artwork.</summary>
+        /// <param name="cover">The square artwork in card-local coordinates.</param>
         /// <returns>The button center and half its side length in card-local logical pixels.</returns>
-        private (Point Center, double HalfSize) InitialButton()
+        private (Point Center, double HalfSize) InitialButton(out Rect cover)
         {
             var fraction = double.IsFinite(CoverFraction) ? Math.Clamp(CoverFraction, .1, 1) : .5;
             var outline = MusicGeometry.OutlineWidth;
             var edge = Math.Max(1, Math.Min(Bounds.Height - outline * 2, (Bounds.Width - outline * 2) * fraction));
-            var cover = new Rect(outline, outline, edge, edge);
+            cover = new Rect(outline, outline, edge, edge);
             var halfSize = edge / 6;
             var inset = Math.Clamp(edge * .06, 4, 10);
             return (new Point(cover.Right - inset - halfSize, cover.Bottom - inset - halfSize), halfSize);
@@ -507,7 +520,7 @@ namespace MajMusic.Presentation.Theme
                     var step = Math.Min(Math.Abs(error), maximumRate * seconds);
                     if (!reduced)
                     {
-                        var (start, halfSide) = InitialButton();
+                        var (start, halfSide) = InitialButton(out _);
                         var path = new CoverPlayTrajectory(Bounds.Size, start, halfSide);
                         var current = path.GetPose(_progress);
                         var target = path.GetPose(_targetProgress);
@@ -706,7 +719,7 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Rebuilds theme-dependent pens only when their source brushes change.</summary>
         private void RefreshPens()
         {
-            _edgePen = GlyphBrush is { } glyph ? new Pen(glyph, .75) : null;
+            _edgePen = RimBrush is { } rim ? new Pen(rim, 1) : null;
             _focusPen = Accent is { } accent ? new Pen(accent, 1.25) : null;
         }
 

@@ -5,27 +5,20 @@ using MajMusic.Core.Models;
 
 namespace MajMusic.Presentation.ViewModels
 {
-    /// <summary>Applies immediate appearance choices and observes their independent local persistence.</summary>
+    /// <summary>Projects immediate visual preferences and coalesces their narrow local writes.</summary>
     public sealed partial class MainViewModel
     {
-        /// <summary>Protects the current merged preference worker's ownership.</summary>
         private readonly object _appearanceGate = new();
-        /// <summary>Stores the toolkit-independent selected appearance.</summary>
         private AppearancePreference _themePreference = AppearancePreference.Dark;
-        /// <summary>Distinguishes restored preferences from default construction state.</summary>
+        private SurfaceStyle _materialPreference = SurfaceStyle.LiquidGlass;
+        private AppearancePreference? _queuedTheme;
+        private SurfaceStyle? _queuedMaterial;
         private bool _appearanceInitialized;
-        /// <summary>Records an explicit choice made while startup preferences are loading.</summary>
-        private bool _appearancePendingBeforeLoad;
-        /// <summary>Orders explicit user choices while one local write is pending.</summary>
-        private long _appearanceVersion;
-        /// <summary>Identifies the worker that may release current save ownership.</summary>
-        private long _appearanceWorkerId;
-        /// <summary>Ensures one appearance save worker coalesces rapid choices.</summary>
         private bool _appearanceWorkerRunning;
-        /// <summary>Exposes the latest observed appearance-save batch.</summary>
+        private long _appearanceWorkerId;
         private Task _appearanceSettingsUpdate = Task.CompletedTask;
 
-        /// <summary>Gets the three supported appearance choices displayed by both platform presentations.</summary>
+        /// <summary>Gets the theme choices displayed by both platform presentations.</summary>
         public IReadOnlyList<AppearanceOption> AppearanceOptions { get; } =
         [
             new(AppearancePreference.Dark, "深色"),
@@ -33,44 +26,56 @@ namespace MajMusic.Presentation.ViewModels
             new(AppearancePreference.System, "跟随系统")
         ];
 
-        /// <summary>Gets or sets the immediate appearance preference without referencing a UI theme runtime.</summary>
+        /// <summary>Gets or sets the immediate light, dark or system preference.</summary>
         public AppearancePreference ThemePreference
         {
             get => _themePreference;
             set
             {
-                if (Volatile.Read(ref _isDisposing))
+                if (Volatile.Read(ref _isDisposing) || _themePreference == value)
                 {
                     return;
                 }
-
                 if (!Enum.IsDefined(value))
                 {
                     throw new ArgumentOutOfRangeException(nameof(value));
                 }
-
-                if (_themePreference != value && !_appearanceInitialized)
+                lock (_appearanceGate)
                 {
-                    _appearancePendingBeforeLoad = true;
+                    _queuedTheme = value;
                 }
-
-                if (SetField(ref _themePreference, value))
-                {
-                    _settings = _settings with { Appearance = value };
-                    OnPropertyChanged(nameof(SelectedAppearanceOption));
-                    if (_appearanceInitialized)
-                    {
-                        QueueAppearanceSettingsUpdate();
-                    }
-                    else
-                    {
-                        _appearancePendingBeforeLoad = true;
-                    }
-                }
+                _settings = _settings with { Appearance = value };
+                SetField(ref _themePreference, value);
+                OnPropertyChanged(nameof(SelectedAppearanceOption));
+                StartAppearanceSave();
             }
         }
 
-        /// <summary>Gets or selects a real appearance option while ignoring a selector's transient empty selection.</summary>
+        /// <summary>Gets or sets the material without changing the current color scheme.</summary>
+        public SurfaceStyle MaterialPreference
+        {
+            get => _materialPreference;
+            set
+            {
+                if (Volatile.Read(ref _isDisposing) || _materialPreference == value)
+                {
+                    return;
+                }
+                if (!Enum.IsDefined(value))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                }
+                lock (_appearanceGate)
+                {
+                    _queuedMaterial = value;
+                }
+                _settings = _settings with { Material = value };
+                SetField(ref _materialPreference, value);
+                StartAppearanceSave();
+            }
+        }
+
+        /// <summary>Gets or selects a real appearance option while ignoring a transient empty selection.</summary>
         public AppearanceOption? SelectedAppearanceOption
         {
             get => AppearanceOptions.First(option => option.Value == ThemePreference);
@@ -83,96 +88,79 @@ namespace MajMusic.Presentation.ViewModels
             }
         }
 
-        /// <summary>Gets completion of the most recently coalesced appearance save.</summary>
+        /// <summary>Gets completion of the most recently coalesced save.</summary>
         public Task AppearanceSettingsUpdate => Volatile.Read(ref _appearanceSettingsUpdate);
-        /// <summary>Gets whether a host can apply restored or explicitly edited appearance rather than a construction default.</summary>
-        internal bool IsAppearanceInitialized => _appearanceInitialized || _appearancePendingBeforeLoad;
+        internal bool IsAppearanceInitialized => _appearanceInitialized || _queuedTheme.HasValue;
+        internal bool IsMaterialInitialized => _appearanceInitialized || _queuedMaterial.HasValue;
 
-        /// <summary>Drains earlier local writes before loading a replacement preference snapshot.</summary>
-        /// <returns>A task representing completed previous appearance persistence.</returns>
         private async Task PrepareAppearanceSettingsAsync()
         {
             await AppearanceSettingsUpdate;
             _appearanceInitialized = false;
         }
 
-        /// <summary>Restores a persisted appearance while retaining an explicit startup edit.</summary>
-        /// <param name="appearance">The appearance read from the current settings file.</param>
-        private void RestoreAppearanceSettings(AppearancePreference appearance)
+        /// <summary>Restores both axes independently so an early edit to one does not discard the other.</summary>
+        private void RestoreAppearanceSettings(AppSettings loaded)
         {
-            if (!_appearancePendingBeforeLoad)
-            {
-                _themePreference = appearance;
-            }
-
-            _settings = _settings with { Appearance = _themePreference };
+            _themePreference = _queuedTheme ?? loaded.Appearance;
+            _materialPreference = _queuedMaterial ?? loaded.Material;
+            _settings = _settings with { Appearance = _themePreference, Material = _materialPreference };
             _appearanceInitialized = true;
             OnPropertyChanged(nameof(ThemePreference));
             OnPropertyChanged(nameof(SelectedAppearanceOption));
-            if (_appearancePendingBeforeLoad)
-            {
-                _appearancePendingBeforeLoad = false;
-                QueueAppearanceSettingsUpdate();
-            }
+            OnPropertyChanged(nameof(MaterialPreference));
+            StartAppearanceSave();
         }
 
-        /// <summary>Schedules a tracked local save without occupying the workspace's user-operation state.</summary>
-        private void QueueAppearanceSettingsUpdate()
+        private void StartAppearanceSave()
         {
             long workerId;
             lock (_appearanceGate)
             {
-                _appearanceVersion++;
-                if (_appearanceWorkerRunning)
+                if (!_appearanceInitialized || _appearanceWorkerRunning || (!_queuedTheme.HasValue && !_queuedMaterial.HasValue))
                 {
                     return;
                 }
-
                 _appearanceWorkerRunning = true;
                 workerId = ++_appearanceWorkerId;
             }
-
             Volatile.Write(ref _appearanceSettingsUpdate, RunTrackedAsync(() => SaveAppearanceSettingsAsync(workerId)));
         }
 
-        /// <summary>Persists the latest local choice and drains an already authorized final write during shutdown.</summary>
-        /// <param name="workerId">The worker permitted to release this batch.</param>
-        /// <returns>A task representing all choices merged into this observed batch.</returns>
+        /// <summary>Drains edits in batches, including the last authorized write on shutdown.</summary>
         private async Task SaveAppearanceSettingsAsync(long workerId)
         {
+            await Task.Yield();
             try
             {
-                await Task.Yield();
                 while (true)
                 {
-                    long version;
-                    AppearancePreference appearance;
+                    AppearancePreference? appearance;
+                    SurfaceStyle? material;
                     lock (_appearanceGate)
                     {
-                        version = _appearanceVersion;
-                        appearance = ThemePreference;
+                        appearance = _queuedTheme;
+                        material = _queuedMaterial;
+                        if (!appearance.HasValue && !material.HasValue)
+                        {
+                            _appearanceWorkerRunning = false;
+                            return;
+                        }
+                        _queuedTheme = null;
+                        _queuedMaterial = null;
                     }
-
                     if (_workspace is IAppearancePreferencesWorkspace preferences)
                     {
-                        await preferences.UpdateAppearanceAsync(appearance, CancellationToken.None);
+                        await preferences.UpdateVisualPreferencesAsync(appearance, material, CancellationToken.None);
                     }
                     else
                     {
                         var current = await _workspace.LoadSettingsAsync(CancellationToken.None);
-                        await _workspace.SaveSettingsAsync(current with { Appearance = appearance }, CancellationToken.None);
-                    }
-
-                    _settings = _settings with { Appearance = ThemePreference };
-                    lock (_appearanceGate)
-                    {
-                        if (version != _appearanceVersion)
+                        await _workspace.SaveSettingsAsync(current with
                         {
-                            continue;
-                        }
-
-                        _appearanceWorkerRunning = false;
-                        return;
+                            Appearance = appearance ?? current.Appearance,
+                            Material = material ?? current.Material
+                        }, CancellationToken.None);
                     }
                 }
             }

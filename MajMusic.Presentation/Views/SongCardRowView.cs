@@ -94,7 +94,7 @@ namespace MajMusic.Presentation.Views
         {
             _attached = false;
             StopObservingRow();
-            BindCurrentRow();
+            // The child controls release their own media leases on detach. A temporary page switch can keep their bindings.
             base.OnDetachedFromVisualTree(e);
         }
 

@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:views="using:MajMusic.Presentation.Views"
+             x:Class="MajMusic.Presentation.Views.LibrarySearchSuggestions"
+             VerticalAlignment="Top" MaxHeight="420" Focusable="False" IsHitTestVisible="False">
+    <UserControl.Styles>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Height" Value="44" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+        <Style Selector="ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderThickness" Value="1" /><Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource MusicOpticalEdgeBrush}" />
+        </Style>
+        <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource MusicWellBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource MusicOpticalEdgeBrush}" />
+        </Style>
+        <Style Selector="Path.suggestionGlyph">
+            <Setter Property="Stroke" Value="{DynamicResource MusicMutedBrush}" />
+        </Style>
+        <Style Selector="ListBoxItem:selected Border.suggestionTile">
+            <Setter Property="Background" Value="{DynamicResource MusicActionBrush}" />
+        </Style>
+        <Style Selector="ListBoxItem:selected Path.suggestionGlyph">
+            <Setter Property="Stroke" Value="{DynamicResource MusicActionInkBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <arc:PresenceHost x:Name="MenuPresence" IsPresent="False" Mode="Drop" Offset="5">
+        <Border Padding="5" Background="{DynamicResource MusicPopupBrush}" BorderBrush="{DynamicResource MusicOpticalEdgeBrush}"
+                BorderThickness="1" CornerRadius="13">
+            <ListBox x:Name="SuggestionsList" Focusable="False" AutoScrollToSelectedItem="True" Tapped="OnSuggestionTapped"
+                     AutomationProperties.Name="搜索联想" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="views:SearchSuggestionRow">
+                        <Grid ColumnDefinitions="26,*,Auto" ColumnSpacing="8" AutomationProperties.Name="{Binding AccessibleName}">
+                            <Border Classes="suggestionTile" Width="26" Height="26" CornerRadius="7" VerticalAlignment="Center">
+                                <Path Classes="suggestionGlyph" Data="{Binding Icon}" Width="16" Height="16" Stretch="Uniform" StrokeThickness="1.7"
+                                      StrokeLineCap="Round" StrokeJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource MusicTextBrush}"><Run Text="{Binding Before}"/><Run Text="{Binding Match}" FontWeight="Bold" Foreground="{DynamicResource MusicPlayerLabelBrush}"/><Run Text="{Binding After}"/></TextBlock>
+                            <TextBlock Grid.Column="2" Text="{Binding Label}" FontSize="12" Foreground="{DynamicResource MusicMutedBrush}" VerticalAlignment="Center" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+    </arc:PresenceHost>
+</UserControl>

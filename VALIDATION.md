@@ -4,7 +4,7 @@
 
 ```powershell
 dotnet run --project MajMusic.Tests/MajMusic.Tests.csproj -c Release
-dotnet run --project MajMusic.Tests/MajMusic.Tests.csproj -c Release -- song-details-layout scroll-gutters majview-runtime majview-session
+dotnet run --project MajMusic.Tests/MajMusic.Tests.csproj -c Release -- song-details-layout native-chart-entry chart-source-layout native-chart-session majmusic-playfield
 ```
 
 其他专项检查：
@@ -16,9 +16,11 @@ dotnet run --project MajMusic.Tests/MajMusic.Tests.csproj -c Release -- song-det
 | `source-transport auth-boundaries cloud-collection-sync` | 网络隔离、登录状态和云端收藏 |
 | `surface-motion mobile-player-gesture rapid-nav-icons` | 过渡、触摸和快速切页 |
 | `desktop-audio desktop-integration desktop-metadata desktop-audio-controls` | LibVLC 播放、参数读取和音量控制 |
+| `simai-source chart-drafts chart-source-layout` | 音符定位、草稿保存与恢复、桌面和手机源码编辑 |
+| `native-chart-entry majmusic-playfield` | 双端原生预览入口、全屏交互与谱面绘制 |
 | `native-vault` | 系统凭据存储 |
 | `desktop-output` | 默认设备输出测试音 |
 
-Android 冷启动、签名和凭据验证见 [开发工具](Tools/README.md)。需要在对应设备上确认后台播放、系统 WebView 和本地目录授权。
+Android 冷启动、签名和凭据验证见 [开发工具](Tools/README.md)。需要在对应设备上确认后台播放、原生谱面的音画同步和本地目录授权。
 
 MajView 的运行方式见 [谱面预览](docs/ChartPreview.md)。Windows 实际切页记录可用 [NativeNavigation](Tools/Diagnostics/NativeNavigation/README.md) 重测。

@@ -11,7 +11,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Protects ownership of a coalesced local preference write.</summary>
         private readonly object _cardLayoutSettingsGate = new();
         /// <summary>Retains the immediate toolkit-independent list format.</summary>
-        private SongCardLayout _selectedCardLayout = SongCardLayout.Loose;
+        private SongCardLayout _selectedCardLayout = AppSettings.DefaultCardLayout;
         /// <summary>Distinguishes restored preferences from construction defaults.</summary>
         private bool _cardLayoutSettingsInitialized;
         /// <summary>Preserves an explicit layout choice made while initialization is loading.</summary>
