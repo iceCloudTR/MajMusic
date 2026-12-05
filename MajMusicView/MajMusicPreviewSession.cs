@@ -8,11 +8,12 @@ using MajMusic.Core.Models;
 namespace MajMusicView
 {
     /// <summary>Runs native chart practice over one set of resolved media.</summary>
-    public sealed class MajMusicPreviewSession : IMajViewPreviewSession
+    public sealed partial class MajMusicPreviewSession : IMajViewPreviewSession
     {
         private static readonly TimeSpan PlaybackTick = TimeSpan.FromMilliseconds(10);
         private static readonly TimeSpan PositionReportInterval = TimeSpan.FromMilliseconds(100);
         private readonly Lock _gate = new();
+        private readonly Lock _clockGate = new();
         private readonly CancellationTokenSource _lifetime = new();
         private readonly SemaphoreSlim _wake = new(0, 1);
         private readonly Func<INativeChartMedia> _createMedia;
@@ -29,6 +30,7 @@ namespace MajMusicView
         private Task? _coverWork;
         private Task? _disposal;
         private INativeChartMedia? _media;
+        private PlaybackSample _playbackSample;
         private int[]? _waveform;
         private Bitmap? _cover;
         private bool _closed;
@@ -102,6 +104,31 @@ namespace MajMusicView
 
         /// <summary>Gets whether the media worker stopped before or during playback.</summary>
         public bool MediaFailed => _mediaFailed;
+
+        /// <summary>Gets the playfield time from the same audio sample used to schedule feedback.</summary>
+        /// <param name="seekRevision">The seek identity currently shown by the host.</param>
+        /// <param name="seconds">The live audio position, projected up to one playback tick past the sample.</param>
+        /// <returns>Whether the session has a playing sample for the current chart and seek.</returns>
+        public bool TryGetLivePosition(int seekRevision, out double seconds)
+        {
+            PlaybackSample sample;
+            lock (_clockGate)
+            {
+                sample = _playbackSample;
+            }
+            var intent = Volatile.Read(ref _intent);
+            if (intent is not { Playing: true } || _mediaFailed || _lifetime.IsCancellationRequested
+                || sample.Rate <= 0 || sample.Rate != intent.Options.Speed || sample.Generation != intent.Generation
+                || sample.SeekRevision != seekRevision || intent.SeekRevision != seekRevision)
+            {
+                seconds = 0;
+                return false;
+            }
+
+            var elapsed = Math.Clamp(Stopwatch.GetElapsedTime(sample.Timestamp).TotalSeconds, 0, PlaybackTick.TotalSeconds);
+            seconds = Math.Min(sample.Position + elapsed * sample.Rate, sample.End);
+            return true;
+        }
 
         /// <summary>Notifies the host when the visible chart, cover or video image changes.</summary>
         public event EventHandler? VisualChanged;
@@ -241,7 +268,7 @@ namespace MajMusicView
         // Called under _gate. A PV owns the background from entry, including while its first frame decodes.
         private void PrepareStillBackground(bool videoUnavailable = false)
         {
-            if ((Assets.VideoPath is null || videoUnavailable) && Assets.CoverPath is { } path)
+            if ((videoUnavailable || _resolveVideo is null && Assets.VideoPath is null) && Assets.CoverPath is { } path)
             {
                 _coverWork ??= Task.Run(() => LoadCoverAsync(path));
             }
@@ -284,7 +311,8 @@ namespace MajMusicView
                 Volatile.Write(ref _media, media);
                 media.VideoFrameChanged += OnMediaFrameChanged;
                 media.VideoUnavailable += OnVideoUnavailable;
-                await media.OpenAsync(Assets, token).ConfigureAwait(false);
+                await media.OpenAsync(_resolveVideo is null || Assets.VideoPath is null ? Assets : Assets with { VideoPath = null }, token)
+                    .ConfigureAwait(false);
                 if (!(media.Duration > 0) || !double.IsFinite(media.Duration))
                 {
                     throw new InvalidDataException("谱面音轨没有有效时长。");
@@ -347,6 +375,20 @@ namespace MajMusicView
                         applied = intent;
                     }
 
+                    // A newer seek or pause might have arrived while awaiting the platform transport.
+                    if (!ReferenceEquals(intent, Volatile.Read(ref _intent)))
+                    {
+                        continue;
+                    }
+                    if (!_mediaOpened)
+                    {
+                        lock (_gate)
+                        {
+                            _mediaOpened = true;
+                            UpdateDeferredVideo();
+                        }
+                    }
+
                     if (generation != scene.Generation)
                     {
                         generation = scene.Generation;
@@ -354,6 +396,7 @@ namespace MajMusicView
                             media.Playing, Notes: scene.Chart.CreateTimeline(duration)));
                     }
                     // A decoder can seek only to a sample or millisecond. Keep a paused judgement at its exact chart time.
+                    var sampleTime = Stopwatch.GetTimestamp();
                     var position = Math.Clamp(parkedPosition ?? media.Position, 0, duration);
                     var playing = media.Playing;
                     var reachedDecoderEnd = !changed && reportedPlaying && intent.Playing && position >= end;
@@ -373,6 +416,10 @@ namespace MajMusicView
                             playing = false;
                             changed = true;
                         }
+                    }
+                    lock (_clockGate)
+                    {
+                        _playbackSample = new(generation, intent.SeekRevision, position, end, playing ? intent.Options.Speed : 0, sampleTime);
                     }
                     if (intent.NeedWaveform && waveformGeneration != generation)
                     {
@@ -485,7 +532,8 @@ namespace MajMusicView
         {
             try
             {
-                await Task.WhenAll(_worker ?? Task.CompletedTask, _parse ?? Task.CompletedTask, _coverWork ?? Task.CompletedTask)
+                await Task.WhenAll(_worker ?? Task.CompletedTask, _parse ?? Task.CompletedTask, _coverWork ?? Task.CompletedTask,
+                    _videoWork ?? Task.CompletedTask)
                     .ConfigureAwait(false);
             }
             finally
@@ -501,6 +549,8 @@ namespace MajMusicView
                 _wake.Dispose();
             }
         }
+
+        private readonly record struct PlaybackSample(int Generation, int SeekRevision, double Position, double End, double Rate, long Timestamp);
 
         private sealed record Scene(int Generation, MajMusicChart Chart, PlayfieldSchedule Schedule, NativeChartEffects.Cue[] Cues);
     }

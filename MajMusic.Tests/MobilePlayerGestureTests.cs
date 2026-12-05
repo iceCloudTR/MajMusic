@@ -75,6 +75,7 @@ namespace MajMusic.Tests
                     model.SelectedTrack = selected;
                     Swipe(window, CenterInWindow(grabber, window), new Vector(0, -90));
                     await WaitAsync(() => sheet.IsOpen, timeout.Token);
+                    await WaitAsync(() => model.IsPlaying, timeout.Token);
                     Layout(window);
                     CheckSingleGrabber(window, mobile, grabber, player);
                     TestAssert.True(model.SelectedTrack?.Id == playing.Id && playback.Queue.Current?.Id == playing.Id
@@ -91,6 +92,7 @@ namespace MajMusic.Tests
                         Swipe(window, PlayerPoint(player, window), movement);
                         await WaitAsync(() => sheet.IsOpen, timeout.Token);
                         await ((InterruptibleSongSheet)sheet).SheetUpdate.WaitAsync(timeout.Token);
+                        await WaitAsync(() => model.IsPlaying, timeout.Token);
                         TestAssert.True(!((InterruptibleSongSheet)sheet).IsExpanded && model.SelectedTrack?.Id == playing.Id
                             && playback.Queue.Current?.Id == playing.Id && model.IsPlaying,
                             "Both a player tap and a light upward pull must open compact details for the actual playing song.");
@@ -246,9 +248,13 @@ namespace MajMusic.Tests
                 TestAssert.True(sheet.TransitionProgress is > 0 and < 1 && firstHeight > closedHeight + 3
                     && player.Bounds.Height > firstHeight + 3 && Math.Abs(player.TranslatePoint(new Point(0, player.Bounds.Height), window)!.Value.Y - bottom) <= 1,
                     $"The visible glass must grow with the finger while its bottom stays anchored: {closedHeight}, {firstHeight}, {player.Bounds.Height}.");
+                var owner = (MainViewModel)mobile.DataContext!;
+                await WaitAsync(() => !owner.IsPlaying, token);
+                TestAssert.True(sheet.IsDragging, "The audio must pause before the player pull releases its contact.");
             }
 
             await sheet.SheetUpdate.WaitAsync(token);
+            await WaitAsync(() => ((MainViewModel)mobile.DataContext!).IsPlaying, token);
             Layout(window);
             TestAssert.True(!sheet.IsOpen && Math.Abs(player.Bounds.Height - closedHeight) <= 1
                 && Math.Abs(player.TranslatePoint(new Point(0, player.Bounds.Height), window)!.Value.Y - bottom) <= 1,
@@ -348,6 +354,7 @@ namespace MajMusic.Tests
                 "Cancelling a downward contact must restore full height instead of retaining the gesture's transient displacement.");
             Swipe(window, CenterInWindow(handle, window), new Vector(0, compactOffset * .7));
             await sheet.SheetUpdate.WaitAsync(token);
+            await WaitAsync(() => model.IsPlaying, token);
             Layout(window);
             TestAssert.True(sheet.IsOpen && !sheet.IsExpanded && Math.Abs(sheet.PanelOffset - compactOffset) < 2
                 && playback.Snapshot.Track?.Id == track && playback.Queue.Current?.Id == track && model.IsPlaying,

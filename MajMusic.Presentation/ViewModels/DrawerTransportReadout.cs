@@ -1,6 +1,8 @@
 #nullable enable
 
 using MajMusic.Core.Models;
+using MajMusic.Core.Playback;
+using global::MajMusicView;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -29,6 +31,33 @@ namespace MajMusic.Presentation.ViewModels
 
     public sealed partial class MainViewModel : ITransportReadout
     {
+        /// <summary>Keeps an untouched music player empty when the mobile drawer closes its first preview.</summary>
+        internal bool PreserveEmptyDrawerTransport { get; set; }
+
+        internal MusicTrack? PlayingMusicForDrawerDrag =>
+            _playback.Snapshot is { State: PlaybackState.Playing } snapshot ? snapshot.Track : null;
+
+        internal Task PauseMusicForDrawerDragAsync(MusicTrack track) =>
+            RunTransportAsync(() => _playback.PauseForSeekAsync(track.Id, _lifetime.Token));
+
+        internal Task ResumeMusicAfterDrawerDragAsync(MusicTrack track, Func<bool> canResume) =>
+            RunTransportAsync(async () =>
+            {
+                await _returnToMusic;
+                if (canResume() && !IsSongChartPreviewSelected && SamePreviewTrack(track, _playback.Snapshot.Track))
+                {
+                    await _playback.ResumeAfterInspectionAsync(track.Id, _lifetime.Token);
+                }
+            });
+
+        internal void ResumeChartAfterDrawerDrag(MajMusicPreviewSession session)
+        {
+            if (!_chartPlaying && IsSongChartPreviewSelected && ReferenceEquals(NativeChartPreview, session))
+            {
+                ToggleChartPlayback();
+            }
+        }
+
         /// <summary>Shows the destination clock during a drag without opening media or seeking the active player.</summary>
         internal ITransportReadout ReadDrawerTransport(bool chart, ITransportReadout? previous)
         {
@@ -38,17 +67,16 @@ namespace MajMusic.Presentation.ViewModels
             }
 
             var music = MusicTransportTrack;
-            // Keep one moving clock when both ends show the same song, including the first
-            // preview that becomes parked music on returning to an empty queue.
+            // Both ends of a same-song handoff can use the existing clock.
             if ((music is not null && SamePreviewTrack(SelectedTrack, music)) ||
-                (!chart && music is null && _chartHasResumePosition && _playback.Queue.Current is null))
+                (!PreserveEmptyDrawerTransport && !chart && music is null && _chartHasResumePosition && _playback.Queue.Current is null))
             {
                 return this;
             }
             var track = chart ? SelectedTrack : music;
             var parked = _playbackSnapshot.Track is null ? _pendingSong : null;
-            var position = chart ? 0 : parked?.Position ?? _playbackSnapshot.Position.TotalSeconds;
-            double? duration = chart ? null : parked?.Duration ?? _playbackSnapshot.Duration?.TotalSeconds;
+            var position = chart || track is null ? 0 : parked?.Position ?? _playbackSnapshot.Position.TotalSeconds;
+            double? duration = chart || track is null ? null : parked?.Duration ?? _playbackSnapshot.Duration?.TotalSeconds;
             var seconds = duration ?? track?.Duration?.TotalSeconds ?? 0;
             if (previous is DrawerReadout snapshot && snapshot.Chart == chart && snapshot.TransportTrack == track
                 && snapshot.Duration == seconds)

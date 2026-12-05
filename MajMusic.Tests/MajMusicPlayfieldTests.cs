@@ -140,7 +140,6 @@ namespace MajMusic.Tests
                         widescreen.GetPixel(Side / 2, Side / 8) == SKColors.Black,
                         "A landscape cover fits the disc width and keeps the black margins above and below it.");
                 }
-                field.SetCover(null);
                 using var portraitPng = MakeTexture(SKColors.Green, 40, 80);
                 using var portraitFrame = new Bitmap(portraitPng);
                 field.SetVideoFrame(portraitFrame);
@@ -149,7 +148,21 @@ namespace MajMusic.Tests
                     TestAssert.True(portrait.GetPixel(Side / 8, Side / 2).Green > 90,
                         "A portrait PV fills the disc width and clips its overflow at the disc edge.");
                 }
+                field.SetBackgroundVisibility(.5, showCover: false);
+                using (var fading = SKBitmap.Decode(Capture(field)))
+                {
+                    TestAssert.True(fading.GetPixel(Side / 2, Side / 2).Green is > 50 and < 80,
+                        "A fading PV must blend over the black playfield, beneath the notes.");
+                }
+                field.SetBackgroundVisibility(0, showCover: false);
                 field.SetVideoFrame(null);
+                using (var collapsed = SKBitmap.Decode(Capture(field)))
+                {
+                    TestAssert.Equal(SKColors.Black, collapsed.GetPixel(Side / 2, Side / 2),
+                        "Hiding the PV during collapse must not expose the song cover.");
+                }
+                field.SetBackgroundVisibility(1, showCover: true);
+                field.SetCover(null);
                 VerifySkin(field, settings);
                 VerifyHoldPose(field, settings);
                 VerifyShine(field, settings);
@@ -1023,12 +1036,37 @@ namespace MajMusic.Tests
             TestAssert.True(!standardFrame.SequenceEqual(dxFrame), "DX must draw visibly different pixels at the same chart time.");
             field.SetSkin(standard);
             TestAssert.True(standardFrame.SequenceEqual(Capture(field)), "Returning to Standard must restore the same pixels.");
+            field.SetChart(Chart("1,"));
+            field.SetFrame(.97, settings);
+            using var standardTap = ChartSkin.Load(file => file == "TapSkins/tap.png" ? MakePaddedTap(122) : null);
+            using var dxTap = ChartSkin.Load(file => file == "TapSkins/tap.png" ? MakePaddedTap(180) : null);
+            var standardArea = CountTapPixels(standardTap);
+            var dxArea = CountTapPixels(dxTap);
+            TestAssert.True(standardArea > 0 && Math.Abs(standardArea - dxArea) <= standardArea * .1,
+                "A DX TAP's extra transparent padding must not shrink its visible ink.");
             field.SetSkin(null);
 
             var options = new ChartPracticeOptions { Skin = ChartSkinPreset.Dx };
             var saved = System.Text.Json.JsonSerializer.Serialize(options.Normalize());
             TestAssert.Equal(ChartSkinPreset.Dx, System.Text.Json.JsonSerializer.Deserialize<ChartPracticeOptions>(saved)!.Normalize().Skin,
                 "The selected skin must survive saving and restoring the practice settings.");
+
+            int CountTapPixels(ChartSkin? skin)
+            {
+                field.SetSkin(skin);
+                using var frame = SKBitmap.Decode(Capture(field));
+                return frame.Pixels.Count(static pixel => pixel == SKColors.Lime);
+            }
+
+            static Stream MakePaddedTap(int size)
+            {
+                using var bitmap = new SKBitmap(size, size);
+                bitmap.Erase(SKColors.Transparent);
+                var edge = size / 2;
+                bitmap.Erase(SKColors.Lime, new SKRectI(edge - 24, edge - 24, edge + 24, edge + 24));
+                using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+                return new MemoryStream(data.ToArray(), writable: false);
+            }
         }
 
         private static void VerifyShine(MajMusicPlayfield field, ChartPracticeOptions settings)

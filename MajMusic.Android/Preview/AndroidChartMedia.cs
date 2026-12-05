@@ -19,6 +19,7 @@ internal sealed class AndroidChartMedia : INativeChartMedia
     private readonly Lock _clock = new();
     private AndroidChartEffects? _effects;
     private AndroidChartVideo? _video;
+    private volatile bool _videoActive = true;
     private string? _audioPath;
     private long _sampleTime;
     private double _samplePosition;
@@ -54,15 +55,29 @@ internal sealed class AndroidChartMedia : INativeChartMedia
     public async Task OpenAsync(ChartPreviewAssets assets, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _effects = new AndroidChartEffects(_context);
         await _audio.OpenAsync(assets.AudioPath, cancellationToken).ConfigureAwait(false);
         _audioPath = assets.AudioPath;
         if (assets.VideoPath is { } path)
         {
-            _video = new AndroidChartVideo();
-            _video.FrameChanged += OnVideoChanged;
-            _video.Start(_context, path, () => Position, () => Playing,
-                () => VideoUnavailable?.Invoke(this, EventArgs.Empty));
+            StartVideo(path);
+        }
+    }
+
+    public void StartVideo(string path)
+    {
+        var video = new AndroidChartVideo();
+        _video = video;
+        video.FrameChanged += OnVideoChanged;
+        video.Start(_context, path, () => Position, () => Playing, () => _videoActive,
+            () => VideoUnavailable?.Invoke(this, EventArgs.Empty));
+    }
+
+    public void SetVideoActive(bool active)
+    {
+        if (_videoActive != active)
+        {
+            _videoActive = active;
+            _video?.Refresh();
         }
     }
 
@@ -114,9 +129,14 @@ internal sealed class AndroidChartMedia : INativeChartMedia
         {
             _effects?.StopAll();
         }
-        else if (Playing)
+        else
         {
-            await WaitForEffectsAsync(token).ConfigureAwait(false);
+            // A silent drawer preview does not need a SoundPool or an extracted sample bank.
+            _effects ??= new AndroidChartEffects(_context);
+            if (Playing)
+            {
+                await WaitForEffectsAsync(token).ConfigureAwait(false);
+            }
         }
     }
 

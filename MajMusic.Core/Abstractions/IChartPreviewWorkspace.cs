@@ -25,5 +25,15 @@ namespace MajMusic.Core.Abstractions
         /// <exception cref="FileNotFoundException">The chart or music is unavailable.</exception>
         /// <exception cref="InvalidDataException">No playable difficulty could be read.</exception>
         Task<ChartPreviewAssets> ResolveChartPreviewAsync(MusicTrack track, bool includeVideo, CancellationToken cancellationToken = default);
+
+        /// <summary>Resolves the optional background of an already prepared preview.</summary>
+        /// <param name="track">The song whose preview owns the background.</param>
+        /// <param name="cancellationToken">Cancels resolution if the preview is hidden.</param>
+        /// <returns>The local video path or document URI, or null if the chart supplies no video.</returns>
+        async Task<string?> ResolveChartVideoAsync(MusicTrack track, CancellationToken cancellationToken = default)
+        {
+            var assets = await ResolveChartPreviewAsync(track, includeVideo: true, cancellationToken).ConfigureAwait(false);
+            return assets.VideoPath;
+        }
     }
 }

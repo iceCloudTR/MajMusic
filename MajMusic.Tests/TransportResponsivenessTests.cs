@@ -366,11 +366,26 @@ namespace MajMusic.Tests
             TestAssert.True(fixture.Backend.Seeks.SequenceEqual([10d, 90d]) && fixture.Service.Snapshot.Position.TotalSeconds == 90,
                 "A single seek worker applies only the initial in-flight position and the latest retained position.");
             TestAssert.True(fixture.Backend.Opened.Count == 1 && fixture.Resolver.Calls.Count == 1, "Seeking never reopens or downloads the loaded audio.");
+            TestAssert.Equal(PlaybackState.Paused, fixture.Service.Snapshot.State, "Repeated seeks leave the track paused.");
 
             fixture.Backend.ResetSeekBlock();
             TestAssert.True(view.BeginSeek(), "A new seek can begin after the preceding worker drains.");
             view.PositionSeconds = 40;
             var blocked = view.CommitSeekAsync();
+            await fixture.Backend.SeekStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            view.TogglePlayPauseCommand.Execute(null);
+            var resume = view.TransportUpdate;
+            TestAssert.Equal(PlaybackState.Paused, fixture.Service.Snapshot.State, "Resume waits for the committed native seek.");
+            fixture.Backend.ReleaseSeek.TrySetResult();
+            await blocked.WaitAsync(TimeSpan.FromSeconds(3));
+            await resume.WaitAsync(TimeSpan.FromSeconds(3));
+            TestAssert.Equal(40d, fixture.Service.Snapshot.Position.TotalSeconds, "Play must not cancel the position submitted on release.");
+            TestAssert.Equal(PlaybackState.Playing, fixture.Service.Snapshot.State, "Play resumes once the seek settles.");
+
+            fixture.Backend.ResetSeekBlock();
+            TestAssert.True(view.BeginSeek(keepPlayingOnCommit: true), "A keyboard seek can begin while the track is playing.");
+            view.PositionSeconds = 50;
+            blocked = view.CommitSeekAsync();
             await fixture.Backend.SeekStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
             view.PauseCommand.Execute(null);
             await view.TransportUpdate.WaitAsync(TimeSpan.FromSeconds(3));

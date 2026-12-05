@@ -5,6 +5,7 @@
     <ItemGroup>
         <Compile Include="../MajMusic.Android/Services/MediaSessionPublication.cs" Link="Android/MediaSessionPublication.cs" />
         <Compile Include="../MajMusic.Android/Audio/MediaPlayerSeek.cs" Link="Android/MediaPlayerSeek.cs" />
+        <Compile Include="../MajMusic.Android/Preview/Yuv420FrameConverter.cs" Link="Android/Yuv420FrameConverter.cs" />
         <ProjectReference Include="../MajMusic.Core/MajMusic.Core.csproj" />
         <ProjectReference Include="../MajMusic.Infrastructure/MajMusic.Infrastructure.csproj" />
         <ProjectReference Include="../MajMusic.Presentation/MajMusic.Presentation.csproj" />

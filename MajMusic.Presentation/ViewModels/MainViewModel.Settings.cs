@@ -122,6 +122,12 @@ namespace MajMusic.Presentation.ViewModels
                     return;
                 }
                 await _returnToMusic;
+                var seekVersion = Volatile.Read(ref _seekVersion);
+                await Task.WhenAll(_seekPause, _seekWorker);
+                if (IsSongChartPreviewSelected || IsSeeking || seekVersion != Volatile.Read(ref _seekVersion))
+                {
+                    return;
+                }
                 if (PendingMusic is { } pending)
                 {
                     await PlayPendingMusicAsync(pending);
@@ -140,7 +146,8 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     await PlayAsync();
                 }
-            }, () => IsSongChartPreviewSelected ? _chartReady : CanPlay && (PendingMusic is not null || SelectedTrack is not null || _playback.Snapshot.Track is not null));
+            }, () => !IsSeeking && (IsSongChartPreviewSelected ? _chartReady
+                : CanPlay && (PendingMusic is not null || SelectedTrack is not null || _playback.Snapshot.Track is not null)), cancelSeek: false);
         }
 
         /// <summary>Restores saved application controls before opening any music.</summary>

@@ -34,6 +34,14 @@ namespace MajMusicView
         /// <summary>Prepares the resolved soundtrack and optional background video.</summary>
         Task OpenAsync(ChartPreviewAssets assets, CancellationToken cancellationToken);
 
+        /// <summary>Starts decoding a background for the current soundtrack without replacing it.</summary>
+        /// <param name="path">The resolved background path.</param>
+        void StartVideo(string path) { }
+
+        /// <summary>Allows video decoding while the preview is visible, retaining the last frame otherwise.</summary>
+        /// <param name="active">Whether to decode and publish video frames.</param>
+        void SetVideoActive(bool active) { }
+
         /// <summary>Seeks the media to an absolute position in the original song.</summary>
         Task SeekAsync(double seconds, CancellationToken cancellationToken);
 

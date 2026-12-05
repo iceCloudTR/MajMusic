@@ -114,7 +114,8 @@ namespace MajMusic.Presentation.ViewModels
                     entry = new Entry(key, CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token));
                     _entries.Add(key, entry);
                     entry.Users = 1;
-                    entry.Loading = LoadAsync(entry, track);
+                    // Cover resolution can perform synchronous filesystem work before its first await.
+                    entry.Loading = Task.Run(() => LoadAsync(entry, track));
                     _pending.Add(entry.Loading);
                     _ = ObserveAsync(entry);
                 }
@@ -300,7 +301,7 @@ namespace MajMusic.Presentation.ViewModels
                 token.ThrowIfCancellationRequested();
                 if (path is not null)
                 {
-                    bitmap = await Task.Run(() => CoverThumbnailDecoder.Decode(path), token).ConfigureAwait(false);
+                    bitmap = CoverThumbnailDecoder.Decode(path);
                 }
 
                 lock (_gate)
@@ -412,7 +413,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <param name="Remote">The fallback entry identity when no image descriptor is known.</param>
         /// <param name="Revision">The revision of a sparse descriptor or an inspector-provided thumbnail.</param>
         /// <param name="InspectedTrack">The song owning an inspector-provided thumbnail, if any.</param>
-        internal sealed record CoverIdentity(string Source, string? Endpoint, MediaResource? Resource, string? Remote, string? Revision,
+        internal readonly record struct CoverIdentity(string Source, string? Endpoint, MediaResource? Resource, string? Remote, string? Revision,
             string? InspectedTrack = null);
 
         /// <summary>Pins a bounded navigation snapshot until cards adopt their own independent cover leases.</summary>

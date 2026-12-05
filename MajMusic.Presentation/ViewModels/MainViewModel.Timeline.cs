@@ -11,6 +11,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets the display-frame cursor used by both visible timeline controls.</summary>
         public PlaybackTimelineCursor TimelineCursor { get; }
         private (bool Chart, string? Track, int ChartSeekRevision) _cursorSource;
+        private long _positionLabelSecond;
 
         private const double ChartScrubToleranceSeconds = 0.0005;
         private static readonly TimeSpan ChartScrubSettleInterval = TimeSpan.FromMilliseconds(90);
@@ -46,6 +47,7 @@ namespace MajMusic.Presentation.ViewModels
         private long _seekWorkerId;
         /// <summary>Exposes the single tracked timeline worker to callers joining a newer commit.</summary>
         private Task _seekWorker = Task.CompletedTask;
+        private Task _seekPause = Task.CompletedTask;
 
         /// <summary>Gets whether the current known media timeline supports user seeking.</summary>
         public bool CanSeek => !Volatile.Read(ref _isDisposing) && (IsSongChartPreviewSelected
@@ -113,8 +115,9 @@ namespace MajMusic.Presentation.ViewModels
             && _playbackSnapshot.State is PlaybackState.Playing or PlaybackState.Paused;
 
         /// <summary>Captures the current media and starts a user-owned timeline preview.</summary>
+        /// <param name="keepPlayingOnCommit">Restores playback after a keyboard seek that started while playing.</param>
         /// <returns>Whether the current media can accept the gesture.</returns>
-        public bool BeginSeek()
+        public bool BeginSeek(bool keepPlayingOnCommit = false)
         {
             if (IsSongChartPreviewSelected)
             {
@@ -126,7 +129,7 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     return true;
                 }
-                _resumeChartAfterScrub = _chartPlaying;
+                _resumeChartAfterScrub = keepPlayingOnCommit && _chartPlaying;
                 _chartScrubOrigin = _seekPreviewSeconds = TimelineCursor.Seconds;
                 _chartDragging = true;
                 _chartScrubGesture++;
@@ -137,7 +140,7 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 else
                 {
-                    OnPropertyChanged(nameof(IsSeeking));
+                    NotifySeekOwnershipChanged();
                 }
                 return true;
             }
@@ -147,7 +150,7 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     _seekPreviewSeconds = pending.Position;
                     _pendingSongDragging = true;
-                    OnPropertyChanged(nameof(IsSeeking));
+                    NotifySeekOwnershipChanged();
                 }
                 return true;
             }
@@ -156,6 +159,7 @@ namespace MajMusic.Presentation.ViewModels
                 return false;
             }
 
+            string trackId;
             lock (_seekGate)
             {
                 if (_musicDragging)
@@ -168,10 +172,15 @@ namespace MajMusic.Presentation.ViewModels
                 _pendingSeek = null;
                 _committedSeek = null;
                 _seekCancellation?.Cancel();
-                _seekTrackId = _playbackSnapshot.Track!.Id;
+                _seekTrackId = trackId = _playbackSnapshot.Track!.Id;
                 _seekPreviewSeconds = ClampPosition(displayedPosition);
                 _seekInvalidated = false;
                 _musicDragging = true;
+            }
+
+            if (!keepPlayingOnCommit && _playback.Snapshot is { State: PlaybackState.Playing } snapshot && snapshot.Track?.Id == trackId)
+            {
+                _seekPause = RunTransportAsync(() => _playback.PauseForSeekAsync(trackId, _lifetime.Token));
             }
 
             NotifyTimeline();
@@ -390,6 +399,7 @@ namespace MajMusic.Presentation.ViewModels
 
                     try
                     {
+                        await _seekPause.WaitAsync(cancellation.Token);
                         await _playback.SeekAsync(TimeSpan.FromSeconds(request.Seconds), request.TrackId!, cancellation.Token);
                     }
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -465,8 +475,14 @@ namespace MajMusic.Presentation.ViewModels
             OnPropertyChanged(nameof(IsChartDurationPending));
             OnPropertyChanged(nameof(DurationText));
             OnPropertyChanged(nameof(CanSeek));
-            OnPropertyChanged(nameof(IsSeeking));
+            NotifySeekOwnershipChanged();
             ToggleChartSourceFocusCommand?.NotifyCanExecuteChanged();
+        }
+
+        private void NotifySeekOwnershipChanged()
+        {
+            OnPropertyChanged(nameof(IsSeeking));
+            TogglePlayPauseCommand?.NotifyCanExecuteChanged();
         }
 
         /// <summary>Refreshes only the values that move during a normal playback frame or scrub.</summary>
@@ -474,7 +490,12 @@ namespace MajMusic.Presentation.ViewModels
         {
             RefreshTimelineCursor();
             OnPropertyChanged(nameof(PositionSeconds));
-            OnPropertyChanged(nameof(PositionText));
+            var second = (long)PositionSeconds;
+            if (_positionLabelSecond != second)
+            {
+                _positionLabelSecond = second;
+                OnPropertyChanged(nameof(PositionText));
+            }
             if (IsSongChartPreviewSelected)
             {
                 UpdatePassedNotes();

@@ -262,7 +262,7 @@ namespace MajMusic.Presentation.Views
             }
             else if (IsSeekKey(e.Key) && e.KeyModifiers == KeyModifiers.None)
             {
-                if (viewModel.BeginSeek())
+                if (viewModel.BeginSeek(keepPlayingOnCommit: true))
                 {
                     var target = e.Key switch
                     {

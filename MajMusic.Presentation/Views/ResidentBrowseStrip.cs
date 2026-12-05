@@ -17,6 +17,8 @@ namespace MajMusic.Presentation.Views
         private readonly TranslateTransform[] _transforms = [new(), new(), new()];
         private MotionValue<double>? _motion;
         private double _position;
+        private double _transformedPosition = double.NaN;
+        private double _transformedWidth;
         private int _target;
         private int? _interactivePage;
 
@@ -110,6 +112,13 @@ namespace MajMusic.Presentation.Views
 
         private void UpdateTransforms(double width)
         {
+            // A vertical reflow can arrange the strip while every horizontal offset still matches.
+            if (_transformedPosition == _position && _transformedWidth == width)
+            {
+                return;
+            }
+            _transformedPosition = _position;
+            _transformedWidth = width;
             for (var index = 0; index < Children.Count; index++)
             {
                 var distance = index - _position;

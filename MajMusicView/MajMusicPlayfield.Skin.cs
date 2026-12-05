@@ -29,13 +29,13 @@ namespace MajMusicView
             return true;
         }
 
-        private void DrawExSprite(DrawingContext context, SkinPart part, ExTint tint, Point center,
-            double width, double height, double rotation)
+        private void DrawRingSprite(DrawingContext context, Bitmap sprite, Point center, double scale,
+            double rotation, double brightness = 1)
         {
-            if (_skin?.FindEx(part, tint) is { } sprite)
-            {
-                DrawSprite(context, sprite, center, width, height, rotation, false);
-            }
+            // Ring sprites use 100 pixels per chart unit, including any transparent padding.
+            var unitsPerPixel = scale / 100;
+            DrawSprite(context, sprite, center, sprite.PixelSize.Width * unitsPerPixel,
+                sprite.PixelSize.Height * unitsPerPixel, rotation, false, brightness);
         }
 
         private void DrawSprite(DrawingContext context, Bitmap sprite, Point center, double width, double height,

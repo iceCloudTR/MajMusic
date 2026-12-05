@@ -163,6 +163,15 @@ namespace MajMusic.Presentation.Theme
 
         /// <summary>Gets the fraction from compact to full using the displayed position, including during a reversed drag.</summary>
         public double ExpansionProgress => _expansionProgress;
+        /// <summary>Gets whether a captured pointer currently controls the sheet.</summary>
+        internal bool IsDragging => _dragging;
+        /// <summary>Gets whether the released sheet has reached the expanded resting edge.</summary>
+        internal bool IsFullyExpanded => IsOpen && IsExpanded && !IsDragging && ExpansionProgress == 1 && PanelOffset <= .001;
+
+        /// <summary>Notifies the host before the first frame of a captured drag.</summary>
+        internal event Action? DragStarted;
+        /// <summary>Notifies the host once the new resting target and its settle task are available.</summary>
+        internal event Action? Settling;
 
         /// <summary>Gets opening progress from zero when closed to one at either open resting point.</summary>
         public double TransitionProgress => Math.Clamp((ClosedOffset - PanelOffset) / (CompactPanelHeight + ClosedGap), 0, 1);
@@ -215,6 +224,8 @@ namespace MajMusic.Presentation.Theme
             _dragClosedOffset = ClosedOffset + footer;
             _releaseCorrection = 0;
             _dragging = true;
+            DragStarted?.Invoke();
+            PositionChanged?.Invoke();
         }
 
         private void MoveToPointer(double offset)
@@ -275,7 +286,6 @@ namespace MajMusic.Presentation.Theme
             }
 
             _interactiveOpening = false;
-            _dragging = false;
             if (cancelled)
             {
                 CommitDetent(_interactiveOriginOpen, _interactiveOriginExpanded);
@@ -456,6 +466,18 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Retargets from the currently displayed position without carrying the old direction's velocity.</summary>
         private void TransitionToTarget()
         {
+            var wasDragging = _dragging;
+            _dragging = false;
+            AnimateToTarget();
+            if (wasDragging)
+            {
+                PositionChanged?.Invoke();
+            }
+            Settling?.Invoke();
+        }
+
+        private void AnimateToTarget()
+        {
             if (_motion is null || _panel is null)
             {
                 ApplyPosition(TargetPosition);
@@ -464,7 +486,6 @@ namespace MajMusic.Presentation.Theme
 
             var displayedOffset = PanelOffset;
             _interactiveOpening = false;
-            _dragging = false;
             _motion.Stop();
             _releasePosition = _motion.Value;
             _releaseCorrection = displayedOffset - OffsetForPosition(_releasePosition);
@@ -746,7 +767,6 @@ namespace MajMusic.Presentation.Theme
             }
 
             MoveFromGrip(e.Offset.Y);
-            _dragging = false;
             SettleOpenDrag(_dragOrigin, _dragOriginExpanded, e.Velocity.Y);
         }
 
@@ -787,7 +807,6 @@ namespace MajMusic.Presentation.Theme
         {
             if (_dragging)
             {
-                _dragging = false;
                 CommitDetent(true, _dragOriginExpanded);
             }
         }

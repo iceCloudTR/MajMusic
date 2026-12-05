@@ -33,12 +33,16 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Creates a reentrant playback intent whose observed work does not disable other player controls.</summary>
         /// <param name="action">The transport operation that may supersede preceding preparation.</param>
         /// <param name="canExecute">The resource or backend availability check.</param>
+        /// <param name="cancelSeek">Whether the command supersedes the timeline gesture and its pending position.</param>
         /// <returns>A command whose tracked operation is exposed through <see cref="TransportUpdate"/>.</returns>
-        private AsyncCommand CreateTransportCommand(Func<Task> action, Func<bool>? canExecute = null)
+        private AsyncCommand CreateTransportCommand(Func<Task> action, Func<bool>? canExecute = null, bool cancelSeek = true)
         {
             return new AsyncCommand(() =>
             {
-                CancelSeek();
+                if (cancelSeek)
+                {
+                    CancelSeek();
+                }
                 RunTransportAsync(action);
                 return Task.CompletedTask;
             }, ReportError, () => !Volatile.Read(ref _isDisposing) && (canExecute?.Invoke() ?? true));

@@ -1419,6 +1419,8 @@ namespace MajMusic.Presentation.ViewModels
                     var previous = _playbackSnapshot;
                     var playbackChanged = previous.State != current.State || !SamePreviewTrack(previous.Track, current.Track);
                     var changed = playbackChanged || previous.Error != current.Error;
+                    var timelineChanged = playbackChanged || previous.Duration != current.Duration
+                        || (_pendingSongDragging && current.Track is not null);
                     var audioChanged = !ReferenceEquals(_playbackSnapshot.AudioInfo, current.AudioInfo);
                     _playbackSnapshot = current;
                     if (current.Track is not null)
@@ -1443,8 +1445,14 @@ namespace MajMusic.Presentation.ViewModels
                     {
                         CancelSeek();
                     }
-
-                    NotifyTimeline();
+                    else if (timelineChanged)
+                    {
+                        NotifyTimeline();
+                    }
+                    else if (!IsSongChartPreviewSelected && previous.Position != current.Position)
+                    {
+                        NotifyPositionChanged();
+                    }
                     if (audioChanged || changed)
                     {
                         OnPropertyChanged(nameof(AudioDetails));

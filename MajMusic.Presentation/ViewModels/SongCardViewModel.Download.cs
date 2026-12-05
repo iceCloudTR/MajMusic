@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.ComponentModel;
 using System.Globalization;
 using Avalonia.Controls;
 using MajMusic.Core.Models;
@@ -22,6 +23,13 @@ namespace MajMusic.Presentation.ViewModels
     /// <summary>Exposes per-song transfer fill and checks downloaded audio only while the card is visible.</summary>
     public sealed partial class SongCardViewModel
     {
+        private static readonly PropertyChangedEventArgs[] DownloadProperties =
+        [
+            new(nameof(DownloadPercent)), new(nameof(IsDownloading)), new(nameof(IsDownloaded)),
+            new(nameof(IsDownloadIndeterminate)), new(nameof(HasDownloadStatus)), new(nameof(DownloadStatus)),
+            new(nameof(DownloadDetails)), new(nameof(DownloadEmptyHeight)), new(nameof(DownloadFillHeight))
+        ];
+
         /// <summary>Shares cached availability with later cards for the same source revision.</summary>
         private SongDownloadState _downloadState = new();
 
@@ -86,11 +94,9 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Refreshes visible transfer bindings after the owner updates the shared state.</summary>
         internal void NotifyDownloadState()
         {
-            foreach (var property in new[] { nameof(DownloadPercent), nameof(IsDownloading), nameof(IsDownloaded),
-                nameof(IsDownloadIndeterminate), nameof(HasDownloadStatus), nameof(DownloadStatus), nameof(DownloadDetails),
-                nameof(DownloadEmptyHeight), nameof(DownloadFillHeight) })
+            foreach (var property in DownloadProperties)
             {
-                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(property));
+                PropertyChanged?.Invoke(this, property);
             }
         }
 
@@ -138,19 +144,21 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing the observed existence check.</returns>
         private async Task CheckDownloadAvailabilityAsync(MusicTrack track, int generation, CancellationToken token)
         {
-            if (track.RemoteId is null)
+            var state = _downloadState;
+            if (track.RemoteId is null || state.Progress?.State == AudioDownloadState.Downloading)
             {
                 return;
             }
 
-            var state = _downloadState;
             var version = state.Version;
             var candidate = state.LocalPath is { Length: > 0 } remembered && remembered != track.Audio.LocalPath
                 ? track with { Audio = track.Audio with { LocalPath = remembered } } : track;
-            var located = await _cache.ResolveLocalTrackAsync(candidate, token);
-            var path = located.Audio.LocalPath;
-            var available = !string.IsNullOrWhiteSpace(path)
-                && (DocumentReference.IsContentUri(path) || await Task.Run(() => File.Exists(path), token));
+            var (located, available) = await Task.Run(async () =>
+            {
+                var local = await _cache.ResolveLocalTrackAsync(candidate, token).ConfigureAwait(false);
+                var path = local.Audio.LocalPath;
+                return (local, !string.IsNullOrWhiteSpace(path) && (DocumentReference.IsContentUri(path) || File.Exists(path)));
+            }, token);
             token.ThrowIfCancellationRequested();
             if (!_disposed && _attachments > 0 && generation == _generation && ReferenceEquals(state, _downloadState)
                 && version == state.Version && state.Progress?.State != AudioDownloadState.Downloading)
@@ -158,12 +166,16 @@ namespace MajMusic.Presentation.ViewModels
                 if (located.Audio != track.Audio || located.Cover != track.Cover)
                 {
                     _track = _track with { Audio = located.Audio, Cover = located.Cover };
-                    PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Track)));
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Track)));
                 }
+                var changed = state.IsAvailable != available;
                 state.IsAvailable = available;
-                state.LocalPath = path;
+                state.LocalPath = located.Audio.LocalPath;
                 state.Version++;
-                NotifyDownloadState();
+                if (changed)
+                {
+                    NotifyDownloadState();
+                }
             }
         }
 

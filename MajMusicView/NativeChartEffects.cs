@@ -137,8 +137,8 @@ namespace MajMusicView
                 return next;
             }
 
-            // Keep attacks within 100 ms of the playhead, or just the latest chord if the whole batch is late.
-            var oldestAttack = Math.Min(cues[next - 1].Seconds, playhead - .1 * intent.Options.Speed);
+            // Match the reference: do not play stale attacks after a clock jump, but still stop old risers.
+            var oldestAttack = playhead - .1 * intent.Options.Speed;
             uint played = 0;
             for (var i = next - 1; i >= first; i--)
             {

@@ -112,6 +112,8 @@ namespace MajMusic.Tests
                     TestAssert.True(viewModel.BeginSeek(), "A playing imported file must support a new timeline preview.");
                     viewModel.PositionSeconds = 5.5;
                     await viewModel.CommitSeekAsync();
+                    TestAssert.Equal(PlaybackState.Paused, playback.Snapshot.State, "A drag must leave the native player paused.");
+                    Execute(viewModel.TogglePlayPauseCommand);
                     await WaitUntilAsync(() => playback.Snapshot.Track?.Id == second.Id && viewModel.PlaybackTitle == "Beta"
                         && playback.Snapshot.State == PlaybackState.Playing && !viewModel.IsBusy, deadline.Token);
                     Execute(viewModel.TogglePlayPauseCommand);

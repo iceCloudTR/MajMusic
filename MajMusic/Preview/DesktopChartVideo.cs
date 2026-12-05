@@ -12,7 +12,8 @@ using LibVLCSharp.Shared;
 namespace MajMusic.Preview
 {
     /// <summary>Decodes an optional, muted PV independently of loading and displaying the note field.</summary>
-    internal sealed class DesktopChartVideo(LibVLC engine, Func<double> clock, Func<double> rate, Func<bool> playing) : IAsyncDisposable
+    internal sealed class DesktopChartVideo(LibVLC engine, Func<double> clock, Func<double> rate, Func<bool> playing,
+        Func<bool> active) : IAsyncDisposable
     {
         private const int LongEdge = 960;
         private readonly CancellationTokenSource _lifetime = new();
@@ -57,6 +58,11 @@ namespace MajMusic.Preview
                 _pitch = (width * 4 + 31) & ~31;
                 _allocation = Marshal.AllocHGlobal(checked(_pitch * height + 31));
                 _plane = new IntPtr((_allocation.ToInt64() + 31) & ~31L);
+                var position = Math.Min(clock(), Math.Max(0, _media.Duration / 1000d - .04));
+                if (position > .035)
+                {
+                    _media.AddOption(FormattableString.Invariant($":start-time={position:F3}"));
+                }
                 // The media has no audio track. Muting this player would also mute the shared VLC audio output.
                 _player = new MediaPlayer(_media);
                 _player.SetVideoFormat("RV32", (uint)width, (uint)height, (uint)_pitch);
@@ -101,8 +107,9 @@ namespace MajMusic.Preview
                 while (!token.IsCancellationRequested)
                 {
                     var updated = Interlocked.Exchange(ref _dirty, 0) != 0;
-                    var seek = Interlocked.Exchange(ref _seek, 0) != 0;
-                    var shouldPlay = playing();
+                    var visible = active();
+                    var seek = Interlocked.Exchange(ref _seek, 0) != 0 && visible;
+                    var shouldPlay = visible && playing();
                     var position = clock();
                     var duration = player.Length / 1000d;
                     if (duration > 0 && position >= duration)
@@ -177,7 +184,7 @@ namespace MajMusic.Preview
         private void Display(nint opaque, nint picture)
         {
             _firstFrame.TrySetResult();
-            if (Volatile.Read(ref _disposed) == 0 && Interlocked.Exchange(ref _frameQueued, 1) == 0)
+            if (active() && Volatile.Read(ref _disposed) == 0 && Interlocked.Exchange(ref _frameQueued, 1) == 0)
             {
                 Dispatcher.UIThread.Post(Present, DispatcherPriority.Render);
             }
@@ -186,7 +193,7 @@ namespace MajMusic.Preview
         private void Present()
         {
             Interlocked.Exchange(ref _frameQueued, 0);
-            if (Volatile.Read(ref _disposed) != 0 || !_pixels.Wait(0))
+            if (!active() || Volatile.Read(ref _disposed) != 0 || !_pixels.Wait(0))
             {
                 return;
             }

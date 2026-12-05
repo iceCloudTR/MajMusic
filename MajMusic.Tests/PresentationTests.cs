@@ -192,11 +192,35 @@ namespace MajMusic.Tests
             await ObservePropertyAsync(viewModel, nameof(MainViewModel.PositionSeconds), () => viewModel.PositionSeconds == 12,
                 () => backend.SetPosition(TimeSpan.FromSeconds(12)));
             TestAssert.Equal(12d, viewModel.PositionSeconds, "Progress must follow the backend clock.");
+            var rangeNotifications = 0;
+            var labelNotifications = 0;
+            void ObserveClockUpdates(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+            {
+                if (args.PropertyName is nameof(MainViewModel.CanSeek) or nameof(MainViewModel.DurationSeconds)
+                    or nameof(MainViewModel.SeekMaximumSeconds) or nameof(MainViewModel.IsSeeking))
+                {
+                    rangeNotifications++;
+                }
+                if (args.PropertyName == nameof(MainViewModel.PositionText))
+                {
+                    labelNotifications++;
+                }
+            }
+            viewModel.PropertyChanged += ObserveClockUpdates;
+            await ObservePropertyAsync(viewModel, nameof(MainViewModel.PositionSeconds), () => viewModel.PositionSeconds == 12.25,
+                () => backend.SetPosition(TimeSpan.FromSeconds(12.25)));
+            await ObservePropertyAsync(viewModel, nameof(MainViewModel.PositionText), () => viewModel.PositionText == "00:13",
+                () => backend.SetPosition(TimeSpan.FromSeconds(13)));
+            viewModel.PropertyChanged -= ObserveClockUpdates;
+            TestAssert.Equal(0, rangeNotifications, "Clock ticks must not invalidate track range, seek ownership or controls.");
+            TestAssert.Equal(1, labelNotifications, "Only a new displayed second should update the time label.");
             viewModel.PositionSeconds = 80;
-            TestAssert.Equal(12d, viewModel.PositionSeconds, "A programmatic slider change outside a gesture cannot seek.");
+            TestAssert.Equal(13d, viewModel.PositionSeconds, "A programmatic slider change outside a gesture cannot seek.");
             TestAssert.Equal(0, backend.SeekCount, "Progress notifications cannot submit playback operations.");
 
             TestAssert.True(viewModel.BeginSeek(), "A user can start a seek gesture.");
+            await viewModel.TransportUpdate;
+            TestAssert.Equal(PlaybackState.Paused, backend.Snapshot.State, "A pointer gesture pauses audio before release.");
             viewModel.PositionSeconds = 25;
             viewModel.PositionSeconds = 57;
             backend.SetPosition(TimeSpan.FromSeconds(15));
@@ -208,8 +232,14 @@ namespace MajMusic.Tests
             TestAssert.Equal(1, backend.SeekCount, "One completed gesture must seek exactly once.");
             TestAssert.Equal(TimeSpan.FromSeconds(57), backend.Snapshot.Position, "The committed position must reach the audio owner.");
             TestAssert.Equal("00:57", viewModel.PositionText, "The position label must follow the confirmed backend time.");
+            TestAssert.Equal(PlaybackState.Paused, backend.Snapshot.State, "Releasing the pointer leaves music paused.");
+            viewModel.TogglePlayPauseCommand.Execute(null);
+            await viewModel.TransportUpdate;
+            TestAssert.Equal(PlaybackState.Playing, backend.Snapshot.State, "The player resumes only on a play action.");
+            TestAssert.Equal(TimeSpan.FromSeconds(57), backend.Snapshot.Position, "Manual play uses the committed position.");
 
             viewModel.PauseCommand.Execute(null);
+            await viewModel.TransportUpdate;
             viewModel.BeginSeek();
             viewModel.PositionSeconds = 30;
             await viewModel.CommitSeekAsync();

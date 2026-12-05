@@ -118,16 +118,19 @@ namespace MajMusic.Tests
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var active = 0;
-            var maximum = 0;
+            var exceededLimit = 0;
             var workspace = new CoverWorkspace
             {
                 Resolve = async (_, token) =>
                 {
                     var current = Interlocked.Increment(ref active);
-                    maximum = Math.Max(maximum, current);
                     if (current == 4)
                     {
                         started.TrySetResult();
+                    }
+                    else if (current > 4)
+                    {
+                        Interlocked.Exchange(ref exceededLimit, 1);
                     }
 
                     try
@@ -155,7 +158,7 @@ namespace MajMusic.Tests
             }
 
             using var batch = await pending;
-            TestAssert.True(batch.Count == 12 && workspace.CoverRequests == 12 && maximum == 4,
+            TestAssert.True(batch.Count == 12 && workspace.CoverRequests == 12 && exceededLimit == 0,
                 "Preparing a large catalog must resolve only its first twelve covers with four concurrent workers.");
             TestAssert.True(!batch.TryAcquire(tracks[12], out _), "Tracks beyond the bounded first viewport cannot own a prepared result.");
             TestAssert.Equal(0, workspace.AudioRequests, "Bounded preparation cannot probe any track audio.");

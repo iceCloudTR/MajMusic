@@ -104,8 +104,11 @@ namespace MajMusic.Tests
                     Tap(window, play);
                     TestAssert.True(owner.IsPlaying, "The main MajMusic play button starts the preview.");
                     Tap(window, slider);
-                    TestAssert.True(owner.TimelineCursor.Seconds > 0 && owner.IsPlaying,
-                        "The main MajMusic seek bar scrubs the preview and resumes playback.");
+                    TestAssert.True(owner.TimelineCursor.Seconds > 0 && !owner.IsPlaying,
+                        "The main MajMusic seek bar scrubs the preview and leaves it paused.");
+                    Tap(window, play);
+                    TestAssert.True(owner.IsPlaying && owner.TimelineCursor.Seconds > 0,
+                        "The play button resumes the chart from the chosen position.");
                     Tap(window, play);
                     TestAssert.True(!owner.IsPlaying && owner.TimelineCursor.Seconds > 0,
                         "Pausing keeps the current chart position.");
@@ -439,9 +442,12 @@ namespace MajMusic.Tests
                 "track.mp3", null, null, [new(4, "8"), new(5, "13")]);
             internal NativeChartSessionTests.TestMedia Media { get; } = new();
             internal Task AssetsReady { get; set; } = Task.CompletedTask;
-            private int _previewRequests, _cancelledRequests;
+            private int _previewRequests, _cancelledRequests, _eagerVideoRequests, _videoRequests;
             internal int PreviewRequests => Volatile.Read(ref _previewRequests);
             internal int CancelledRequests => Volatile.Read(ref _cancelledRequests);
+            internal int EagerVideoRequests => Volatile.Read(ref _eagerVideoRequests);
+            internal int VideoRequests => Volatile.Read(ref _videoRequests);
+            internal string? DeferredVideoPath { get; init; }
             internal MajMusicPreviewSession? Preview { get; private set; }
             internal Dictionary<string, CachedChartSource> CachedSources { get; } = new();
             public bool UsesNativeChartPreview { get; init; }
@@ -455,10 +461,20 @@ namespace MajMusic.Tests
             public Task<ChartPreviewAssets> ResolveChartPreviewAsync(MusicTrack track, bool includeVideo,
                 CancellationToken cancellationToken = default) => Task.FromResult(Assets);
 
+            public Task<string?> ResolveChartVideoAsync(MusicTrack track, CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref _videoRequests);
+                return Task.FromResult(DeferredVideoPath);
+            }
+
             public async Task<IMajViewPreviewSession> CreateMajViewPreviewAsync(MusicTrack track, bool includeVideo,
                 CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref _previewRequests);
+                if (includeVideo)
+                {
+                    Interlocked.Increment(ref _eagerVideoRequests);
+                }
                 try
                 {
                     await AssetsReady.WaitAsync(cancellationToken);

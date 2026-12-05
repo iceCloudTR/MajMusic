@@ -12,6 +12,9 @@ namespace MajMusic.Presentation.ViewModels
         private NativePreparation? _nativePreparation;
         private MusicTrack? _drawerSourceTrack;
         private CancellationTokenSource? _drawerSourceRead;
+        private bool? _drawerVideoAllowed;
+        private bool IncludeVideoInInitialPreview => _drawerVideoAllowed is null && ShowPreviewVideo;
+        private bool DeferDrawerVideo => _drawerVideoAllowed is not null && ShowPreviewVideo;
 
         internal CachedChartSource? DrawerChartSource { get; private set; }
         private MajMusicPreviewSession? _drawerPreviewSession;
@@ -21,6 +24,32 @@ namespace MajMusic.Presentation.ViewModels
             private set => SetField(ref _drawerPreviewSession, value);
         }
         internal double DrawerPreviewPosition { get; private set; }
+
+        /// <summary>Updates the mobile preview's video timing, or releases the policy when the mobile view detaches.</summary>
+        /// <param name="allowed">Whether the drawer has fully settled open, or null for desktop playback.</param>
+        internal void SetDrawerVideoAllowed(bool? allowed)
+        {
+            if (_drawerVideoAllowed != allowed)
+            {
+                _drawerVideoAllowed = allowed;
+                UpdateDrawerVideo();
+            }
+        }
+
+        private void UpdateDrawerVideo()
+        {
+            var allowed = _drawerVideoAllowed == true && ShowPreviewVideo;
+            DrawerPreviewSession?.SetVideoAllowed(allowed);
+            NativeChartPreview?.SetVideoAllowed(allowed);
+        }
+
+        private void EnableDeferredVideo(MajMusicPreviewSession session, MusicTrack? track)
+        {
+            if (track is not null && _workspace is IChartPreviewWorkspace source)
+            {
+                session.DeferVideo(token => source.ResolveChartVideoAsync(track, token));
+            }
+        }
 
         /// <summary>Stages the inspected score without opening media or changing the playing track.</summary>
         internal void PrepareDrawerSource(bool retryMissing = false)
@@ -103,7 +132,7 @@ namespace MajMusic.Presentation.ViewModels
                 return;
             }
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-            var preparation = new NativePreparation(track, ShowPreviewVideo, forDrawer, cancellation);
+            var preparation = new NativePreparation(track, IncludeVideoInInitialPreview, DeferDrawerVideo, forDrawer, cancellation);
             _nativePreparation = preparation;
             var options = ChartOptions;
             var position = SamePreviewTrack(track, MusicTransportTrack) ? PositionSeconds : 0;
@@ -124,6 +153,10 @@ namespace MajMusic.Presentation.ViewModels
                     }
                     if (session is MajMusicPreviewSession native)
                     {
+                        if (preparation.DeferVideo)
+                        {
+                            EnableDeferredVideo(native, track);
+                        }
                         if (source is not null && source.Text == native.Assets.ChartText)
                         {
                             native.UseSource(source);
@@ -165,6 +198,7 @@ namespace MajMusic.Presentation.ViewModels
                             OnPropertyChanged(nameof(DrawerChartSource));
                         }
                         DrawerPreviewSession = native;
+                        UpdateDrawerVideo();
                     }
                 });
             }
@@ -176,7 +210,8 @@ namespace MajMusic.Presentation.ViewModels
             {
                 return null;
             }
-            if (preparation.IncludeVideo != ShowPreviewVideo || !SamePreviewTrack(preparation.Track, SelectedTrack))
+            if (preparation.IncludeVideo != IncludeVideoInInitialPreview || preparation.DeferVideo != DeferDrawerVideo
+                || !SamePreviewTrack(preparation.Track, SelectedTrack))
             {
                 await DiscardPreviewAsync(preparation);
                 return null;
@@ -228,7 +263,8 @@ namespace MajMusic.Presentation.ViewModels
             return preparation?.DisposeAsync() ?? Task.CompletedTask;
         }
 
-        private sealed record NativePreparation(MusicTrack Track, bool IncludeVideo, bool ForDrawer, CancellationTokenSource Cancellation)
+        private sealed record NativePreparation(MusicTrack Track, bool IncludeVideo, bool DeferVideo, bool ForDrawer,
+            CancellationTokenSource Cancellation)
         {
             internal Task<IMajViewPreviewSession?> Loading { get; set; } = Task.FromResult<IMajViewPreviewSession?>(null);
             internal Func<CancellationToken, Task<bool>>? Validate { get; set; }

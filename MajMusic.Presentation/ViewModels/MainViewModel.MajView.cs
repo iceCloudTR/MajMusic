@@ -28,7 +28,13 @@ namespace MajMusic.Presentation.ViewModels
         public bool ShowPreviewVideo
         {
             get => _showPreviewVideo;
-            set => SetField(ref _showPreviewVideo, value);
+            set
+            {
+                if (SetField(ref _showPreviewVideo, value))
+                {
+                    UpdateDrawerVideo();
+                }
+            }
         }
 
         /// <summary>Gets the original playable difficulty slots in their display order.</summary>
@@ -217,7 +223,11 @@ namespace MajMusic.Presentation.ViewModels
                     session = starter is not null && _workspace is IChartDraftWorkspace drafts
                         ? await drafts.CreateDraftMajViewPreviewAsync(starter, starter.ChartText, opening.Token)
                         : await TakePreparedNativePreviewAsync(opening.Token)
-                            ?? await host.CreateMajViewPreviewAsync(track!, ShowPreviewVideo, opening.Token);
+                            ?? await host.CreateMajViewPreviewAsync(track!, IncludeVideoInInitialPreview, opening.Token);
+                    if (starter is null && session is global::MajMusicView.MajMusicPreviewSession native && DeferDrawerVideo)
+                    {
+                        EnableDeferredVideo(native, track);
+                    }
                     await PrepareOpenedChartSourceAsync(session, opening.Token);
                     opening.Token.ThrowIfCancellationRequested();
                     if (_usingNewChartAudio && session.Assets is { } newChart)
@@ -228,6 +238,7 @@ namespace MajMusic.Presentation.ViewModels
                     }
                     session.FrameReceived += OnChartFrame;
                     _majViewSession = session;
+                    UpdateDrawerVideo();
                     session = null;
                     MajViewStatus = string.Empty;
                     PublishMajViewAddress();
@@ -382,7 +393,7 @@ namespace MajMusic.Presentation.ViewModels
                 var snapshot = _playback.Snapshot;
                 var cursor = new PendingSong(inspected, _chartPosition, _chartDuration);
                 if (snapshot.Track is null && _playback.Queue.Current is null &&
-                    (_pendingSong is null || SamePreviewTrack(_pendingSong.Track, inspected)))
+                    (_pendingSong is null ? !PreserveEmptyDrawerTransport : SamePreviewTrack(_pendingSong.Track, inspected)))
                 {
                     _pendingSong = cursor;
                     OnPropertyChanged(nameof(MusicTransportTrack));

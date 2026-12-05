@@ -76,11 +76,14 @@ namespace MajMusic.Presentation.Views
                 + (MobileTimingReveal.IsVisible ? MobileTimingReveal.Bounds.Height : 0);
             sheet.PropertyChanged += OnSongSheetChanged;
             sheet.PositionChanged += UpdatePlayerExpansion;
+            sheet.DragStarted += OnDrawerDragStarted;
+            sheet.Settling += OnDrawerSettling;
             MobileSongDetails.PropertyChanged += (_, change) =>
             {
                 if (change.Property == SongDetailsView.IsChartPaneVisibleProperty)
                 {
                     UpdateDrawerTransport();
+                    UpdateDrawerVideo();
                 }
             };
             MobileDetailDetentButton.TemplateApplied += (_, args) =>
@@ -245,6 +248,7 @@ namespace MajMusic.Presentation.Views
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             _attached = false;
+            ResetDrawerAudio();
             GlassLighting.Find(this)?.SetSheetOpen(false);
             DisconnectBackInput();
             _sectionPresentationRequest++;
@@ -258,6 +262,8 @@ namespace MajMusic.Presentation.Views
                 _owner.IsSongDetailsExpanded = false;
                 _owner.EndDrawerPreview();
                 _owner.CancelSeek();
+                _owner.SetDrawerVideoAllowed(null);
+                _owner.PreserveEmptyDrawerTransport = false;
                 _owner = null;
                 SetAndRaise(DisplayedTransportProperty, ref _displayedTransport, null);
             }
@@ -283,16 +289,26 @@ namespace MajMusic.Presentation.Views
         /// <summary>Observes only the currently attached workspace.</summary>
         private void ObserveOwner()
         {
+            var previous = _owner;
             if (_owner is not null)
             {
                 _owner.PropertyChanged -= OnOwnerPropertyChanged;
                 if (!ReferenceEquals(DataContext, _owner))
                 {
+                    ResetDrawerAudio();
+                    _owner.IsSongDetailsExpanded = false;
                     _owner.EndDrawerPreview();
+                    _owner.SetDrawerVideoAllowed(null);
+                    _owner.PreserveEmptyDrawerTransport = false;
                 }
             }
 
             _owner = _attached ? DataContext as MainViewModel : null;
+            if (_owner is not null && !ReferenceEquals(previous, _owner))
+            {
+                _owner.PreserveEmptyDrawerTransport = true;
+                _owner.SetDrawerVideoAllowed(false);
+            }
             this.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!.IsExpanded = _owner?.IsSongDetailsExpanded == true;
             UpdatePlayerExpansion();
             if (_owner is not null)
@@ -418,6 +434,7 @@ namespace MajMusic.Presentation.Views
             var sameSong = _owner is { IsChartFullscreen: false, SelectedTrack: { } selected, MusicTransportTrack: { } music }
                 && selected.Id == music.Id;
             MobileSongDetails.SetDrawerPreview(sheet.ExpansionProgress > 0 && _owner is { IsSongDetailsExpanded: false });
+            UpdateDrawerVideo();
             UpdateDrawerTransport();
             UpdateDrawerHeader(sheet.ExpansionProgress, sameSong);
             var visible = sheet.VisiblePanelHeight;
@@ -427,6 +444,18 @@ namespace MajMusic.Presentation.Views
             var gap = MobilePlayerSlot.Margin.Top;
             MobilePlayerSlot.SetExtension(joined ? lift : 0);
             sheet.SetPlayerBackdrop(joined, lift - gap, MobileMiniPlayer.CornerRadius.TopLeft);
+        }
+
+        private void UpdateDrawerVideo()
+        {
+            if (!_attached)
+            {
+                return;
+            }
+            var sheet = MobileTrackSheet;
+            var enabled = sheet.IsFullyExpanded && MobileSongDetails.IsChartPaneVisible;
+            MobileSongDetails.SetDrawerVideo(enabled, sheet.ExpansionProgress);
+            _owner?.SetDrawerVideoAllowed(enabled);
         }
 
         private double GetDrawerLift(double visible) => visible + MobilePlayerSlot.Margin.Top * Math.Clamp(visible / 12, 0, 1);
@@ -761,6 +790,10 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The changed property.</param>
         private void OnOwnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(MainViewModel.IsPlaying) && MobileTrackSheet.IsDragging && sender is MainViewModel playingOwner)
+            {
+                PauseDrawerAudio(playingOwner);
+            }
             if (e.PropertyName == nameof(MainViewModel.SelectedTrack) && MobileTrackSheet.IsOpen)
             {
                 _owner?.PrepareDrawerSource();
@@ -1012,7 +1045,7 @@ namespace MajMusic.Presentation.Views
                 }
                 else if (IsSeekKey(e.Key) && e.KeyModifiers == KeyModifiers.None)
                 {
-                    if (owner.BeginSeek())
+                    if (owner.BeginSeek(keepPlayingOnCommit: true))
                     {
                         var target = e.Key switch
                         {

@@ -258,7 +258,7 @@ namespace MajMusic.Presentation.Views
         protected override void OnKeyDown(KeyEventArgs e)
         {
             var delta = e.Key switch { Key.Left or Key.Up => -1, Key.Right or Key.Down => 1, _ => 0 };
-            if (delta == 0 || _owner?.BeginSeek() != true)
+            if (delta == 0 || _owner?.BeginSeek(keepPlayingOnCommit: true) != true)
             {
                 return;
             }

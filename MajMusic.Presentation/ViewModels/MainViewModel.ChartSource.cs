@@ -371,6 +371,9 @@ namespace MajMusic.Presentation.ViewModels
 
             var token = _lifetime.Token;
             var owner = _chartSourceVersion;
+            var copyAssets = assets.VideoPath is null && NativeChartPreview?.ResolvedVideoPath is { } video
+                ? assets with { VideoPath = video }
+                : assets;
             var text = ChartSourceDraftText;
             var name = ChartSourceCopyName;
             var track = SelectedTrack;
@@ -388,7 +391,7 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     ValidateChartSource(document, edited.Difficulties, slot.Number);
                 }
-                var saved = await drafts.SaveChartCopyAsync(assets, text, name, token);
+                var saved = await drafts.SaveChartCopyAsync(copyAssets, text, name, token);
                 ForgetSavedBuffer(track, assets, text, name, wasNew);
                 Status = "已另存到 MaiCharts";
                 if (owner == _chartSourceVersion && IsSongChartPreviewSelected)

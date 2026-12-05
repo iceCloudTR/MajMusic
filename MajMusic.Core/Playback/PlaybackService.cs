@@ -161,6 +161,47 @@ namespace MajMusic.Core.Playback
             }, cancellationToken);
         }
 
+        /// <summary>Pauses the loaded entry at the start of a timeline drag without replacing a newer playback intent.</summary>
+        /// <param name="expectedTrackId">The entry captured by the timeline gesture.</param>
+        /// <param name="cancellationToken">Cancels the pause.</param>
+        /// <returns>A task representing the pause or an obsolete gesture.</returns>
+        public Task PauseForSeekAsync(string expectedTrackId, CancellationToken cancellationToken = default) =>
+            SetCurrentTrackPlayingAsync(expectedTrackId, false, cancellationToken);
+
+        /// <summary>Resumes a temporarily paused entry without replacing a newer playback intent.</summary>
+        /// <param name="expectedTrackId">The entry that owned playback at the start of the inspection.</param>
+        /// <param name="cancellationToken">Cancels the resume.</param>
+        /// <returns>A task representing the resume or an obsolete entry.</returns>
+        public Task ResumeAfterInspectionAsync(string expectedTrackId, CancellationToken cancellationToken = default) =>
+            SetCurrentTrackPlayingAsync(expectedTrackId, true, cancellationToken);
+
+        private Task SetCurrentTrackPlayingAsync(string expectedTrackId, bool playing, CancellationToken cancellationToken)
+        {
+            var generation = Interlocked.Read(ref _generation);
+            return ExecuteAsync(async token =>
+            {
+                lock (_transitionGate)
+                {
+                    if (!IsCurrentIntent(generation) || _preparation is not null || _loadedTrack?.Id != expectedTrackId)
+                    {
+                        return;
+                    }
+                }
+
+                if (_backend.Snapshot.State == (playing ? PlaybackState.Paused : PlaybackState.Playing))
+                {
+                    if (playing)
+                    {
+                        await _backend.PlayAsync(token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _backend.PauseAsync(token).ConfigureAwait(false);
+                    }
+                }
+            }, cancellationToken);
+        }
+
         /// <summary>Resumes the loaded audio.</summary>
         /// <param name="cancellationToken">Cancels the command.</param>
         /// <returns>A task representing resumed playback.</returns>

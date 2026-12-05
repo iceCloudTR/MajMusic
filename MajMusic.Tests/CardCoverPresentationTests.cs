@@ -58,7 +58,15 @@ namespace MajMusic.Tests
         private static async Task ValidateSharedAndStableAsync(string path)
         {
             var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var workspace = new CoverWorkspace { Resolve = (_, token) => release.Task.WaitAsync(token) };
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var workspace = new CoverWorkspace
+            {
+                Resolve = (_, token) =>
+                {
+                    started.TrySetResult(Avalonia.Threading.Dispatcher.UIThread.CheckAccess());
+                    return release.Task.WaitAsync(token);
+                }
+            };
             workspace.Inner.Library.AddRange([Track("first", path, "shared"), Track("second", path, "shared")]);
             for (var index = 2; index <= MainViewModel.ResidentCardLimit; index++)
             {
@@ -72,6 +80,7 @@ namespace MajMusic.Tests
             var outsideResidentPrefix = view.CardTracks[MainViewModel.ResidentCardLimit];
             var firstLoad = first.ActivateAsync();
             var secondLoad = second.ActivateAsync();
+            TestAssert.True(!await started.Task.WaitAsync(TimeSpan.FromSeconds(3)), "Cover resolution must start outside the layout thread.");
             TestAssert.Equal(1, workspace.CoverRequests, "Identical visible cover resources must share a pending resolution.");
             release.TrySetResult(path);
             await Task.WhenAll(firstLoad, secondLoad);
@@ -144,14 +153,22 @@ namespace MajMusic.Tests
         private static async Task ValidateConcurrencyAsync(string path)
         {
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var saturated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var active = 0;
-            var maximum = 0;
+            var exceededLimit = 0;
             var workspace = new CoverWorkspace
             {
                 Resolve = async (_, token) =>
                 {
                     var current = Interlocked.Increment(ref active);
-                    maximum = Math.Max(maximum, current);
+                    if (current == 4)
+                    {
+                        saturated.TrySetResult();
+                    }
+                    else if (current > 4)
+                    {
+                        Interlocked.Exchange(ref exceededLimit, 1);
+                    }
                     try
                     {
                         await release.Task.WaitAsync(token);
@@ -166,10 +183,11 @@ namespace MajMusic.Tests
             workspace.Inner.Library.AddRange(Enumerable.Range(0, 12).Select(index => Track("parallel-" + index, path, "cover-" + index)));
             await using var view = await CreateViewAsync(workspace);
             var loads = view.CardTracks.Select(card => card.ActivateAsync()).ToArray();
+            await saturated.Task.WaitAsync(TimeSpan.FromSeconds(3));
             TestAssert.Equal(4, workspace.CoverRequests, "Only four image resolutions may start while previous requests remain pending.");
             release.TrySetResult();
             await Task.WhenAll(loads);
-            TestAssert.True(maximum <= 4 && workspace.CoverRequests == 12, "All visible requests must finish without exceeding the worker limit.");
+            TestAssert.True(exceededLimit == 0 && workspace.CoverRequests == 12, "All visible requests must finish without exceeding the worker limit.");
             TestAssert.True(view.CardTracks.All(card => card.Cover is { PixelSize.Width: 256, PixelSize.Height: <= 256 }),
                 "Landscape JPEG thumbnails must also keep both decoded dimensions bounded.");
         }
@@ -180,10 +198,12 @@ namespace MajMusic.Tests
         private static async Task ValidateDetachedCancellationAsync(string path)
         {
             var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var workspace = new CoverWorkspace
             {
                 Resolve = async (_, token) =>
                 {
+                    started.TrySetResult();
                     try
                     {
                         await Task.Delay(Timeout.Infinite, token);
@@ -200,6 +220,7 @@ namespace MajMusic.Tests
             await using var view = await CreateViewAsync(workspace);
             var card = view.CardTracks.Single();
             var loading = card.ActivateAsync();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
             card.Deactivate();
             await canceled.Task.WaitAsync(TimeSpan.FromSeconds(3));
             await loading;

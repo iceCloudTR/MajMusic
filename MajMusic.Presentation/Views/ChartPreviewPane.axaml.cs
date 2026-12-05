@@ -18,6 +18,17 @@ namespace MajMusic.Presentation.Views
     public sealed class ChartPreviewSlot : Border
     {
         private bool _allowDrawerScore;
+        private (bool Enabled, double Expansion)? _drawerVideo;
+
+        internal void SetDrawerVideo(bool enabled, double expansion)
+        {
+            if (_drawerVideo == (enabled, expansion))
+            {
+                return;
+            }
+            _drawerVideo = (enabled, expansion);
+            (Child as ChartPreviewPane)?.SetDrawerVideo(enabled, expansion);
+        }
 
         internal bool AllowDrawerScore
         {
@@ -35,6 +46,10 @@ namespace MajMusic.Presentation.Views
             {
                 var pane = new ChartPreviewPane();
                 pane.SetDrawerScoreVisible(_allowDrawerScore);
+                if (_drawerVideo is { } video)
+                {
+                    pane.SetDrawerVideo(video.Enabled, video.Expansion);
+                }
                 Child = pane;
             }
             return base.MeasureOverride(availableSize);
@@ -52,6 +67,7 @@ namespace MajMusic.Presentation.Views
         private object? _displayedSession;
         private bool _waitingFrameShown;
         private bool _allowDrawerScore;
+        private (bool Enabled, double Expansion)? _drawerVideo;
         private MotionValue<double>? _surfaceReveal;
 
         internal static Func<MainViewModel, Control> CreateChartSurface { get; set; } = owner =>
@@ -208,6 +224,12 @@ namespace MajMusic.Presentation.Views
             }
         }
 
+        internal void SetDrawerVideo(bool enabled, double expansion)
+        {
+            _drawerVideo = (enabled, expansion);
+            (_surface.Child as NativeChartSurface)?.SetDrawerVideo(enabled, expansion);
+        }
+
         private void UpdateSetupStatus()
         {
             var status = _owner?.MajViewStatus;
@@ -245,8 +267,13 @@ namespace MajMusic.Presentation.Views
                 var reveal = _waitingFrameShown && !_ancestors.OfType<DetailPaneTransition>().Any(host => host.TransitionProgress == 0);
                 _waitingFrameShown = false;
                 ClearSurface();
-                _surface.Child = address is null && session is MajMusicPreviewSession staged
+                var surface = address is null && session is MajMusicPreviewSession staged
                     ? new NativeChartSurface(owner, staged) : CreateChartSurface(owner);
+                if (surface is NativeChartSurface native && _drawerVideo is { } video)
+                {
+                    native.SetDrawerVideo(video.Enabled, video.Expansion);
+                }
+                _surface.Child = surface;
                 _surface.IsVisible = true;
                 _setup.IsVisible = false;
                 _displayedSession = session;

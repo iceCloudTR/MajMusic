@@ -46,6 +46,14 @@ namespace MajMusic.Infrastructure.Application
             return WithChartPreviewSourceAsync(track, includeVideo, CompleteChartPreviewAsync, cancellationToken);
         }
 
+        /// <inheritdoc />
+        public Task<string?> ResolveChartVideoAsync(MusicTrack track, CancellationToken cancellationToken = default) =>
+            WithChartPreviewSourceAsync(track, includeVideo: true, async (source, token) =>
+            {
+                await ValidatePreviewSourceAsync(source, token).ConfigureAwait(false);
+                return source.VideoPath;
+            }, cancellationToken);
+
         private async Task<TResult> WithChartPreviewSourceAsync<TResult>(MusicTrack track, bool includeVideo,
             Func<ChartPreviewSource, CancellationToken, Task<TResult>> use, CancellationToken cancellationToken,
             bool allowMissingChart = false, bool cachedOnly = false)

@@ -195,24 +195,28 @@ namespace MajMusic.Tests
             TestAssert.Equal(paused.SeekRevision + 1, idlePreview.SeekRevision, "The renderer must seek only once after movement settles.");
             session.Report(new(idlePreview.Generation, idlePreview.Revision, 35.134998, 120, false));
             await model.CommitSeekAsync();
-            TestAssert.True(session.Intent is { Position: 35.135, Playing: true }
+            TestAssert.True(!model.IsPlaying && session.Intent is { Position: 35.135, Playing: false }
                 && session.Intent.SeekRevision == idlePreview.SeekRevision,
-                "Releasing at the settled position resumes playback without rebuilding the same frame.");
+                "Releasing at the settled position leaves playback paused without rebuilding the same frame.");
+            model.TogglePlayPauseCommand.Execute(null);
+            TestAssert.True(session.Intent is { Position: 35.135, Playing: true }
+                && session.Intent.SeekRevision == idlePreview.SeekRevision, "Play resumes the settled chart position.");
 
             TestAssert.True(model.BeginSeek(), "A following quick scrub must begin at the committed position.");
             model.PositionSeconds = 60;
             await model.CommitSeekAsync();
             var quickCommit = session.Intent!;
-            TestAssert.True(quickCommit is { Position: 60, Playing: true } && quickCommit.SeekRevision == idlePreview.SeekRevision + 1,
-                "Releasing a moving thumb must commit the final position immediately.");
+            TestAssert.True(quickCommit is { Position: 60, Playing: false } && quickCommit.SeekRevision == idlePreview.SeekRevision + 1,
+                "Releasing a moving thumb must commit the final position immediately and remain paused.");
             await Task.Delay(250);
             TestAssert.Equal(quickCommit, session.Intent, "An idle preview scheduled by a completed gesture must never write another seek.");
 
+            model.TogglePlayPauseCommand.Execute(null);
             TestAssert.True(model.BeginSeek(), "A canceled scrub can own the timeline again.");
             model.PositionSeconds = 75;
             model.CancelSeek();
-            TestAssert.True(session.Intent is { Position: 60, Playing: true } && session.Intent.SeekRevision == quickCommit.SeekRevision,
-                "Canceling before the renderer moves must restore the original position and playing state without a duplicate seek.");
+            TestAssert.True(session.Intent is { Position: 60, Playing: false } && session.Intent.SeekRevision == quickCommit.SeekRevision,
+                "Canceling before the renderer moves restores the original position and keeps the chart paused.");
         }
 
         private static async Task ValidateScrubRetryDisposalAsync()

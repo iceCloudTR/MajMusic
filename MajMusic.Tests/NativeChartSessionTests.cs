@@ -17,6 +17,7 @@ namespace MajMusic.Tests
             CheckRecordedEffects();
             await CheckCueClockAsync();
             await CheckUnavailableWaveformAsync();
+            await CheckDeferredVideoReversalAsync();
             const string source = "&title=Native\n&first=0.25\n&lv_4=8\n&lv_5=12\n&inote_4=(120){4}1,2,E\n&inote_5=(120){4}2h[4:1],3-5[8:1],A1,E\n";
             var media = new TestMedia();
             var assets = new ChartPreviewAssets(source, "song.mp3", null, null, [new(4, "8"), new(5, "12")]);
@@ -107,6 +108,41 @@ namespace MajMusic.Tests
             TestAssert.Equal(1, media.AnalysisCount, "An optional waveform is decoded once per soundtrack.");
         }
 
+        private static async Task CheckDeferredVideoReversalAsync()
+        {
+            var media = new TestMedia();
+            media.AllowOpen.SetResult();
+            var assets = new ChartPreviewAssets("&inote_5=(120){4}1,E", "music", null, null, [new(5, "10")]);
+            await using var session = new MajMusicPreviewSession(assets, () => media, (_, _) => throw new NotSupportedException());
+            var firstRequest = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var initialSeek = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requestCount = 0;
+            session.DeferVideo(async token =>
+            {
+                if (Interlocked.Increment(ref requestCount) == 1)
+                {
+                    firstRequest.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
+                return "background.mp4";
+            });
+            session.FrameReceived += _ => initialSeek.TrySetResult();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            session.SetIntent(new ChartIntent(1, 1, 1, 0, false, new(), 1, false, Difficulty: 5));
+            await initialSeek.Task.WaitAsync(timeout.Token);
+            TestAssert.Equal(0, Volatile.Read(ref requestCount), "A prepared score and soundtrack must not open the PV.");
+
+            session.SetVideoAllowed(true);
+            await firstRequest.Task.WaitAsync(timeout.Token);
+            session.SetVideoAllowed(false);
+            session.SetVideoAllowed(true);
+            await WaitAsync(() => media.VideoStarts == 1, timeout.Token);
+            session.SetVideoAllowed(false);
+            session.SetVideoAllowed(true);
+            TestAssert.True(media.OpenCount == 1 && media.VideoStarts == 1 && Volatile.Read(ref requestCount) == 2,
+                "A rapid reversal must cancel the stale resolution and reuse the one video and soundtrack after loading.");
+        }
+
         private static void CheckEffectTiming()
         {
             var chart = MajMusicChart.Parse("&first=0.25\n&inote_5=(120){4}1/2,Chf[4:1],3-5[4:1],E", 5);
@@ -152,18 +188,26 @@ namespace MajMusic.Tests
             session.SetIntent(intent);
             await WaitAsync(() => frames.Any(frame => frame.Playing), timeout.Token);
 
-            media.SetPosition(.55);
-            await WaitAsync(() => frames.Any(frame => frame.Position == .55), timeout.Token);
+            media.SetPosition(.25);
+            await WaitAsync(() => frames.Any(frame => frame.Position == .25), timeout.Token);
+            TestAssert.Equal(0, media.Effects.Count, "A stalled decoder must not send the last expired answer or touch out of time.");
+
+            media.SetPosition(.39);
+            await WaitAsync(() => session.TryGetLivePosition(1, out var seconds) && seconds >= .39, timeout.Token);
             TestAssert.True(media.Effects.Count == 2 && media.Effects.Contains(ChartPracticeEffect.Answer)
                 && media.Effects.Contains(ChartPracticeEffect.Judge),
-                "A late decoder report must deliver the latest chord once and skip the obsolete touch.");
+                "The audio sample advancing the playfield must deliver the fresh chord once.");
+            TestAssert.True(session.TryGetLivePosition(1, out var live) && live <= .39 + .010001,
+                "Projection cannot move the playfield more than one cue tick ahead of the sampled audio.");
             media.SetPosition(.28);
             await WaitAsync(() => frames.Any(frame => frame.Position == .28), timeout.Token);
             media.SetPosition(.56);
             await WaitAsync(() => frames.Any(frame => frame.Position == .56), timeout.Token);
             TestAssert.Equal(2, media.Effects.Count, "Correcting the decoder clock must not replay an already heard chord.");
             session.SetIntent(intent with { Revision = 2, SeekRevision = 2, Position = .34, Playing = false });
+            TestAssert.True(!session.TryGetLivePosition(1, out _), "Submitting a paused seek invalidates the old live frame immediately.");
             await WaitAsync(() => frames.Any(frame => frame is { Revision: 2, Playing: false }), timeout.Token);
+            TestAssert.True(!session.TryGetLivePosition(2, out _), "A paused seek uses the exact requested position rather than a live estimate.");
             TestAssert.Equal(2, media.Effects.Count, "A paused seek must not produce hits.");
             session.SetIntent(intent with { Revision = 3, SeekRevision = 2, Position = .34 });
             await WaitAsync(() => frames.Any(frame => frame is { Revision: 3, Playing: true }), timeout.Token);
@@ -209,11 +253,14 @@ namespace MajMusic.Tests
 
         internal sealed class TestMedia : INativeChartMedia
         {
-            private int _openCount;
+            private int _openCount, _videoStarts;
             private double _position;
             private volatile bool _playing;
+            private volatile bool _videoActive;
             public TaskCompletionSource AllowOpen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public int OpenCount => Volatile.Read(ref _openCount);
+            public int VideoStarts => Volatile.Read(ref _videoStarts);
+            public bool VideoActive => _videoActive;
             public bool Prepared { get; private set; }
             public bool QuantizeSeeks { get; set; }
             public int PlayCount { get; private set; }
@@ -245,6 +292,10 @@ namespace MajMusic.Tests
                 VideoFrame = image;
                 VideoFrameChanged?.Invoke(this, EventArgs.Empty);
             }
+
+            public void StartVideo(string path) => Interlocked.Increment(ref _videoStarts);
+
+            public void SetVideoActive(bool active) => _videoActive = active;
 
             public async Task OpenAsync(ChartPreviewAssets assets, CancellationToken cancellationToken)
             {

@@ -69,6 +69,7 @@ namespace MajMusic.Tests
                 ("audio-output", AudioOutputTests.RunAsync, true),
                 ("android-media-session", AndroidMediaSessionTests.RunAsync, true),
                 ("android-media-seek", AndroidMediaSeekTests.RunAsync, true),
+                ("android-chart-video", AndroidChartVideoTests.RunAsync, true),
                 ("audio-settings-ui", AudioSettingsPresentationTests.RunAsync, true),
                 ("workspace", WorkspaceTests.RunAsync, true),
                 ("independent-media-storage", IndependentMediaStorageTests.RunAsync, true),

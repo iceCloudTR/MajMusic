@@ -58,11 +58,22 @@ namespace MajMusic.Tests
             TestAssert.Equal("已在本地", card.DownloadStatus, "An available online song must display the shared local media label.");
             TestAssert.True(!local.IsDownloaded && !local.HasDownloadStatus,
                 "An original local song cannot display the online-download completion label.");
+            var availabilityChanges = 0;
+            card.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(SongCardViewModel.IsDownloaded))
+                {
+                    availabilityChanges++;
+                }
+            };
+            card.Deactivate();
+            await card.ActivateAsync();
+            TestAssert.Equal(0, availabilityChanges, "Rechecking the same local file must not refresh the card's download bindings.");
             card.Deactivate();
             File.Delete(path);
             TestAssert.True(card.IsDownloaded, "A download property getter cannot perform filesystem work after the card detaches.");
             await card.ActivateAsync();
-            TestAssert.True(!card.IsDownloaded && card.DownloadPercent == 0,
+            TestAssert.True(!card.IsDownloaded && card.DownloadPercent == 0 && availabilityChanges == 1,
                 "Reattaching an online card must clear completion after its audio file was actually removed.");
         }
 

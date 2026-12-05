@@ -22,6 +22,7 @@ namespace MajMusicView
         private readonly PlayfieldNoteFrames _noteFrames;
         private readonly Action<TimeSpan> _advanceNoteAnimations;
         private bool _noteFramePending;
+        private bool _animatePausedNotes = true;
         private bool _paused;
         private bool _scrubbing;
         private readonly long _visualClockStart = Stopwatch.GetTimestamp();
@@ -34,6 +35,8 @@ namespace MajMusicView
         private double _ringSpeed = PlayfieldPose.RingSpeed(7);
         private IImage? _cover;
         private IImage? _video;
+        private double _videoOpacity = 1;
+        private bool _showCover = true;
         private bool _liveFrame;
 
         /// <summary>Creates a composed playfield under the native practice overlays.</summary>
@@ -48,7 +51,7 @@ namespace MajMusicView
             _advanceNoteAnimations = _ =>
             {
                 _noteFramePending = false;
-                if (_liveFrame && _paused && _noteFrames.HasAnimatedNotes && IsEffectivelyVisible)
+                if (_animatePausedNotes && _liveFrame && _paused && _noteFrames.HasAnimatedNotes && IsEffectivelyVisible)
                 {
                     InvalidateVisual();
                 }
@@ -183,10 +186,41 @@ namespace MajMusicView
         public void SetVideoFrame(IImage? frame)
         {
             // The decoder updates the existing bitmap in place for each frame.
-            if (_video is not null || frame is not null)
+            var changed = !ReferenceEquals(_video, frame);
+            _video = frame;
+            if ((changed && _showCover) || (_videoOpacity > 0 && (changed || frame is not null)))
             {
-                _video = frame;
                 InvalidateVisual();
+            }
+        }
+
+        /// <summary>Controls the background separately from the notes while the mobile drawer moves.</summary>
+        public void SetBackgroundVisibility(double videoOpacity, bool showCover)
+        {
+            if (_videoOpacity == videoOpacity && _showCover == showCover)
+            {
+                return;
+            }
+            var changed = (_video is not null && _videoOpacity != videoOpacity)
+                || (_video is null && _cover is not null && _showCover != showCover);
+            _videoOpacity = videoOpacity;
+            _showCover = showCover;
+            if (changed)
+            {
+                InvalidateVisual();
+            }
+        }
+
+        /// <summary>Stops standalone note redraws while a mobile drawer is moving.</summary>
+        public void EnablePausedNoteFrames(bool enabled)
+        {
+            if (_animatePausedNotes != enabled)
+            {
+                _animatePausedNotes = enabled;
+                if (enabled && _paused && _noteFrames.HasAnimatedNotes)
+                {
+                    InvalidateVisual();
+                }
             }
         }
 
@@ -228,7 +262,7 @@ namespace MajMusicView
                 _judgmentClock.EndFrame();
             }
             // Rotating stars and held-note effects continue to animate while the transport is paused.
-            if (_liveFrame && _paused && _noteFrames.HasAnimatedNotes && !_noteFramePending && IsEffectivelyVisible
+            if (_animatePausedNotes && _liveFrame && _paused && _noteFrames.HasAnimatedNotes && !_noteFramePending && IsEffectivelyVisible
                 && TopLevel.GetTopLevel(this) is { } host)
             {
                 _noteFramePending = true;
@@ -239,7 +273,9 @@ namespace MajMusicView
         private void DrawBackground(DrawingContext context)
         {
             context.DrawRectangle(Brushes.Black, null, DiscBounds);
-            if ((_video ?? _cover) is not { } artwork || artwork.Size.Width <= 0 || artwork.Size.Height <= 0 || _options.Shade >= 1)
+            var artwork = _video ?? (_showCover ? _cover : null);
+            var opacityValue = (1 - _options.Shade) * (_video is not null ? _videoOpacity : 1);
+            if (artwork is null || opacityValue <= 0 || artwork.Size.Width <= 0 || artwork.Size.Height <= 0)
             {
                 return;
             }
@@ -247,7 +283,7 @@ namespace MajMusicView
             var scale = DiscBounds.Width / artwork.Size.Width;
             var width = scale * artwork.Size.Width;
             var height = scale * artwork.Size.Height;
-            using var opacity = context.PushOpacity(1 - _options.Shade);
+            using var opacity = context.PushOpacity(opacityValue);
             context.DrawImage(artwork, new Rect(-width / 2, -height / 2, width, height));
         }
 

@@ -175,12 +175,13 @@ namespace MajMusicView
         private void DrawTap(DrawingContext context, NoteColors colors, Point position, double size, ExTint? exTint,
             SkinVariant variant, double rotation, double brightness)
         {
-            if (DrawSkinSprite(context, SkinPart.Tap, variant, position, size * 2, size * 2, rotation, brightness: brightness))
+            if (_skin?.Find(SkinPart.Tap, variant) is { } sprite)
             {
-                if (exTint is { } tint)
+                var scale = size / TapRadius;
+                DrawRingSprite(context, sprite, position, scale, rotation, brightness);
+                if (exTint is { } tint && _skin.FindEx(SkinPart.Tap, tint) is { } overlay)
                 {
-                    var effect = size * (1.28 / TapRadius);
-                    DrawExSprite(context, SkinPart.Tap, tint, position, effect, effect, rotation);
+                    DrawRingSprite(context, overlay, position, scale, rotation);
                 }
                 return;
             }
@@ -209,14 +210,10 @@ namespace MajMusicView
             }
             if (sprite is not null)
             {
-                // Simple SpriteRenderer uses the sprite rect (including transparent padding) at 100 pixels/unit.
-                var unitsPerPixel = scale / 100;
-                DrawSprite(context, sprite, position, sprite.PixelSize.Width * unitsPerPixel, sprite.PixelSize.Height * unitsPerPixel,
-                    rotation, false, brightness);
+                DrawRingSprite(context, sprite, position, scale, rotation, brightness);
                 if (exTint is { } tint && _skin?.FindEx(part, tint) is { } overlay)
                 {
-                    DrawSprite(context, overlay, position, overlay.PixelSize.Width * unitsPerPixel,
-                        overlay.PixelSize.Height * unitsPerPixel, rotation, false);
+                    DrawRingSprite(context, overlay, position, scale, rotation);
                 }
                 return;
             }

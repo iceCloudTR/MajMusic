@@ -23,6 +23,7 @@ namespace MajMusic.Preview
         private Media? _slowAudio;
         private MediaPlayer? _player;
         private DesktopChartVideo? _video;
+        private volatile bool _videoActive = true;
         private Task _videoOpening = Task.CompletedTask;
         private Task<string>? _slowPreparation;
         private Task? _disposal;
@@ -112,14 +113,31 @@ namespace MajMusic.Preview
             _player.TimeChanged += OnTimeChanged;
             _player.EndReached += OnEnded;
             _player.EncounteredError += OnFailed;
-            _effects = new DesktopChartEffects(_engine, deviceId);
             if (assets.VideoPath is { } pv)
             {
-                _video = new DesktopChartVideo(_engine, () => Position, () => Volatile.Read(ref _rate), () => Playing);
-                _video.FrameChanged += OnVideoFrameChanged;
-                _videoOpening = OpenVideoAsync(_video, pv, _lifetime.Token);
+                StartVideo(pv);
             }
         }, cancellationToken);
+
+        /// <inheritdoc />
+        public void StartVideo(string path)
+        {
+            var video = new DesktopChartVideo(_engine!, () => Position, () => Volatile.Read(ref _rate), () => Playing,
+                () => _videoActive);
+            _video = video;
+            video.FrameChanged += OnVideoFrameChanged;
+            _videoOpening = OpenVideoAsync(video, path, _lifetime.Token);
+        }
+
+        /// <inheritdoc />
+        public void SetVideoActive(bool active)
+        {
+            if (_videoActive != active)
+            {
+                _videoActive = active;
+                _video?.Refresh(seek: active);
+            }
+        }
 
         private async Task OpenVideoAsync(DesktopChartVideo video, string path, CancellationToken token)
         {
@@ -142,6 +160,10 @@ namespace MajMusic.Preview
             if (_masterMuted || options.Effects <= 0)
             {
                 _effects?.StopAll();
+            }
+            else if (_engine is { } engine)
+            {
+                _effects ??= new DesktopChartEffects(engine, deviceId);
             }
             var useSlowTrack = options.Speed < MinimumNativeAudioRate;
             if (useSlowTrack)

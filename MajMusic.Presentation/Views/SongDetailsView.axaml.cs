@@ -32,6 +32,8 @@ namespace MajMusic.Presentation.Views
         /// <summary>Whether the moving drawer currently presents the chart, including before a drag commits.</summary>
         public bool IsChartPaneVisible => _chartPaneVisible;
 
+        internal void SetDrawerVideo(bool enabled, double expansion) => ChartPreviewHost.SetDrawerVideo(enabled, expansion);
+
         /// <summary>Whether this sheet's source reader is open.</summary>
         public bool IsChartSourceOpen => _sourceOpen;
 
