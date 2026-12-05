@@ -1,6 +1,7 @@
 #nullable enable
 
 using MajMusic.Core.Abstractions;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -57,6 +58,7 @@ namespace MajMusic.Presentation.ViewModels
                 RefreshCommands();
                 OnPropertyChanged(nameof(HasMoreRecommendations));
             }
+            RecordDiagnostic(DiagnosticArea.Network, DiagnosticAction.OnlineState, DiagnosticResult.Succeeded, value: enabled ? 1 : 0);
         }
 
         /// <summary>Allows local writes as soon as the persisted preferences have loaded.</summary>

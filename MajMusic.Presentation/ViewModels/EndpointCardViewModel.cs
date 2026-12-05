@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -49,9 +50,12 @@ namespace MajMusic.Presentation.ViewModels
         {
             _owner = owner;
             Id = id;
-            SaveEndpointCommand = Command(() => owner.SaveEndpointCardAsync(this), () => HasValidAddress);
-            SynchronizeCommand = Command(() => owner.SynchronizeEndpointCardAsync(this), () => HasValidAddress && owner.OnlineEnabled);
-            RemoveEndpointCommand = Command(() => owner.RemoveEndpointCardAsync(this));
+            SaveEndpointCommand = DiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.SaveEndpoint,
+                () => owner.SaveEndpointCardAsync(this), () => HasValidAddress);
+            SynchronizeCommand = DiagnosticCommand(DiagnosticArea.Library, DiagnosticAction.Synchronize,
+                () => owner.SynchronizeEndpointCardAsync(this), () => HasValidAddress && owner.OnlineEnabled);
+            RemoveEndpointCommand = DiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.RemoveEndpoint,
+                () => owner.RemoveEndpointCardAsync(this));
             MoveSearchEndpointUpCommand = Command(() => owner.MoveSearchEndpointAsync(Id, -1), () => !IsNew && owner.CanMoveSearchEndpoint(Id, -1));
             MoveSearchEndpointDownCommand = Command(() => owner.MoveSearchEndpointAsync(Id, 1), () => !IsNew && owner.CanMoveSearchEndpoint(Id, 1));
             NewAccountCommand = Command(() =>
@@ -61,9 +65,12 @@ namespace MajMusic.Presentation.ViewModels
                 _accountDraft = true;
                 return Task.CompletedTask;
             });
-            RemoveAccountCommand = Command(() => owner.RemoveCardAccountAsync(this), () => HasSavedAccount);
-            SaveAccountCommand = Command(() => owner.SaveCardAccountAsync(this), () => CanSaveAccount);
-            LoginCommand = Command(() => owner.LoginEndpointCardAsync(this), () => owner.OnlineEnabled && CanSaveAccount
+            RemoveAccountCommand = DiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.RemoveAccount,
+                () => owner.RemoveCardAccountAsync(this), () => HasSavedAccount);
+            SaveAccountCommand = DiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.SaveAccount,
+                () => owner.SaveCardAccountAsync(this), () => CanSaveAccount);
+            LoginCommand = DiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.Login,
+                () => owner.LoginEndpointCardAsync(this), () => owner.OnlineEnabled && CanSaveAccount
                 && (!string.IsNullOrEmpty(Password) || HasRememberedPassword));
             SelectAccountCommand = Command(() => owner.SelectCardAccountAsync(this));
             if (profile is not null)
@@ -323,6 +330,9 @@ namespace MajMusic.Presentation.ViewModels
             _disposed = true;
             ClearPassword();
         }
+
+        private AsyncCommand DiagnosticCommand(DiagnosticArea area, DiagnosticAction operation, Func<Task> action,
+            Func<bool>? canExecute = null) => Command(() => _owner.TraceOperationAsync(area, operation, action), canExecute);
 
         /// <summary>Creates one observed operation serialized only against this source card.</summary>
         /// <param name="action">The independent source operation.</param>

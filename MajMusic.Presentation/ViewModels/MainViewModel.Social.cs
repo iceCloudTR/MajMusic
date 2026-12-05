@@ -1,12 +1,14 @@
 #nullable enable
 
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Core.Network;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -317,6 +319,10 @@ namespace MajMusic.Presentation.ViewModels
             var version = _songSocialVersion;
             var token = SongSocialToken();
             var page = append ? (_songCommentPage?.Page ?? 0) + 1 : 1;
+            var startedAt = Stopwatch.GetTimestamp();
+            var outcome = DiagnosticResult.Canceled;
+            int? commentCount = null;
+            RecordDiagnostic(DiagnosticArea.Social, DiagnosticAction.LoadComments, DiagnosticResult.Started, value: page);
             _isSongSocialLoading = true;
             _songSocialStatus = string.Empty;
             NotifySongSocialBindings();
@@ -354,9 +360,12 @@ namespace MajMusic.Presentation.ViewModels
                     }
                 }
                 PublishSongComments();
+                commentCount = comments.Items.Count;
+                outcome = DiagnosticResult.Succeeded;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
+                outcome = DiagnosticResult.Failed;
                 if (OwnsSongSocialResult(scope, version))
                 {
                     ReportSongSocialError(exception);
@@ -364,6 +373,8 @@ namespace MajMusic.Presentation.ViewModels
             }
             finally
             {
+                RecordDiagnostic(DiagnosticArea.Social, DiagnosticAction.LoadComments, outcome,
+                    elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, value: commentCount);
                 if (version == _songSocialVersion && scope == _songSocialScope)
                 {
                     _isSongSocialLoading = false;
@@ -406,7 +417,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Casts or withdraws one chart upvote using source-confirmed counts.</summary>
         private Task ToggleSongLikeAsync()
         {
-            return MutateSongSocialAsync(async (social, track, token) =>
+            return MutateSongSocialAsync(DiagnosticAction.LikeSong, async (social, track, token) =>
             {
                 var result = await social.SetTrackVoteAsync(track, IsSongLiked ? 0 : 1, token);
                 return () =>
@@ -424,7 +435,7 @@ namespace MajMusic.Presentation.ViewModels
         {
             var text = SongCommentDraft.Trim();
             var parent = _songReplyTarget?.Id;
-            return MutateSongSocialAsync(async (social, track, token) =>
+            return MutateSongSocialAsync(DiagnosticAction.PostComment, async (social, track, token) =>
             {
                 await social.PostTrackCommentAsync(track, text, parent, token);
                 return () =>
@@ -458,7 +469,7 @@ namespace MajMusic.Presentation.ViewModels
             {
                 return Task.CompletedTask;
             }
-            return MutateSongSocialAsync(async (social, track, token) =>
+            return MutateSongSocialAsync(DiagnosticAction.DeleteComment, async (social, track, token) =>
             {
                 var result = await social.DeleteTrackCommentAsync(track, comment.Id, token);
                 if (!result.Succeeded)
@@ -484,7 +495,7 @@ namespace MajMusic.Presentation.ViewModels
             {
                 return Task.CompletedTask;
             }
-            return MutateSongSocialAsync(async (social, track, token) =>
+            return MutateSongSocialAsync(DiagnosticAction.LikeComment, async (social, track, token) =>
             {
                 var result = await social.SetTrackCommentVoteAsync(track, comment.Id, comment.IsLiked ? 0 : 1, token);
                 return () =>
@@ -504,10 +515,11 @@ namespace MajMusic.Presentation.ViewModels
         }
 
         /// <summary>Serializes one source mutation and applies its result only to its captured chart and account.</summary>
+        /// <param name="action">The operation category stored in diagnostic events.</param>
         /// <param name="mutation">Performs a source action and returns its deferred presentation update.</param>
         /// <param name="refreshComments">Whether successful completion reloads the first comment page.</param>
         /// <param name="sendingComment">Whether this action owns the composer sending indicator.</param>
-        private async Task MutateSongSocialAsync(Func<ITrackSocialWorkspace, MusicTrack, CancellationToken, Task<Action>> mutation,
+        private async Task MutateSongSocialAsync(DiagnosticAction action, Func<ITrackSocialWorkspace, MusicTrack, CancellationToken, Task<Action>> mutation,
             bool refreshComments = false, bool sendingComment = false)
         {
             if (!CanLikeSong || _workspace is not ITrackSocialWorkspace social || SelectedTrack is not { } track)
@@ -517,6 +529,9 @@ namespace MajMusic.Presentation.ViewModels
             var scope = _songSocialScope;
             var version = _songSocialVersion;
             var token = SongSocialToken();
+            var startedAt = Stopwatch.GetTimestamp();
+            var outcome = DiagnosticResult.Canceled;
+            RecordDiagnostic(DiagnosticArea.Social, action, DiagnosticResult.Started);
             _isSongSocialMutating = true;
             _isSongCommentSending = sendingComment;
             _songSocialStatus = string.Empty;
@@ -524,6 +539,7 @@ namespace MajMusic.Presentation.ViewModels
             try
             {
                 var publish = await mutation(social, track, token);
+                outcome = DiagnosticResult.Succeeded;
                 if (OwnsSongSocialResult(scope, version))
                 {
                     publish();
@@ -540,6 +556,7 @@ namespace MajMusic.Presentation.ViewModels
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
+                outcome = DiagnosticResult.Failed;
                 if (OwnsSongSocialResult(scope, version))
                 {
                     ReportSongSocialError(exception);
@@ -547,6 +564,8 @@ namespace MajMusic.Presentation.ViewModels
             }
             finally
             {
+                RecordDiagnostic(DiagnosticArea.Social, action, outcome,
+                    elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
                 if (version == _songSocialVersion && scope == _songSocialScope)
                 {
                     _isSongSocialMutating = false;
@@ -638,6 +657,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <param name="exception">The observed source failure.</param>
         private void ReportSongSocialError(Exception exception)
         {
+            Diagnostics?.RecordFailure(exception);
             if (_isDisposing || exception is OperationCanceledException)
             {
                 return;

@@ -10,6 +10,7 @@ using MajMusic.Core.Models;
 using MajMusic.Core.Network;
 using MajMusic.Core.Playback;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -108,29 +109,36 @@ namespace MajMusic.Presentation.ViewModels
             TimelineCursor = new PlaybackTimelineCursor(value => PositionSeconds = value);
             RefreshTimelineCursor();
             SearchCommand = CreateCommand(ExecuteSearchAsync);
-            CreatePlaylistCommand = CreateCommand(CreatePlaylistAsync);
-            AddToPlaylistCommand = CreateCommand(AddToPlaylistAsync, () => SelectedTrack is not null && SelectedPlaylist is { } selected && ResolveLocalPlaylist(selected) is not null);
-            OpenPlaylistCommand = CreateCommand(OpenPlaylistAsync, () => SelectedPlaylist is not null);
+            CreatePlaylistCommand = CreateDiagnosticCommand(DiagnosticArea.Playlist, DiagnosticAction.CreatePlaylist, CreatePlaylistAsync);
+            AddToPlaylistCommand = CreateDiagnosticCommand(DiagnosticArea.Playlist, DiagnosticAction.AddToPlaylist, AddToPlaylistAsync,
+                () => SelectedTrack is not null && SelectedPlaylist is { } selected && ResolveLocalPlaylist(selected) is not null);
+            OpenPlaylistCommand = CreateDiagnosticCommand(DiagnosticArea.Playlist, DiagnosticAction.OpenPlaylist, OpenPlaylistAsync,
+                () => SelectedPlaylist is not null);
             ShowAllCommand = CreateCommand(ShowAllAsync);
-            SaveSettingsCommand = CreateCommand(SaveSettingsAsync);
-            CheckAppUpdateCommand = new AsyncCommand(() => RunTrackedAsync(() => CheckAppUpdateAsync(releases!)),
+            SaveSettingsCommand = CreateDiagnosticCommand(DiagnosticArea.Settings, DiagnosticAction.SaveSettings, SaveSettingsAsync);
+            CheckAppUpdateCommand = new AsyncCommand(() => RunTrackedAsync(() =>
+                    TraceOperationAsync(DiagnosticArea.Application, DiagnosticAction.CheckUpdate, () => CheckAppUpdateAsync(releases!))),
                 _ => AppUpdateStatus = "无法检查更新，请稍后重试", () => releases is not null && !_isDisposing);
             SynchronizeCommand = CreateCommand(SynchronizeAsync, () => OnlineEnabled);
-            DownloadCommand = CreateCommand(DownloadAsync, () => ShowSelectedDownload);
-            ClearCacheCommand = CreateCommand(ClearCacheAsync);
+            DownloadCommand = CreateDiagnosticCommand(DiagnosticArea.Download, DiagnosticAction.DownloadAudio, DownloadAsync,
+                () => ShowSelectedDownload);
+            ClearCacheCommand = CreateDiagnosticCommand(DiagnosticArea.Settings, DiagnosticAction.ClearCache, ClearCacheAsync);
             PlayCommand = CreateTransportCommand(PlayAsync, () => CanPlay && (SelectedTrack is not null || CanResume));
             PauseCommand = CreateTransportCommand(() => _playback.PauseAsync(_lifetime.Token), () => CanPlay && _playbackSnapshot.State is PlaybackState.Playing or PlaybackState.Loading);
             NextCommand = CreateTransportCommand(() => SkipFromTransportAsync(false), () => HasSkipContext);
             PreviousCommand = CreateTransportCommand(() => SkipFromTransportAsync(true), () => _chartReady || PendingMusic is not null && CanPlay || HasSkipContext);
-            ToggleFavoriteCommand = CreateCommand(ToggleFavoriteAsync, () => HasFavorites && SelectedTrack is not null);
-            OpenFavoritesCommand = CreateCommand(OpenFavoritesAsync, () => HasFavorites);
-            RescanCommand = CreateCommand(RescanAsync, () => _settings.LocalDirectorySources.Count > 0);
+            ToggleFavoriteCommand = CreateDiagnosticCommand(DiagnosticArea.Playlist, DiagnosticAction.ToggleFavorite, ToggleFavoriteAsync,
+                () => HasFavorites && SelectedTrack is not null);
+            OpenFavoritesCommand = CreateDiagnosticCommand(DiagnosticArea.Playlist, DiagnosticAction.OpenPlaylist, OpenFavoritesAsync, () => HasFavorites);
+            RescanCommand = CreateDiagnosticCommand(DiagnosticArea.Library, DiagnosticAction.ScanDirectory, RescanAsync,
+                () => _settings.LocalDirectorySources.Count > 0);
             InitializeSourceCommands();
             InitializeMetadataCommands();
             InitializeAccountCommands();
             InitializeEndpointCardCommands();
             InitializeDirectoryCommands();
             InitializeSettingsCommands();
+            InitializeDiagnostics();
             InitializeAudioDownloadProgress();
             InitializeHomeCommands();
             InitializePanelPagingCommands();
@@ -392,47 +400,49 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing initialization.</returns>
         public Task InitializeAsync()
         {
-            return RunBusyAsync(async () =>
+            return RunBusyAsync(() => TraceOperationAsync(DiagnosticArea.Application, DiagnosticAction.Initialize, InitializeCoreAsync));
+        }
+
+        private async Task InitializeCoreAsync()
+        {
+            CancelAutomaticLogin();
+            _accountSettingsLoaded = false;
+            await PrepareOnlinePreferencesAsync();
+            await PrepareAppearanceSettingsAsync();
+            await PrepareCardLayoutSettingsAsync();
+            await PrepareSearchPreferencesAsync();
+            _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
+            _lifetime.Token.ThrowIfCancellationRequested();
+            RestoreOnlinePreference(_settings.OnlineEnabled);
+            CompleteOnlinePreferencesInitialization();
+            await PrepareMediaStorageSettingsAsync();
+            InitializeMediaStorageSettings();
+            _lifetime.Token.ThrowIfCancellationRequested();
+            ChartOptions = (_settings.ChartPractice ?? new()).Normalize();
+            if (UsesNativeChartPreview)
             {
-                CancelAutomaticLogin();
-                _accountSettingsLoaded = false;
-                await PrepareOnlinePreferencesAsync();
-                await PrepareAppearanceSettingsAsync();
-                await PrepareCardLayoutSettingsAsync();
-                await PrepareSearchPreferencesAsync();
-                _settings = SearchPreferences.Normalize(LocalDirectorySettings.Normalize(await _workspace.LoadSettingsAsync(_lifetime.Token)));
-                _lifetime.Token.ThrowIfCancellationRequested();
-                RestoreOnlinePreference(_settings.OnlineEnabled);
-                CompleteOnlinePreferencesInitialization();
-                await PrepareMediaStorageSettingsAsync();
-                InitializeMediaStorageSettings();
-                _lifetime.Token.ThrowIfCancellationRequested();
-                ChartOptions = (_settings.ChartPractice ?? new()).Normalize();
-                if (UsesNativeChartPreview)
-                {
-                    _ = GetChartSkinAsync(ChartOptions.Skin);
-                    Dispatcher.UIThread.Post(global::MajMusicView.MajMusicPlayfield.PrepareDrawingResources, DispatcherPriority.Background);
-                }
-                RestoreAppearanceSettings(_settings);
-                RestoreCardLayoutSettings(_settings.CardLayout);
-                RestoreSearchPreferences(_settings.SearchSourcePriority);
-                var endpoint = _settings.Endpoints.FirstOrDefault(item => item.Id == _settings.ActiveEndpointId)
-                    ?? _settings.Endpoints.FirstOrDefault();
-                ReloadEndpointProfiles(endpoint?.Id);
-                ReloadDirectorySources();
-                OnPropertyChanged(nameof(LocalDirectoriesText));
-                await ReloadPlaylistsAsync();
-                InitializeHomeState();
-                await ReloadLibraryAsync();
-                await InitializeAudioSettingsAsync();
-                Status = string.Empty;
-                _accountSettingsLoaded = true;
-                QueueAudioMetadataUpgrade();
-                if (OnlineEnabled)
-                {
-                    BeginAutomaticLogin();
-                }
-            });
+                _ = GetChartSkinAsync(ChartOptions.Skin);
+                Dispatcher.UIThread.Post(global::MajMusicView.MajMusicPlayfield.PrepareDrawingResources, DispatcherPriority.Background);
+            }
+            RestoreAppearanceSettings(_settings);
+            RestoreCardLayoutSettings(_settings.CardLayout);
+            RestoreSearchPreferences(_settings.SearchSourcePriority);
+            var endpoint = _settings.Endpoints.FirstOrDefault(item => item.Id == _settings.ActiveEndpointId)
+                ?? _settings.Endpoints.FirstOrDefault();
+            ReloadEndpointProfiles(endpoint?.Id);
+            ReloadDirectorySources();
+            OnPropertyChanged(nameof(LocalDirectoriesText));
+            await ReloadPlaylistsAsync();
+            InitializeHomeState();
+            await ReloadLibraryAsync();
+            await InitializeAudioSettingsAsync();
+            Status = string.Empty;
+            _accountSettingsLoaded = true;
+            QueueAudioMetadataUpgrade();
+            if (OnlineEnabled)
+            {
+                BeginAutomaticLogin();
+            }
         }
 
         /// <summary>Recursively indexes a selected read-only music root without copying its files.</summary>
@@ -440,7 +450,8 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing indexing and optional compatible-list reads.</returns>
         public Task ImportDirectoryAsync(string directory)
         {
-            return RunBusyAsync(() => ImportMusicDirectoryCoreAsync(directory));
+            return RunBusyAsync(() => TraceOperationAsync(DiagnosticArea.Library, DiagnosticAction.ImportDirectory,
+                () => ImportMusicDirectoryCoreAsync(directory)));
         }
 
         /// <summary>Reads one Maj-compatible collection chosen through the platform file picker.</summary>
@@ -671,6 +682,7 @@ namespace MajMusic.Presentation.ViewModels
         {
             if (!Volatile.Read(ref _isDisposing))
             {
+                Diagnostics?.RecordFailure(exception);
                 Status = exception switch
                 {
                     LoginRejectedException login => login.UserMessage,
@@ -857,7 +869,8 @@ namespace MajMusic.Presentation.ViewModels
             var loadingOwner = manageLoading && !preservePage ? BeginBrowseLoad(false) : 0;
             try
             {
-                await ReadLibrarySnapshotAsync(cancellationToken, preservePage);
+                await TraceOperationAsync(DiagnosticArea.Library, IsSearching ? DiagnosticAction.Search : DiagnosticAction.LoadLibrary,
+                    () => ReadLibrarySnapshotAsync(cancellationToken, preservePage));
             }
             finally
             {
@@ -1330,7 +1343,8 @@ namespace MajMusic.Presentation.ViewModels
             await SaveSettingsAsync();
             var endpoint = _settings.Endpoints.FirstOrDefault(item => item.Id == _settings.ActiveEndpointId)
                 ?? throw new InvalidOperationException("请先填写接入点地址。");
-            var count = await _workspace.SynchronizeAsync(endpoint, _lifetime.Token);
+            var count = await TraceOperationAsync(DiagnosticArea.Library, DiagnosticAction.Synchronize,
+                () => _workspace.SynchronizeAsync(endpoint, _lifetime.Token), static tracks => tracks);
             _remoteMetadataChecked.Clear();
             _settings = await _workspace.LoadSettingsAsync(_lifetime.Token);
             ReloadEndpointProfiles(endpoint.Id);
@@ -1430,6 +1444,9 @@ namespace MajMusic.Presentation.ViewModels
                     }
                     if (playbackChanged)
                     {
+                        RecordDiagnostic(DiagnosticArea.Playback, DiagnosticAction.PlaybackState,
+                            current.State == PlaybackState.Failed ? DiagnosticResult.Failed : DiagnosticResult.Changed,
+                            value: (int)current.State);
                         RefreshCardPlayback(previous.Track, current);
                         OnPropertyChanged(nameof(PlaybackTrack));
                         OnPropertyChanged(nameof(MusicTransportTrack));

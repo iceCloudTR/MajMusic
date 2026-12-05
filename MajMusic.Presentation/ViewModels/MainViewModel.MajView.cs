@@ -1,8 +1,10 @@
 #nullable enable
 
+using System.Diagnostics;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -16,6 +18,7 @@ namespace MajMusic.Presentation.ViewModels
         private Task _majViewLookup = Task.CompletedTask;
         private bool _majViewDifficultiesRead;
         private IMajViewPreviewSession? _majViewSession;
+        private long? _diagnosticPreviewOpenAt;
         private Uri? _majViewAddress;
         private int _majViewDifficulty;
         private int _majViewDirection = 1;
@@ -103,6 +106,7 @@ namespace MajMusic.Presentation.ViewModels
             if (previous != number)
             {
                 OnPropertyChanged(nameof(SelectedMajViewDifficulty));
+                RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.ChangeDifficulty, DiagnosticResult.Succeeded, value: number);
             }
             CanRetryMajView = false;
             if (_majViewSession is not null)
@@ -159,10 +163,14 @@ namespace MajMusic.Presentation.ViewModels
             StartPreparedNativePreview(track);
             var lookup = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _majViewLookupCancellation = lookup;
+            var startedAt = Stopwatch.GetTimestamp();
+            RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.LoadDifficulties, DiagnosticResult.Started);
             _majViewLookup = RunTrackedAsync(async () =>
             {
                 using (lookup)
                 {
+                    var outcome = DiagnosticResult.Canceled;
+                    int? count = null;
                     try
                     {
                         var drawer = _nativePreparation is { ForDrawer: true } preparation
@@ -172,19 +180,25 @@ namespace MajMusic.Presentation.ViewModels
                         _majViewDifficultiesRead = true;
                         MajViewDifficulties = levels.Where(item => item.Number is >= 1 and <= 7)
                             .DistinctBy(item => item.Number).OrderBy(item => item.Number).ToArray();
+                        count = MajViewDifficulties.Count;
+                        outcome = DiagnosticResult.Succeeded;
                     }
                     catch (OperationCanceledException)
                     {
                     }
-                    catch (Exception)
+                    catch (Exception exception)
                     {
                         if (!lookup.IsCancellationRequested)
                         {
                             _majViewDifficultiesRead = false;
+                            outcome = DiagnosticResult.Failed;
+                            Diagnostics?.RecordFailure(exception);
                         }
                     }
                     finally
                     {
+                        RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.LoadDifficulties, outcome,
+                            elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, value: count);
                         if (ReferenceEquals(_majViewLookupCancellation, lookup))
                         {
                             _majViewLookupCancellation = null;
@@ -208,6 +222,8 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 using var opening = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
                 _majViewOpening = opening;
+                var startedAt = Stopwatch.GetTimestamp();
+                RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.OpenPreview, DiagnosticResult.Started, value: SelectedMajViewDifficulty);
                 var drawer = DrawerPreviewSession;
                 IMajViewPreviewSession? session = null;
                 try
@@ -238,6 +254,7 @@ namespace MajMusic.Presentation.ViewModels
                     }
                     session.FrameReceived += OnChartFrame;
                     _majViewSession = session;
+                    _diagnosticPreviewOpenAt = startedAt;
                     UpdateDrawerVideo();
                     session = null;
                     MajViewStatus = string.Empty;
@@ -249,11 +266,17 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 catch (OperationCanceledException)
                 {
+                    RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.OpenPreview, DiagnosticResult.Canceled,
+                        elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
                 }
                 catch (Exception exception)
                 {
+                    RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.OpenPreview,
+                        opening.IsCancellationRequested ? DiagnosticResult.Canceled : DiagnosticResult.Failed,
+                        elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
                     if (!opening.IsCancellationRequested)
                     {
+                        Diagnostics?.RecordFailure(exception);
                         MajViewStatus = exception is IOException or InvalidOperationException or NotSupportedException
                             ? exception.Message : "谱面预览加载失败";
                         CanRetryMajView = true;
@@ -327,6 +350,10 @@ namespace MajMusic.Presentation.ViewModels
         {
             if (_majViewAddress == address)
             {
+                if (!CompleteDiagnosticPreviewOpen(DiagnosticResult.Failed))
+                {
+                    RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.OpenPreview, DiagnosticResult.Failed, value: SelectedMajViewDifficulty);
+                }
                 if (IsChartSourceFocused)
                 {
                     ResetChartSourceFocus(reload: true, clearSelection: false);
@@ -386,6 +413,8 @@ namespace MajMusic.Presentation.ViewModels
             if (previous is not null)
             {
                 previous.FrameReceived -= OnChartFrame;
+                CompleteDiagnosticPreviewOpen(DiagnosticResult.Canceled);
+                RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.ClosePreview, DiagnosticResult.Succeeded);
             }
             var leavingChart = !IsSongChartPreviewSelected || _isDisposing;
             if (leavingChart && !_isDisposing && _chartHasResumePosition && _chartTrack is { } inspected)
@@ -439,5 +468,17 @@ namespace MajMusic.Presentation.ViewModels
         internal static bool SamePreviewTrack(MusicTrack? first, MusicTrack? second) =>
             (first?.Id, first?.SourceId, first?.EndpointId, first?.Revision)
                 == (second?.Id, second?.SourceId, second?.EndpointId, second?.Revision);
+
+        private bool CompleteDiagnosticPreviewOpen(DiagnosticResult result)
+        {
+            if (_diagnosticPreviewOpenAt is not { } startedAt)
+            {
+                return false;
+            }
+            _diagnosticPreviewOpenAt = null;
+            RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.OpenPreview, result,
+                elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, value: SelectedMajViewDifficulty);
+            return true;
+        }
     }
 }

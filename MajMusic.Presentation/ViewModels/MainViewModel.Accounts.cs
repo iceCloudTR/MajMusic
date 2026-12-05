@@ -1,9 +1,11 @@
 #nullable enable
 
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -96,11 +98,12 @@ namespace MajMusic.Presentation.ViewModels
                 LoadAccountFields(null);
                 return Task.CompletedTask;
             }, () => _accountPreferences is not null && SelectedEndpointProfile is not null);
-            SaveAccountCommand = CreateCommand(SaveAccountAsync, () => _accountPreferences is not null
+            SaveAccountCommand = CreateDiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.SaveAccount, SaveAccountAsync,
+                () => _accountPreferences is not null
                 && !string.IsNullOrWhiteSpace(EndpointUrl) && !string.IsNullOrWhiteSpace(LoginUsername)
                 && (!RememberPassword || !string.IsNullOrEmpty(LoginPassword) || HasRememberedPassword));
-            RemoveAccountCommand = CreateCommand(RemoveAccountAsync, () => _accountPreferences is not null
-                && SelectedSavedAccount?.AccountId is not null);
+            RemoveAccountCommand = CreateDiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.RemoveAccount, RemoveAccountAsync,
+                () => _accountPreferences is not null && SelectedSavedAccount?.AccountId is not null);
         }
 
         /// <summary>Loads remembered choices without reading any password from the vault.</summary>
@@ -154,7 +157,8 @@ namespace MajMusic.Presentation.ViewModels
                 return Task.CompletedTask;
             }
 
-            return RunBusyAsync(async () =>
+            var action = option.AccountId is null ? DiagnosticAction.Logout : DiagnosticAction.ChangeAccount;
+            return RunBusyAsync(() => TraceOperationAsync(DiagnosticArea.Account, action, async () =>
             {
                 try
                 {
@@ -170,7 +174,7 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     BeginAutomaticLogin();
                 }
-            });
+            }));
         }
 
         /// <summary>Saves an account draft and its optional system-vault password while remaining usable offline.</summary>
@@ -262,6 +266,8 @@ namespace MajMusic.Presentation.ViewModels
         /// <returns>A task representing the finite automatic-login batch.</returns>
         private async Task RunAutomaticLoginAsync(CancellationTokenSource cancellation)
         {
+            var started = Stopwatch.GetTimestamp();
+            RecordDiagnostic(DiagnosticArea.Account, DiagnosticAction.AutomaticLogin, DiagnosticResult.Started);
             try
             {
                 var results = await _accountPreferences!.AutoLoginAsync(cancellation.Token);
@@ -281,13 +287,20 @@ namespace MajMusic.Presentation.ViewModels
                     Status = failures.Length == 1 && failures[0].Error is "账号或密码错误" or "账号尚未完成验证" or "账号已被封禁" or "接入点需要浏览器验证" or "接入点拒绝访问"
                         ? failures[0].Error! : $"{failures.Length} 个账号未能自动登录";
                 }
+                RecordDiagnostic(DiagnosticArea.Account, DiagnosticAction.AutomaticLogin,
+                    failures.Length == 0 ? DiagnosticResult.Succeeded : DiagnosticResult.Failed,
+                    elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, value: results.Count);
             }
             catch (OperationCanceledException)
             {
                 // Offline mode, a newer choice, or shutdown ended this explicit online batch.
+                RecordDiagnostic(DiagnosticArea.Account, DiagnosticAction.AutomaticLogin, DiagnosticResult.Canceled,
+                    elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
             catch (Exception exception)
             {
+                RecordDiagnostic(DiagnosticArea.Account, DiagnosticAction.AutomaticLogin, DiagnosticResult.Failed,
+                    elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 ReportError(exception);
             }
             finally

@@ -2,6 +2,7 @@
 
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -75,6 +76,7 @@ namespace MajMusic.Presentation.ViewModels
 
             var direction = Math.Sign(pageIndex - _recommendationPageIndex);
             _recommendationPageIndex = pageIndex;
+            RecordDiagnostic(DiagnosticArea.Navigation, DiagnosticAction.ChangePage, DiagnosticResult.Succeeded, value: pageIndex);
             _homeSnapshots[owner] = snapshot with { PageIndex = pageIndex };
             _homeVersion++;
             _homeUpdateCancellation?.Cancel();
@@ -113,7 +115,8 @@ namespace MajMusic.Presentation.ViewModels
             var identities = collected.Select(track => (track.Id, track.SourceId, track.EndpointId)).ToHashSet();
             for (var pageIndex = previous?.NextServerPage ?? 0; pageIndex < MaximumRecommendationPages; pageIndex++)
             {
-                var received = await _onlineWorkspace!.GetRecommendationsAsync(endpoint, pageIndex, RecommendationPageSize, cancellationToken);
+                var received = await TraceOperationAsync(DiagnosticArea.Library, DiagnosticAction.LoadRecommendations,
+                    () => _onlineWorkspace!.GetRecommendationsAsync(endpoint, pageIndex, RecommendationPageSize, cancellationToken), tracks => tracks.Count);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!OnlineEnabled || CurrentRecommendationOwner() != owner)
                 {

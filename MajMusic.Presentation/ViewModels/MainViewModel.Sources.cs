@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -61,8 +62,14 @@ namespace MajMusic.Presentation.ViewModels
             get => _selectedEndpointProfile;
             set
             {
+                var previousEndpoint = _selectedEndpointProfile?.Configuration.Id;
                 if (SetField(ref _selectedEndpointProfile, value))
                 {
+                    if (previousEndpoint != value?.Configuration.Id)
+                    {
+                        RecordDiagnostic(DiagnosticArea.Account, DiagnosticAction.ChangeEndpoint, DiagnosticResult.Succeeded,
+                            value: value is null ? 0 : 1);
+                    }
                     EndpointName = value?.Configuration.Name ?? string.Empty;
                     EndpointUrl = value?.Configuration.BaseUri.AbsoluteUri ?? string.Empty;
                     ReloadSavedAccounts(value);
@@ -112,11 +119,14 @@ namespace MajMusic.Presentation.ViewModels
                 EndpointUrl = string.Empty;
                 return Task.CompletedTask;
             });
-            RemoveEndpointCommand = CreateCommand(RemoveEndpointAsync, () => SelectedEndpointProfile is not null);
-            LoginCommand = CreateCommand(LoginAsync, () => _onlineWorkspace is not null && OnlineEnabled
+            RemoveEndpointCommand = CreateDiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.RemoveEndpoint, RemoveEndpointAsync,
+                () => SelectedEndpointProfile is not null);
+            LoginCommand = CreateDiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.Login, LoginAsync,
+                () => _onlineWorkspace is not null && OnlineEnabled
                 && !string.IsNullOrWhiteSpace(EndpointUrl) && !string.IsNullOrWhiteSpace(LoginUsername)
                 && (!string.IsNullOrEmpty(LoginPassword) || _accountPreferences is not null && HasRememberedPassword));
-            GuestCommand = CreateCommand(UseGuestAsync, () => _onlineWorkspace is not null && SelectedEndpointProfile is not null);
+            GuestCommand = CreateDiagnosticCommand(DiagnosticArea.Account, DiagnosticAction.Logout, UseGuestAsync,
+                () => _onlineWorkspace is not null && SelectedEndpointProfile is not null);
             SynchronizeAllCommand = CreateCommand(SynchronizeAllAsync, () => OnlineEnabled && _settings.Endpoints.Count > 0);
             RefreshCloudPlaylistsCommand = CreateCommand(RefreshCloudPlaylistsAsync, () => _onlineWorkspace is not null && HasSelectedAccount);
             RecommendationsCommand = CreateCommand(RefreshRecommendationsAsync, () => _onlineWorkspace is not null && HasSelectedAccount);
@@ -251,7 +261,8 @@ namespace MajMusic.Presentation.ViewModels
         {
             var endpoint = RequireSelectedEndpoint();
             var online = _onlineWorkspace ?? throw new NotSupportedException("当前宿主不支持云端列表。");
-            var lists = await online.GetCloudPlaylistsAsync(endpoint, _lifetime.Token);
+            var lists = await TraceOperationAsync(DiagnosticArea.Playlist, DiagnosticAction.RefreshPlaylists,
+                () => online.GetCloudPlaylistsAsync(endpoint, _lifetime.Token), result => result.Count);
             _cloudPlaylists[endpoint.Id] = lists;
             await ReloadPlaylistsAsync();
             await ReloadLibraryAsync();
@@ -277,7 +288,8 @@ namespace MajMusic.Presentation.ViewModels
             {
                 try
                 {
-                    count += await _workspace.SynchronizeAsync(endpoint, _lifetime.Token);
+                    count += await TraceOperationAsync(DiagnosticArea.Library, DiagnosticAction.Synchronize,
+                        () => _workspace.SynchronizeAsync(endpoint, _lifetime.Token), value => value);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
@@ -376,6 +388,7 @@ namespace MajMusic.Presentation.ViewModels
                 return;
             }
 
+            RecordDiagnostic(DiagnosticArea.Account, DiagnosticAction.ExpireSession, DiagnosticResult.Succeeded, value: expired.Length);
             foreach (var endpointId in expired)
             {
                 ClearAccountSnapshots(endpointId);

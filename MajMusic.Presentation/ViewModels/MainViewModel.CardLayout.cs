@@ -2,6 +2,7 @@
 
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -50,6 +51,7 @@ namespace MajMusic.Presentation.ViewModels
                 if (SetField(ref _selectedCardLayout, value))
                 {
                     _settings = _settings with { CardLayout = value };
+                    RecordDiagnostic(DiagnosticArea.Settings, DiagnosticAction.ChangeCardLayout, DiagnosticResult.Changed, value: (int)value);
                     OnPropertyChanged(nameof(SelectedCardLayoutOption));
                     if (_cardLayoutSettingsInitialized)
                     {

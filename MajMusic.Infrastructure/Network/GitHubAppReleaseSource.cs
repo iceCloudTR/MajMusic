@@ -24,9 +24,9 @@ namespace MajMusic.Infrastructure.Network
         {
         }
 
-        /// <summary>Creates a release source with an independent test transport.</summary>
+        /// <summary>Creates a release source with an independent transport that leaves redirects disabled.</summary>
         /// <param name="client">The caller-owned HTTP client.</param>
-        internal GitHubAppReleaseSource(HttpClient client)
+        public GitHubAppReleaseSource(HttpClient client)
         {
             _client = client;
         }

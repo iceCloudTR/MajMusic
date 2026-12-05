@@ -3,6 +3,7 @@
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -39,7 +40,8 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Registers a manual command without starting a scan, timer or file operation.</summary>
         private void InitializeLocalMediaCleanupCommands()
         {
-            CleanupLocalMediaCommand = CreateCommand(() => CleanupLocalMediaCoreAsync(SelectedLocalMediaCleanup.Days),
+            CleanupLocalMediaCommand = CreateDiagnosticCommand(DiagnosticArea.Settings, DiagnosticAction.ClearCache,
+                () => CleanupLocalMediaCoreAsync(SelectedLocalMediaCleanup.Days),
                 () => _workspace is ITrackMediaRemovalWorkspace);
         }
 

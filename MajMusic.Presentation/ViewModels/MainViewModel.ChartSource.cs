@@ -1,9 +1,11 @@
 #nullable enable
 
+using System.Diagnostics;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -135,6 +137,7 @@ namespace MajMusic.Presentation.ViewModels
             ChartSourceCopyName = string.Empty;
             ChartSourceStatus = string.Empty;
             NotifyChartSourceCommands();
+            RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.EditChart, DiagnosticResult.Started, value: SelectedMajViewDifficulty);
         }
 
         /// <summary>Opens a starter source using audio selected through the platform file picker.</summary>
@@ -153,6 +156,9 @@ namespace MajMusic.Presentation.ViewModels
 
             var owner = _chartSourceVersion;
             var token = _lifetime.Token;
+            var startedAt = Stopwatch.GetTimestamp();
+            var outcome = DiagnosticResult.Canceled;
+            RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.CreateChart, DiagnosticResult.Started);
             _isChartSourceCreating = true;
             NotifyChartSourceCommands();
             _majViewOpening?.Cancel();
@@ -217,12 +223,14 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     QueueChartSourcePreview();
                 }
+                outcome = DiagnosticResult.Succeeded;
             }
             catch (OperationCanceledException) when (_isDisposing || owner != _chartSourceVersion || !IsSongChartPreviewSelected)
             {
             }
             catch (Exception exception)
             {
+                outcome = DiagnosticResult.Failed;
                 if (fromLibrary && !IsSongDetailsExpanded && owner == _chartSourceVersion)
                 {
                     ReportError(exception);
@@ -234,6 +242,8 @@ namespace MajMusic.Presentation.ViewModels
             }
             finally
             {
+                RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.CreateChart, outcome,
+                    elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
                 if (session is not null)
                 {
                     await session.DisposeAsync();
@@ -269,9 +279,13 @@ namespace MajMusic.Presentation.ViewModels
             {
                 using (work)
                 {
+                    long? startedAt = null;
+                    var outcome = DiagnosticResult.Canceled;
                     try
                     {
                         await Task.Delay(ChartSourceEditDelay, work.Token);
+                        startedAt = Stopwatch.GetTimestamp();
+                        RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.ApplyChartDraft, DiagnosticResult.Started);
                         var document = await ParseChartSourceAsync(text, work.Token);
                         work.Token.ThrowIfCancellationRequested();
                         if (!ReferenceEquals(_majViewSession, session))
@@ -306,6 +320,7 @@ namespace MajMusic.Presentation.ViewModels
                         {
                             UpdateChartSourceCursor();
                         }
+                        outcome = DiagnosticResult.Succeeded;
                     }
                     catch (OperationCanceledException) when (work.IsCancellationRequested)
                     {
@@ -314,11 +329,17 @@ namespace MajMusic.Presentation.ViewModels
                     {
                         if (!work.IsCancellationRequested)
                         {
+                            outcome = DiagnosticResult.Failed;
                             ReportChartSourceError(exception);
                         }
                     }
                     finally
                     {
+                        if (startedAt is { } started)
+                        {
+                            RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.ApplyChartDraft, outcome,
+                                elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                        }
                         if (ReferenceEquals(_chartSourceEditWork, work))
                         {
                             _chartSourceEditWork = null;
@@ -379,6 +400,9 @@ namespace MajMusic.Presentation.ViewModels
             var track = SelectedTrack;
             var wasNew = _usingNewChartAudio;
             var difficulty = SelectedMajViewDifficulty;
+            var startedAt = Stopwatch.GetTimestamp();
+            var outcome = DiagnosticResult.Canceled;
+            RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.SaveChart, DiagnosticResult.Started, value: difficulty);
             _chartSourceEditWork?.Cancel();
             SetField(ref _isChartSourceSaving, true, nameof(IsChartSourceSaving));
             NotifyChartSourceCommands();
@@ -392,6 +416,7 @@ namespace MajMusic.Presentation.ViewModels
                     ValidateChartSource(document, edited.Difficulties, slot.Number);
                 }
                 var saved = await drafts.SaveChartCopyAsync(copyAssets, text, name, token);
+                outcome = DiagnosticResult.Succeeded;
                 ForgetSavedBuffer(track, assets, text, name, wasNew);
                 Status = "已另存到 MaiCharts";
                 if (owner == _chartSourceVersion && IsSongChartPreviewSelected)
@@ -414,8 +439,18 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 await ReloadLibraryCoreAsync(token, preservePage: true, manageLoading: false);
             }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                if (outcome != DiagnosticResult.Succeeded)
+                {
+                    outcome = DiagnosticResult.Failed;
+                }
+                throw;
+            }
             finally
             {
+                RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.SaveChart, outcome,
+                    elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
                 SetField(ref _isChartSourceSaving, false, nameof(IsChartSourceSaving));
                 NotifyChartSourceCommands();
             }
@@ -423,6 +458,7 @@ namespace MajMusic.Presentation.ViewModels
 
         private async Task CancelChartSourceEditAsync()
         {
+            RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.EditChart, DiagnosticResult.Canceled);
             var asset = _originalChartSource;
             var wasNew = _usingNewChartAudio;
             var reload = _previewDraftRevision != 0 || wasNew;
@@ -560,6 +596,7 @@ namespace MajMusic.Presentation.ViewModels
         {
             if (!_isDisposing)
             {
+                Diagnostics?.RecordFailure(exception);
                 ChartSourceStatus = exception is InvalidDataException or InvalidOperationException
                     ? exception.Message : "无法完成谱面操作";
             }

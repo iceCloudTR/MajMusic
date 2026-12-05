@@ -18,12 +18,12 @@ namespace MajMusic.Android
         {
         }
 
-        /// <summary>Applies the shared fonts, controls and mobile design tokens to the Android renderer.</summary>
+        /// <summary>Applies the bundled UI font, controls and mobile design tokens to the Android renderer.</summary>
         /// <param name="builder">The Android-specific Avalonia builder.</param>
         /// <returns>The configured application builder.</returns>
         protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
         {
-            return base.CustomizeAppBuilder(builder).WithInterFont().UseMajMusicArc();
+            return AndroidTypography.Configure(base.CustomizeAppBuilder(builder)).UseMajMusicArc();
         }
     }
 }

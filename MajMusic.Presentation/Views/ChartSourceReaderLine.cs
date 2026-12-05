@@ -15,7 +15,9 @@ namespace MajMusic.Presentation.Views
         private const int ChunkLength = 256;
         private const int MaximumCachedHighlights = 64;
         private const double FontSize = 14;
-        private static readonly Typeface Typeface = new(new FontFamily("Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"), FontStyle.Normal, FontWeight.Medium);
+        private static readonly Typeface Typeface = new(
+            OperatingSystem.IsAndroid() ? FontFamily.Default : new FontFamily("Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"),
+            FontStyle.Normal, FontWeight.Medium);
         private static readonly Palette Dark = new("#D6D8E2", "#6649A2",
             "#C7B1FF", "#94E5EC",
             ["#ABC8F4", "#D2D5E0", "#9CA797", "#A4DACD", "#E8D6FF", "#AEB6C6", "#FBD69B"]);

@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Diagnostics;
 using MajMusicView;
 
 namespace MajMusic.Presentation.ViewModels
@@ -47,7 +48,8 @@ namespace MajMusic.Presentation.ViewModels
         {
             if (track is not null && _workspace is IChartPreviewWorkspace source)
             {
-                session.DeferVideo(token => source.ResolveChartVideoAsync(track, token));
+                session.DeferVideo(token => TraceOperationAsync(DiagnosticArea.Chart, DiagnosticAction.LoadPreviewVideo,
+                    () => source.ResolveChartVideoAsync(track, token), value: static path => path is null ? 0 : 1));
             }
         }
 

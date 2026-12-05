@@ -5,6 +5,7 @@ using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
 using MajMusic.Core.Abstractions;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -108,8 +109,9 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Creates audio and transport actions without opening any media.</summary>
         private void InitializeSettingsCommands()
         {
-            RefreshOutputDevicesCommand = CreateCommand(RefreshOutputDevicesAsync, () => CanConfigureAudio);
-            SaveAudioSettingsCommand = CreateCommand(async () =>
+            RefreshOutputDevicesCommand = CreateDiagnosticCommand(DiagnosticArea.Settings, DiagnosticAction.RefreshAudioDevices,
+                RefreshOutputDevicesAsync, () => CanConfigureAudio);
+            SaveAudioSettingsCommand = CreateDiagnosticCommand(DiagnosticArea.Settings, DiagnosticAction.SaveSettings, async () =>
             {
                 QueueAudioSettingsUpdate();
                 await AudioSettingsUpdate;

@@ -2,6 +2,7 @@
 
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -46,6 +47,7 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 _settings = _settings with { Appearance = value };
                 SetField(ref _themePreference, value);
+                RecordDiagnostic(DiagnosticArea.Settings, DiagnosticAction.ChangeAppearance, DiagnosticResult.Changed, value: (int)value);
                 OnPropertyChanged(nameof(SelectedAppearanceOption));
                 StartAppearanceSave();
             }
@@ -71,6 +73,7 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 _settings = _settings with { Material = value };
                 SetField(ref _materialPreference, value);
+                RecordDiagnostic(DiagnosticArea.Settings, DiagnosticAction.ChangeMaterial, DiagnosticResult.Changed, value: (int)value);
                 StartAppearanceSave();
             }
         }

@@ -3,6 +3,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Android
 {
@@ -13,6 +14,7 @@ namespace MajMusic.Android
         private AndroidServices? _services;
 
         internal MajMusic.Presentation.ViewModels.MainViewModel? Player => _services?.Player;
+        internal IAppDiagnostics? Diagnostics => _services?.Diagnostics;
 
         /// <inheritdoc />
         public override void Initialize()

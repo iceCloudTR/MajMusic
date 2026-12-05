@@ -1,6 +1,7 @@
 #nullable enable
 
 using Avalonia.Android;
+using MajMusic.Presentation.Diagnostics;
 using System.ComponentModel;
 using MajMusic.Presentation.ViewModels;
 using global::Android.App;
@@ -55,7 +56,9 @@ namespace MajMusic.Android
         protected override void OnResume()
         {
             base.OnResume();
-            if (_player is null && (Avalonia.Application.Current as MobileApplication)?.Player is { } player)
+            var application = Avalonia.Application.Current as MobileApplication;
+            application?.Diagnostics?.RecordEvent(DiagnosticArea.Application, DiagnosticAction.Foreground, DiagnosticResult.Changed);
+            if (_player is null && application?.Player is { } player)
             {
                 _player = player;
                 player.PropertyChanged += OnPracticeChanged;
@@ -74,7 +77,9 @@ namespace MajMusic.Android
         /// <summary>Stops foreground chart preview playback when this activity is no longer visible.</summary>
         protected override void OnStop()
         {
-            (Avalonia.Application.Current as MobileApplication)?.Player?.PauseChart();
+            var application = Avalonia.Application.Current as MobileApplication;
+            application?.Diagnostics?.RecordEvent(DiagnosticArea.Application, DiagnosticAction.Background, DiagnosticResult.Changed);
+            application?.Player?.PauseChart();
             base.OnStop();
         }
 

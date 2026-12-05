@@ -3,6 +3,7 @@
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -148,6 +149,7 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 UseHomeMode(HomeBrowseMode.Library, reuseCurrent: true);
                 _isSearchExpanded = true;
+                RecordDiagnostic(DiagnosticArea.Navigation, DiagnosticAction.SearchPanel, DiagnosticResult.Succeeded, value: 1);
                 NotifyHomeState();
                 QueueHomeUpdate(false);
                 return Task.CompletedTask;
@@ -185,6 +187,7 @@ namespace MajMusic.Presentation.ViewModels
         {
             var previousMode = _homeMode;
             var wasSearching = IsSearching;
+            var wasSearchExpanded = IsSearchExpanded;
             var playlistId = mode == HomeBrowseMode.Playlists ? SelectedPlaylist?.Id : null;
             var contentChanged = previousMode != mode || wasSearching || _activePlaylistId != playlistId;
             var retainPresentedContent = !contentChanged && _presentedBrowseVersion == _homeVersion && ActiveBrowsePage.IsReady;
@@ -212,6 +215,14 @@ namespace MajMusic.Presentation.ViewModels
             _homeUpdateCancellation?.Cancel();
             var direction = wasSearching ? -1 : Math.Sign((int)mode - (int)previousMode);
             var crossMode = previousMode != mode;
+            if (crossMode)
+            {
+                RecordDiagnostic(DiagnosticArea.Navigation, DiagnosticAction.ChangeBrowseMode, DiagnosticResult.Succeeded, value: (int)mode);
+            }
+            if (wasSearchExpanded)
+            {
+                RecordDiagnostic(DiagnosticArea.Navigation, DiagnosticAction.SearchPanel, DiagnosticResult.Succeeded, value: 0);
+            }
             if (!crossMode && contentChanged)
             {
                 BeginBrowseLoad(true, direction, notifyPlaceholder: false);
@@ -315,6 +326,15 @@ namespace MajMusic.Presentation.ViewModels
             _homeUpdateCancellation?.Cancel();
             if (!string.IsNullOrWhiteSpace(SearchText))
             {
+                if (_homeMode != HomeBrowseMode.Library)
+                {
+                    RecordDiagnostic(DiagnosticArea.Navigation, DiagnosticAction.ChangeBrowseMode, DiagnosticResult.Succeeded,
+                        value: (int)HomeBrowseMode.Library);
+                }
+                if (!_isSearchExpanded)
+                {
+                    RecordDiagnostic(DiagnosticArea.Navigation, DiagnosticAction.SearchPanel, DiagnosticResult.Succeeded, value: 1);
+                }
                 _homeMode = HomeBrowseMode.Library;
                 _activePlaylistId = null;
                 _isSearchExpanded = true;

@@ -268,6 +268,10 @@
                     <Border Classes="mobilePanel">
                         <views:AppUpdateSettings />
                     </Border>
+                    <Border Classes="mobilePanel" IsVisible="{Binding CanShareDiagnostics}">
+                        <arcm:Button x:Name="MobileShareDiagnostics" Content="分享诊断日志" MinHeight="44"
+                                     Variant="Tinted" Command="{Binding ShareDiagnosticsCommand}" />
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
         </DataTemplate>

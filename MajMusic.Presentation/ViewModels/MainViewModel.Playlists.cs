@@ -3,6 +3,7 @@
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -54,7 +55,8 @@ namespace MajMusic.Presentation.ViewModels
 
             var wasOpen = IsLocalPlaylistOpen(playlist.Id);
             var version = _homeVersion;
-            await management.DeletePlaylistAsync(playlist, _lifetime.Token);
+            await TraceOperationAsync(DiagnosticArea.Playlist, DiagnosticAction.DeletePlaylist,
+                () => management.DeletePlaylistAsync(playlist, _lifetime.Token));
             _pendingMirrorRemovals.Remove(playlist.Id);
             foreach (var endpointId in _cloudPlaylists.Keys.ToArray())
             {
@@ -98,7 +100,8 @@ namespace MajMusic.Presentation.ViewModels
             }
 
             await EnsureLogicalPlaylistMembersPersistedAsync(playlist);
-            await management.RemoveFromPlaylistAsync(playlist.Id, track, _lifetime.Token);
+            await TraceOperationAsync(DiagnosticArea.Playlist, DiagnosticAction.RemoveFromPlaylist,
+                () => management.RemoveFromPlaylistAsync(playlist.Id, track, _lifetime.Token));
             RememberPlaylistMirrorRemoval(playlist, track);
             await ReloadPlaylistsAsync();
             if (IsLocalPlaylistOpen(playlist.Id))

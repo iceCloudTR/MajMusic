@@ -1,7 +1,9 @@
 #nullable enable
 
+using System.Diagnostics;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -55,6 +57,7 @@ namespace MajMusic.Presentation.ViewModels
         private async Task RunCloudCollectionSyncAsync(long workerId)
         {
             var attemptedVersion = 0L;
+            long? started = null;
             try
             {
                 await Task.Yield();
@@ -67,7 +70,13 @@ namespace MajMusic.Presentation.ViewModels
                     }
 
                     attemptedVersion = version;
+                    started = Stopwatch.GetTimestamp();
+                    RecordDiagnostic(DiagnosticArea.Playlist, DiagnosticAction.SynchronizeCollections, DiagnosticResult.Started);
                     var results = await ((ICloudCollectionWorkspace)_workspace).SynchronizeCloudCollectionsAsync(_lifetime.Token);
+                    RecordDiagnostic(DiagnosticArea.Playlist, DiagnosticAction.SynchronizeCollections,
+                        results.Any(result => !result.Succeeded) ? DiagnosticResult.Failed : DiagnosticResult.Succeeded,
+                        elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(started.Value).TotalMilliseconds, value: results.Count);
+                    started = null;
                     _lifetime.Token.ThrowIfCancellationRequested();
                     if (!OnlineEnabled)
                     {
@@ -99,7 +108,8 @@ namespace MajMusic.Presentation.ViewModels
 
                         try
                         {
-                            var lists = await _onlineWorkspace.GetCloudPlaylistsAsync(owner.Endpoint, _lifetime.Token);
+                            var lists = await TraceOperationAsync(DiagnosticArea.Playlist, DiagnosticAction.RefreshPlaylists,
+                                () => _onlineWorkspace.GetCloudPlaylistsAsync(owner.Endpoint, _lifetime.Token), playlists => playlists.Count);
                             var current = await _workspace.LoadSettingsAsync(_lifetime.Token);
                             if (OnlineEnabled && FindAuthorizedOwner(current, result) is { } latest
                                 && latest.Endpoint.BaseUri == owner.Endpoint.BaseUri && latest.Username == owner.Username
@@ -167,9 +177,19 @@ namespace MajMusic.Presentation.ViewModels
             catch (OperationCanceledException)
             {
                 // Offline mode, an account change or view shutdown ended the current batch.
+                if (started is { } tick)
+                {
+                    RecordDiagnostic(DiagnosticArea.Playlist, DiagnosticAction.SynchronizeCollections, DiagnosticResult.Canceled,
+                        elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(tick).TotalMilliseconds);
+                }
             }
             catch (Exception exception)
             {
+                if (started is { } tick)
+                {
+                    RecordDiagnostic(DiagnosticArea.Playlist, DiagnosticAction.SynchronizeCollections, DiagnosticResult.Failed,
+                        elapsedMilliseconds: (long)Stopwatch.GetElapsedTime(tick).TotalMilliseconds);
+                }
                 ReportError(exception);
             }
             finally

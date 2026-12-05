@@ -6,6 +6,10 @@
         <Compile Include="../MajMusic.Android/Services/MediaSessionPublication.cs" Link="Android/MediaSessionPublication.cs" />
         <Compile Include="../MajMusic.Android/Audio/MediaPlayerSeek.cs" Link="Android/MediaPlayerSeek.cs" />
         <Compile Include="../MajMusic.Android/Preview/Yuv420FrameConverter.cs" Link="Android/Yuv420FrameConverter.cs" />
+        <Compile Include="../MajMusic.Android/AndroidTypography.cs" Link="Android/AndroidTypography.cs" />
+        <AvaloniaResource Include="../MajMusic.Android/Assets/Fonts/NotoSansSC-Regular.otf" Link="Assets/Fonts/NotoSansSC-Regular.otf" />
+        <Compile Include="../MajMusic.Android/Diagnostics/DiagnosticJournal.cs" Link="Android/DiagnosticJournal.cs" />
+        <Compile Include="../MajMusic.Android/Network/AndroidNetworkDiagnosticsHandler.cs" Link="Android/AndroidNetworkDiagnosticsHandler.cs" />
         <ProjectReference Include="../MajMusic.Core/MajMusic.Core.csproj" />
         <ProjectReference Include="../MajMusic.Infrastructure/MajMusic.Infrastructure.csproj" />
         <ProjectReference Include="../MajMusic.Presentation/MajMusic.Presentation.csproj" />

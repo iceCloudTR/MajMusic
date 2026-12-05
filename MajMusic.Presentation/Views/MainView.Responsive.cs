@@ -6,6 +6,7 @@ using Avalonia.Data;
 using Avalonia.Interactivity;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Theme;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.Views
 {
@@ -52,9 +53,14 @@ namespace MajMusic.Presentation.Views
             base.OnPropertyChanged(change);
             if (change.Property == SelectedSectionIndexProperty)
             {
-                if (DataContext is MainViewModel owner && owner.IsSongDetailsExpanded)
+                if (DataContext is MainViewModel owner)
                 {
-                    owner.CloseExpandedSongDetailsCommand.Execute(null);
+                    owner.RecordDiagnostic(DiagnosticArea.Navigation, DiagnosticAction.ChangeSection, DiagnosticResult.Succeeded,
+                        value: SelectedSectionIndex);
+                    if (owner.IsSongDetailsExpanded)
+                    {
+                        owner.CloseExpandedSongDetailsCommand.Execute(null);
+                    }
                 }
                 if (!IsMobileLayout && _desktopContent is not null && this.FindControl<TabControl>("MainTabs") is { } tabs
                     && tabs.SelectedIndex != SelectedSectionIndex)

@@ -23,10 +23,11 @@
         <ProjectReference Include="../MajMusic.Presentation/MajMusic.Presentation.csproj" />
         <ProjectReference Include="../MajMusicView/MajMusicView.csproj" />
         <PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
-        <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
     </ItemGroup>
     <ItemGroup>
+        <AvaloniaResource Include="Assets/Fonts/NotoSansSC-Regular.otf" />
+        <AndroidAsset Remove="Assets/Fonts/NotoSansSC-Regular.otf" />
         <AndroidResource Include="../MajMusic.Presentation/Assets/MajMusic.png" Link="Resources/drawable-nodpi/majmusic_art.png" />
         <AndroidAsset Include="../ThirdPartyNotices/**/*" Link="ThirdPartyNotices/%(RecursiveDir)%(Filename)%(Extension)" />
     </ItemGroup>

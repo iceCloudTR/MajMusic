@@ -2,6 +2,7 @@
 
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -44,12 +45,18 @@ namespace MajMusic.Presentation.ViewModels
         private void InitializeMediaStorageSettings()
         {
             _mediaStorageDirectory = _settings.MediaStorageDirectory ?? _workspace.DataDirectory;
-            SaveMediaStorageCommand = CreateCommand(SaveMediaStorageAsync, () => !string.IsNullOrWhiteSpace(MediaStoragePath));
+            SaveMediaStorageCommand = CreateDiagnosticCommand(DiagnosticArea.Settings, DiagnosticAction.SaveMediaStorage,
+                SaveMediaStorageAsync, () => !string.IsNullOrWhiteSpace(MediaStoragePath));
             RequestFileAccessCommand = CreateCommand(async () =>
             {
-                if (RequestAllFilesAccessAsync is { } request && !await request())
+                if (RequestAllFilesAccessAsync is { } request)
                 {
-                    return;
+                    var granted = await TraceOperationAsync(DiagnosticArea.Settings, DiagnosticAction.RequestFileAccess,
+                        request, static allowed => allowed ? 1 : 0);
+                    if (!granted)
+                    {
+                        return;
+                    }
                 }
                 await SaveMediaStorageAsync();
             }, () => !string.IsNullOrWhiteSpace(MediaStoragePath));

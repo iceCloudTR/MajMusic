@@ -3,6 +3,7 @@
 using System.Text;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Diagnostics;
 using MajMusic.Presentation.Storage;
 
 namespace MajMusic.Presentation.ViewModels
@@ -42,7 +43,8 @@ namespace MajMusic.Presentation.ViewModels
                         PruneTrackArchives(destination.StagingRoot, folder);
                         await using var stream = new FileStream(archivePath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920,
                             FileOptions.Asynchronous | FileOptions.SequentialScan);
-                        await archiveWorkspace.WriteTrackArchiveAsync(track, stream, token).ConfigureAwait(false);
+                        await TraceOperationAsync(DiagnosticArea.Library, DiagnosticAction.ExportTrack,
+                            () => archiveWorkspace.WriteTrackArchiveAsync(track, stream, token)).ConfigureAwait(false);
                     }, token);
 
                     if (share)

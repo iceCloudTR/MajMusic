@@ -2,6 +2,7 @@
 
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -73,7 +74,8 @@ namespace MajMusic.Presentation.ViewModels
         public Task ToggleTrackFavoriteFromMenuAsync(MusicTrack track)
         {
             ArgumentNullException.ThrowIfNull(track);
-            return RunBusyAsync(() => ToggleFavoriteTrackCoreAsync(track));
+            return RunBusyAsync(() => TraceOperationAsync(DiagnosticArea.Playlist, DiagnosticAction.ToggleFavorite,
+                () => ToggleFavoriteTrackCoreAsync(track)));
         }
 
         /// <summary>Checks whether the captured online song can start a new download.</summary>
@@ -98,7 +100,8 @@ namespace MajMusic.Presentation.ViewModels
 
             return RunBusyAsync(async () =>
             {
-                await _workspace.ResolveAudioAsync(track, true, _lifetime.Token);
+                await TraceOperationAsync(DiagnosticArea.Download, DiagnosticAction.DownloadAudio,
+                    () => _workspace.ResolveAudioAsync(track, true, _lifetime.Token));
                 await ReloadLibraryCoreAsync(_lifetime.Token, preservePage: true);
                 Status = $"已在本地：{track.Title}";
             });
@@ -121,10 +124,11 @@ namespace MajMusic.Presentation.ViewModels
 
                 if (!target.TrackIds.Contains(track.Id, StringComparer.Ordinal))
                 {
-                    await _workspace.SavePlaylistAsync(target with
-                    {
-                        TrackIds = target.TrackIds.Append(track.Id).ToArray(), UpdatedAt = DateTimeOffset.UtcNow
-                    }, _lifetime.Token);
+                    await TraceOperationAsync(DiagnosticArea.Playlist, DiagnosticAction.AddToPlaylist,
+                        () => _workspace.SavePlaylistAsync(target with
+                        {
+                            TrackIds = target.TrackIds.Append(track.Id).ToArray(), UpdatedAt = DateTimeOffset.UtcNow
+                        }, _lifetime.Token));
                     RestorePlaylistMirrorMember(target.Id, track);
                     await ReloadPlaylistsAsync();
                     if (IsContextPlaylistOpen(target))
@@ -161,9 +165,12 @@ namespace MajMusic.Presentation.ViewModels
                     return;
                 }
 
-                SelectedPlaylist = target;
-                UseHomeMode(HomeBrowseMode.Playlists);
-                await ReloadLibraryAsync();
+                await TraceOperationAsync(DiagnosticArea.Playlist, DiagnosticAction.OpenPlaylist, async () =>
+                {
+                    SelectedPlaylist = target;
+                    UseHomeMode(HomeBrowseMode.Playlists);
+                    await ReloadLibraryAsync();
+                });
             });
         }
 
@@ -211,7 +218,8 @@ namespace MajMusic.Presentation.ViewModels
                     return;
                 }
 
-                await _workspace.SavePlaylistAsync(target with { Name = renamed, UpdatedAt = DateTimeOffset.UtcNow }, _lifetime.Token);
+                await TraceOperationAsync(DiagnosticArea.Playlist, DiagnosticAction.RenamePlaylist,
+                    () => _workspace.SavePlaylistAsync(target with { Name = renamed, UpdatedAt = DateTimeOffset.UtcNow }, _lifetime.Token));
                 await ReloadPlaylistsAsync();
                 Status = $"已重命名：{renamed}";
             });

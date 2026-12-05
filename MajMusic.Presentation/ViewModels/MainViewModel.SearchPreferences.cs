@@ -2,6 +2,7 @@
 
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -42,6 +43,7 @@ namespace MajMusic.Presentation.ViewModels
                 }
 
                 _settings = _settings with { SearchSourcePriority = value };
+                RecordDiagnostic(DiagnosticArea.Settings, DiagnosticAction.ChangeSearchPriority, DiagnosticResult.Changed, value: (int)value);
                 OnPropertyChanged(nameof(SelectedSearchSourcePriorityOption));
                 if (_searchPreferencesInitialized)
                 {

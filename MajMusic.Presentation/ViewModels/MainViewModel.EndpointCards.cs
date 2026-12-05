@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Commands;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -259,11 +260,14 @@ namespace MajMusic.Presentation.ViewModels
 
             try
             {
-                var updated = await _accountPreferences.SelectAccountAsync(endpoint, option.AccountId, _lifetime.Token);
+                var operation = option.AccountId is null ? DiagnosticAction.Logout : DiagnosticAction.ChangeAccount;
+                var updated = await TraceOperationAsync(DiagnosticArea.Account, operation,
+                    () => _accountPreferences.SelectAccountAsync(endpoint, option.AccountId, _lifetime.Token));
                 card.UpdateProfile(new EndpointProfile(updated, null), forceAccount: true);
                 if (OnlineEnabled && option.Account is { AutoLogin: true } && option.AccountId is { } accountId)
                 {
-                    await _accountPreferences.LoginSavedAccountAsync(updated, accountId, _lifetime.Token);
+                    await TraceOperationAsync(DiagnosticArea.Account, DiagnosticAction.AutomaticLogin,
+                        () => _accountPreferences.LoginSavedAccountAsync(updated, accountId, _lifetime.Token));
                 }
             }
             catch

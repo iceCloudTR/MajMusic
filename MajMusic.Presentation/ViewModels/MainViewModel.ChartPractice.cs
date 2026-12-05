@@ -3,6 +3,7 @@
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Presentation.ViewModels
 {
@@ -71,6 +72,8 @@ namespace MajMusic.Presentation.ViewModels
             {
                 if (SetField(ref _chartFullscreen, value && _majViewSession is not null))
                 {
+                    RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.ChartFullscreen, DiagnosticResult.Succeeded,
+                        value: _chartFullscreen ? 1 : 0);
                     ParkChartForNavigation();
                     PublishChartIntent();
                     NotifyChartOwner();
@@ -211,6 +214,7 @@ namespace MajMusic.Presentation.ViewModels
             {
                 return;
             }
+            CompleteDiagnosticPreviewOpen(DiagnosticResult.Succeeded);
             var durationChanged = _chartDuration != frame.Duration;
             _chartDuration = frame.Duration;
             var reachedFocusEnd = !_chartDragging && IsChartSourceFocused && frame.Playing && frame.Position >= SeekMaximumSeconds;
@@ -291,6 +295,10 @@ namespace MajMusic.Presentation.ViewModels
             _chartPosition = ClampChartPosition(seconds);
             _chartHasResumePosition = true;
             _chartSeekRevision++;
+            if (!_chartDragging)
+            {
+                RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.Seek, DiagnosticResult.Succeeded);
+            }
             PublishChartIntent();
         }
 
@@ -317,6 +325,7 @@ namespace MajMusic.Presentation.ViewModels
             }
 
             _chartPlaying = false;
+            RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.Pause, DiagnosticResult.Succeeded);
             PublishChartIntent();
             NotifyChartOwner();
         }
@@ -334,6 +343,7 @@ namespace MajMusic.Presentation.ViewModels
                 _chartSeekRevision++;
             }
             _chartPlaying = !_chartPlaying;
+            RecordDiagnostic(DiagnosticArea.Chart, _chartPlaying ? DiagnosticAction.Play : DiagnosticAction.Pause, DiagnosticResult.Succeeded);
             PublishChartIntent();
             NotifyChartOwner();
         }

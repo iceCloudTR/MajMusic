@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using MajMusic.Android.Audio;
+using MajMusic.Android.Diagnostics;
 using MajMusic.Android.Network;
 using MajMusic.Android.Preview;
 using MajMusic.Android.Security;
@@ -18,6 +19,7 @@ using MajMusic.Infrastructure.Metadata;
 using MajMusic.Infrastructure.Network;
 using MajMusicView;
 using MajMusic.Presentation.Storage;
+using MajMusic.Presentation.Diagnostics;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Views;
@@ -39,6 +41,7 @@ namespace MajMusic.Android
         /// <summary>Shares current music actions across replacement activity views.</summary>
         private readonly MainViewModel _viewModel;
         internal MainViewModel Player => _viewModel;
+        internal IAppDiagnostics Diagnostics { get; }
         /// <summary>Locates the current storage picker without retaining destroyed activity views.</summary>
         private WeakReference<Control>? _currentView;
         /// <summary>Coalesces application initialization across activity recreation.</summary>
@@ -48,9 +51,11 @@ namespace MajMusic.Android
         /// <param name="context">The process-owned Android application context.</param>
         public AndroidServices(global::Android.Content.Context context)
         {
+            var diagnostics = new AndroidAppDiagnostics(context);
+            Diagnostics = diagnostics;
             var directory = AndroidDataDirectory.Resolve(context);
-            _apiClient = CreateClient(TimeSpan.FromSeconds(100));
-            _resourceClient = CreateClient(TimeSpan.FromMinutes(5));
+            _apiClient = CreateClient(TimeSpan.FromSeconds(100), diagnostics);
+            _resourceClient = CreateClient(TimeSpan.FromMinutes(5), diagnostics);
             var documents = new AvaloniaDocumentStorage(CurrentStorageProvider, Path.Combine(directory, "DocumentCovers"));
             var mediaStorage = new AvaloniaMediaStorageAccess(CurrentStorageProvider, RenameMediaDocumentAsync);
             _workspace = new MusicWorkspace(directory, _apiClient, _resourceClient,
@@ -75,8 +80,11 @@ namespace MajMusic.Android
             var collections = new MajCollectionExchange(_workspace, documentStorage: documents);
             var directories = new LocalDirectoryService(_workspace, collections);
             _viewModel = new MainViewModel(_workspace, _playback, collections: collections, metadata: metadata, directories: directories,
-                releases: new GitHubAppReleaseSource())
+                releases: new GitHubAppReleaseSource(new HttpClient(new AndroidNetworkDiagnosticsHandler(
+                    new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, diagnostics, DiagnosticAction.HttpUpdate))
+                    { Timeout = TimeSpan.FromSeconds(10) }))
             {
+                Diagnostics = diagnostics,
                 TrackArchiveDestination = new AndroidTrackArchiveDestination(context)
             };
             _viewModel.EnsureFileAccessAsync = AndroidStorageAccess.Instance.EnsureAccessAsync;
@@ -235,8 +243,9 @@ namespace MajMusic.Android
 
         /// <summary>Creates an Android-native transport whose account cookies and redirects remain application-owned.</summary>
         /// <param name="timeout">The complete-request timeout used by this client.</param>
+        /// <param name="diagnostics">Records the request category and result.</param>
         /// <returns>The owned native HTTP client with the configured compatible user agent.</returns>
-        private static HttpClient CreateClient(TimeSpan timeout)
+        private static HttpClient CreateClient(TimeSpan timeout, IAppDiagnostics diagnostics)
         {
             var handler = new AndroidMessageHandler
             {
@@ -244,7 +253,7 @@ namespace MajMusic.Android
                 AllowAutoRedirect = false,
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
             };
-            var client = new HttpClient(new AndroidNetworkDiagnosticsHandler(handler)) { Timeout = timeout };
+            var client = new HttpClient(new AndroidNetworkDiagnosticsHandler(handler, diagnostics)) { Timeout = timeout };
             client.DefaultRequestHeaders.UserAgent.ParseAdd(SourceHttpTransportFactory.UserAgent);
             return client;
         }

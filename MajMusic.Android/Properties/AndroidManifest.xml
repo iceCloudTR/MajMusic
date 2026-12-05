@@ -17,5 +17,10 @@
                   android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/majmusic_song_archives" />
         </provider>
+        <provider android:name="com.icecloud.majmusic.DiagnosticLogFileProvider"
+                  android:authorities="${applicationId}.diagnosticlogs"
+                  android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/majmusic_diagnostic_logs" />
+        </provider>
     </application>
 </manifest>
