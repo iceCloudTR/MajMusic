@@ -1,9 +1,8 @@
 #nullable enable
 
-using System.Diagnostics;
-using System.Net.Http;
 using System.Text;
 using System.Threading.Channels;
+using MajMusic.Presentation.Diagnostics;
 
 namespace MajMusic.Android.Diagnostics;
 
@@ -17,15 +16,27 @@ internal sealed class DiagnosticJournal : IAsyncDisposable
     private readonly Channel<JournalCommand>? _commands;
     private readonly Task _writer = Task.CompletedTask;
 
-    internal DiagnosticJournal(string? directory = null, int segmentBytes = 512 * 1024)
+    internal DiagnosticJournal(string? directory = null, int maximumBytes = 2 * 1024 * 1024)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(segmentBytes);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximumBytes, SegmentCount);
         if (directory is not null)
         {
             _commands = Channel.CreateUnbounded<JournalCommand>(new UnboundedChannelOptions { SingleReader = true });
-            _writer = Task.Run(() => WriteLoopAsync(directory, segmentBytes, _commands.Reader));
+            _writer = Task.Run(() => WriteLoopAsync(directory, maximumBytes, _commands.Reader));
         }
     }
+
+    /// <summary>Checks whether a structured event is enabled at the selected detail level.</summary>
+    /// <param name="level">The user's current log detail preference.</param>
+    /// <param name="area">The event's subsystem.</param>
+    /// <param name="result">The event's outcome.</param>
+    /// <returns>Whether the event should be retained.</returns>
+    internal static bool ShouldRecord(DiagnosticDetailLevel level, DiagnosticArea area, DiagnosticResult result) => level switch
+    {
+        DiagnosticDetailLevel.Errors => result == DiagnosticResult.Failed,
+        DiagnosticDetailLevel.Verbose => true,
+        _ => area != DiagnosticArea.Network || result != DiagnosticResult.Started
+    };
 
     internal void Record(string entry)
     {
@@ -41,22 +52,17 @@ internal sealed class DiagnosticJournal : IAsyncDisposable
         }
     }
 
-    internal void RecordFailure(string category, Exception exception)
+    internal void RecordFailure(string category, Exception exception, bool includeStack = true)
     {
-        var text = new StringBuilder(category).Append(": ").Append(exception.GetType().FullName)
-            .Append(" (0x").Append(exception.HResult.ToString("X8")).Append(')');
-        if (exception is HttpRequestException { StatusCode: { } status })
-        {
-            text.Append(" HTTP ").Append((int)status);
-        }
-        foreach (var frame in new StackTrace(exception, fNeedFileInfo: false).GetFrames().Take(8))
-        {
-            if (frame.GetMethod() is { } method)
-            {
-                text.AppendLine().Append("  at ").Append(method.DeclaringType?.FullName).Append('.').Append(method.Name);
-            }
-        }
-        Record(text.ToString());
+        Record(DiagnosticFailureFormatter.Format(category, exception, includeStack));
+    }
+
+    /// <summary>Applies a new byte limit in order with pending writes and snapshots.</summary>
+    /// <param name="maximumBytes">The total size allowed across all retained segments.</param>
+    internal void SetMaximumBytes(int maximumBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximumBytes, SegmentCount);
+        _commands?.Writer.TryWrite(new ChangeLimit(maximumBytes));
     }
 
     internal string Snapshot()
@@ -76,10 +82,11 @@ internal sealed class DiagnosticJournal : IAsyncDisposable
             : Task.FromResult(Snapshot());
     }
 
-    private async Task WriteLoopAsync(string directory, int segmentBytes, ChannelReader<JournalCommand> commands)
+    private async Task WriteLoopAsync(string directory, int maximumBytes, ChannelReader<JournalCommand> commands)
     {
         FileStream? current = null;
         var currentBytes = 0L;
+        var retainedBytes = 0L;
         var writeFailed = false;
 
         async Task CloseCurrentAsync()
@@ -101,27 +108,47 @@ internal sealed class DiagnosticJournal : IAsyncDisposable
                     if (command is ReadSnapshot request)
                     {
                         await CloseCurrentAsync().ConfigureAwait(false);
+                        await TrimHistoryAsync(directory, maximumBytes).ConfigureAwait(false);
                         var history = await ReadHistoryAsync(directory).ConfigureAwait(false);
                         request.Completion.SetResult(writeFailed ? WithFallback(history) : history);
                         continue;
                     }
 
+                    if (command is ChangeLimit change)
+                    {
+                        maximumBytes = change.MaximumBytes;
+                        await CloseCurrentAsync().ConfigureAwait(false);
+                        await TrimHistoryAsync(directory, maximumBytes).ConfigureAwait(false);
+                        continue;
+                    }
+
                     var bytes = Encoding.UTF8.GetBytes(((AppendEntry)command).Line + "\n");
+                    if (bytes.Length > maximumBytes)
+                    {
+                        continue;
+                    }
                     if (current is null)
                     {
                         Directory.CreateDirectory(directory);
+                        retainedBytes = await TrimHistoryAsync(directory, maximumBytes).ConfigureAwait(false);
                         current = OpenCurrent(directory);
                         currentBytes = current.Length;
                     }
-                    if (currentBytes > 0 && currentBytes + bytes.Length > segmentBytes)
+                    if (currentBytes > 0 && currentBytes + bytes.Length > maximumBytes / SegmentCount)
                     {
                         await CloseCurrentAsync().ConfigureAwait(false);
                         Rotate(directory);
                         current = OpenCurrent(directory);
                         currentBytes = 0;
+                        retainedBytes = GetHistorySize(directory);
+                    }
+                    if (retainedBytes + bytes.Length > maximumBytes)
+                    {
+                        retainedBytes = EvictArchivedSegments(directory, retainedBytes, maximumBytes - bytes.Length);
                     }
                     await current.WriteAsync(bytes).ConfigureAwait(false);
                     currentBytes += bytes.Length;
+                    retainedBytes += bytes.Length;
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
@@ -166,6 +193,66 @@ internal sealed class DiagnosticJournal : IAsyncDisposable
         }
     }
 
+    /// <summary>Removes oldest segments first, keeping a bounded tail when the newest segment alone is oversized.</summary>
+    private static async Task<long> TrimHistoryAsync(string directory, int maximumBytes)
+    {
+        var retainedBytes = GetHistorySize(directory);
+        if (retainedBytes <= maximumBytes)
+        {
+            return retainedBytes;
+        }
+
+        retainedBytes = EvictArchivedSegments(directory, retainedBytes, maximumBytes);
+        if (retainedBytes <= maximumBytes)
+        {
+            return retainedBytes;
+        }
+
+        var path = SegmentPath(directory, 0);
+        var tail = new byte[maximumBytes];
+        await using (var source = File.OpenRead(path))
+        {
+            source.Seek(-maximumBytes, SeekOrigin.End);
+            await source.ReadExactlyAsync(tail).ConfigureAwait(false);
+        }
+        var firstLineEnd = Array.IndexOf(tail, (byte)'\n');
+        var kept = firstLineEnd < 0 ? ReadOnlyMemory<byte>.Empty : tail.AsMemory(firstLineEnd + 1);
+        var temporary = path + ".resize";
+        await File.WriteAllBytesAsync(temporary, kept).ConfigureAwait(false);
+        File.Move(temporary, path, overwrite: true);
+        return kept.Length;
+    }
+
+    /// <summary>Clears the oldest archived segments until there is room for the pending write.</summary>
+    private static long EvictArchivedSegments(string directory, long retainedBytes, int maximumBytes)
+    {
+        for (var segment = SegmentCount - 1; segment > 0 && retainedBytes > maximumBytes; segment--)
+        {
+            var file = new FileInfo(SegmentPath(directory, segment));
+            if (file.Exists)
+            {
+                retainedBytes -= file.Length;
+                file.Delete();
+            }
+        }
+        return retainedBytes;
+    }
+
+    /// <summary>Reads the current size of the fixed set of journal segments.</summary>
+    private static long GetHistorySize(string directory)
+    {
+        var bytes = 0L;
+        for (var segment = 0; segment < SegmentCount; segment++)
+        {
+            var file = new FileInfo(SegmentPath(directory, segment));
+            if (file.Exists)
+            {
+                bytes += file.Length;
+            }
+        }
+        return bytes;
+    }
+
     private static async Task<string> ReadHistoryAsync(string directory)
     {
         var text = new StringBuilder();
@@ -190,5 +277,6 @@ internal sealed class DiagnosticJournal : IAsyncDisposable
 
     private abstract record JournalCommand;
     private sealed record AppendEntry(string Line) : JournalCommand;
+    private sealed record ChangeLimit(int MaximumBytes) : JournalCommand;
     private sealed record ReadSnapshot(TaskCompletionSource<string> Completion) : JournalCommand;
 }

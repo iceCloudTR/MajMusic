@@ -90,10 +90,10 @@ namespace MajMusicView
             return first;
         }
 
-        internal void Collect(double time, double ringSpeed, double touchSpeed, double playbackRate, List<int> visible)
+        internal void Collect(double time, double ringLead, double touchSpeed, double playbackRate, List<int> visible)
         {
             visible.Clear();
-            Traverse(1, time, PlayfieldPose.RingTravel / ringSpeed, PlayfieldPose.TouchLead(touchSpeed), playbackRate, visible);
+            Traverse(1, time, ringLead, PlayfieldPose.TouchLead(touchSpeed), playbackRate, visible);
         }
 
         private void Traverse(int index, double time, double ringLead, double touchLead, double playbackRate, List<int> visible)

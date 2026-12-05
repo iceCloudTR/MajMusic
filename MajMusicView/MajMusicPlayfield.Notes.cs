@@ -45,7 +45,7 @@ namespace MajMusicView
                 var tailAge = _seconds - note.EndTime;
                 if (tailAge <= 0)
                 {
-                    var hold = PlayfieldPose.Hold(delta, tailAge, speed);
+                    var hold = _ringAppearance.Hold(delta, tailAge, speed);
                     if (hold.Scale > 0)
                     {
                         DrawHoldSegment(context, noteIndex, note, colors, hold, speed, variant, exTint);
@@ -56,8 +56,8 @@ namespace MajMusicView
 
             if (hasHead && delta <= 0)
             {
-                var pose = PlayfieldPose.Ring(delta, speed);
-                if (delta * speed >= -PlayfieldPose.RingTravel)
+                var pose = _ringAppearance.Ring(delta, speed);
+                if (pose.Scale > 0)
                 {
                     var location = AtLane(note.Position, pose.Distance);
                     if (isStar)
@@ -66,7 +66,7 @@ namespace MajMusicView
                         if (isSlide || note.Modifiers.HasFlag(MajMusicNoteModifier.RotatingStar))
                         {
                             var visibleTime = _liveFrame ? _noteFrames.VisibleSeconds(noteIndex)
-                                : _scrubbing ? 0 : EffectAge(note.Time - PlayfieldPose.RingTravel / speed);
+                                : _scrubbing ? 0 : EffectAge(note.Time - _ringAppearance.Travel / speed);
                             rotation = isSlide
                                 ? PlayfieldPose.StarHeadRotation(visibleTime, note.SlideSegments[0].EndTime - note.SlideStart)
                                 : PlayfieldPose.TapStarRotation(visibleTime);
@@ -104,7 +104,7 @@ namespace MajMusicView
 
         private double HeadBrightness(MajMusicNote note, double speed, double phase) =>
             note.Modifiers.HasFlag(MajMusicNoteModifier.Break)
-                ? PlayfieldShine.Break(EffectAge(note.Time - PlayfieldPose.RingTravel / speed), phase) : 1;
+                ? PlayfieldShine.Break(EffectAge(note.Time - _ringAppearance.Travel / speed), phase) : 1;
 
         private void DrawRingGuide(DrawingContext context, int noteIndex, MajMusicNote note, bool each)
         {
@@ -113,7 +113,7 @@ namespace MajMusicView
             {
                 return;
             }
-            var pose = PlayfieldPose.Ring(_seconds - note.Time, _ringSpeed * PlayfieldSchedule.Speed(note));
+            var pose = _ringAppearance.Ring(_seconds - note.Time, _ringSpeed * PlayfieldSchedule.Speed(note));
             var growing = pose.Scale is > .3 and < 1;
             var visible = _liveFrame ? _noteFrames.ShowsRingGuide(noteIndex, growing)
                 : _scrubbing ? growing : pose.ShowsGuide;
@@ -178,10 +178,10 @@ namespace MajMusicView
             if (_skin?.Find(SkinPart.Tap, variant) is { } sprite)
             {
                 var scale = size / TapRadius;
-                DrawRingSprite(context, sprite, position, scale, rotation, brightness);
+                DrawRingSprite(context, SkinPart.Tap, sprite, position, scale, rotation, brightness);
                 if (exTint is { } tint && _skin.FindEx(SkinPart.Tap, tint) is { } overlay)
                 {
-                    DrawRingSprite(context, overlay, position, scale, rotation);
+                    DrawRingSprite(context, SkinPart.Tap, overlay, position, scale, rotation);
                 }
                 return;
             }
@@ -210,10 +210,10 @@ namespace MajMusicView
             }
             if (sprite is not null)
             {
-                DrawRingSprite(context, sprite, position, scale, rotation, brightness);
+                DrawRingSprite(context, part, sprite, position, scale, rotation, brightness);
                 if (exTint is { } tint && _skin?.FindEx(part, tint) is { } overlay)
                 {
-                    DrawRingSprite(context, overlay, position, scale, rotation);
+                    DrawRingSprite(context, part, overlay, position, scale, rotation);
                 }
                 return;
             }
@@ -354,7 +354,7 @@ namespace MajMusicView
         private void DrawConnection(DrawingContext context, MajMusicNote note, PlayfieldSchedule.Pair pair)
         {
             var delta = _seconds - note.Time;
-            var pose = PlayfieldPose.Ring(delta, _ringSpeed * PlayfieldSchedule.Speed(note));
+            var pose = _ringAppearance.Ring(delta, _ringSpeed * PlayfieldSchedule.Speed(note));
             if (delta > 0 || !pose.ShowsGuide || Connection(pair.First, pair.Second) is not { } geometry)
             {
                 return;

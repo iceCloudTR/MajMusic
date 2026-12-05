@@ -8,7 +8,8 @@ namespace MajMusicView
     internal static class PlayfieldPose
     {
         internal const double MinimumRingDistance = 1.225;
-        internal const double RingTravel = JudgmentRadius + .51 / .4;
+        internal static readonly RingAppearance MajViewAppearance = new(.4, 53);
+        internal static readonly RingAppearance PlayAppearance = new(.265, 58);
         internal const double TouchSpeedExponent = -.9549621752;
         internal const double TouchConfirmation = .05;
         private const double TouchApproachReach = .42;
@@ -17,28 +18,6 @@ namespace MajMusicView
 
         // MajView's settings slider controls an exponential approach-speed curve.
         internal static double RingSpeed(double setting) => 107.25 / (71.4184491 * Math.Pow(setting + .9975, -.985558604));
-
-        internal static RingNote Ring(double age, double speed)
-        {
-            var distance = JudgmentRadius + age * speed;
-            return new RingNote(Math.Clamp(distance, MinimumRingDistance, JudgmentRadius),
-                Math.Clamp(distance * .4 + .51, 0, 1));
-        }
-
-        internal static HoldNote Hold(double age, double tailAge, double speed)
-        {
-            var headDistance = JudgmentRadius + age * speed;
-            if (headDistance < MinimumRingDistance)
-            {
-                // The sliced sprite grows at the inner ring before either end starts moving.
-                return new HoldNote(MinimumRingDistance, MinimumRingDistance,
-                    Math.Max(0, headDistance * .4 + .51), 1.42, false);
-            }
-
-            var tailDistance = JudgmentRadius + tailAge * speed;
-            return new HoldNote(Math.Min(headDistance, JudgmentRadius), Math.Max(tailDistance, MinimumRingDistance),
-                1, 1.4, tailDistance >= MinimumRingDistance);
-        }
 
         internal static double TouchLead(double speed) => 3.209385682 * Math.Pow(speed, TouchSpeedExponent);
 
@@ -87,6 +66,36 @@ namespace MajMusicView
         internal static double WaitingStarOpacity(double age, double wait)
         {
             return wait > 0 ? Math.Clamp(age / wait, .5, 1) : 1;
+        }
+
+        /// <summary>Describes how a ring note reaches full size at the inner ring.</summary>
+        /// <param name="GrowthRate">Scale gained per unit of virtual approach distance.</param>
+        /// <param name="HoldCapPixels">Protected HOLD cap height at 100 pixels per chart unit.</param>
+        internal readonly record struct RingAppearance(double GrowthRate, double HoldCapPixels)
+        {
+            internal double Travel => JudgmentRadius - MinimumRingDistance + 1 / GrowthRate;
+
+            internal RingNote Ring(double age, double speed)
+            {
+                var distance = JudgmentRadius + age * speed;
+                return new RingNote(Math.Clamp(distance, MinimumRingDistance, JudgmentRadius), ScaleAt(distance));
+            }
+
+            internal HoldNote Hold(double age, double tailAge, double speed)
+            {
+                var headDistance = JudgmentRadius + age * speed;
+                if (headDistance < MinimumRingDistance)
+                {
+                    // The sliced sprite grows at the inner ring before either end starts moving.
+                    return new HoldNote(MinimumRingDistance, MinimumRingDistance, ScaleAt(headDistance), 1.42, false);
+                }
+
+                var tailDistance = JudgmentRadius + tailAge * speed;
+                return new HoldNote(Math.Min(headDistance, JudgmentRadius), Math.Max(tailDistance, MinimumRingDistance),
+                    1, 1.4, tailDistance >= MinimumRingDistance);
+            }
+
+            private double ScaleAt(double distance) => Math.Clamp(1 + (distance - MinimumRingDistance) * GrowthRate, 0, 1);
         }
 
         internal readonly record struct RingNote(double Distance, double Scale)

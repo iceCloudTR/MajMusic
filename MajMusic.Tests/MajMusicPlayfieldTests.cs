@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using MajMusic.Core.Models;
 using MajMusicView;
 using SkiaSharp;
@@ -229,14 +230,14 @@ namespace MajMusic.Tests
             var note = chart.Notes.Single();
             TestAssert.True(note.EndTime < note.Time, "The fixture has a slide with a signed absolute wait.");
             var schedule = new PlayfieldSchedule(chart);
-            var speed = PlayfieldPose.RingSpeed(7);
+            var ringLead = PlayfieldPose.MajViewAppearance.Travel / PlayfieldPose.RingSpeed(7);
             var visible = new List<int>();
             foreach (var rate in new[] { .1, 1d, 2d })
             {
                 var headEffectEnd = note.Time + PlayfieldEffects.RingImpactDuration * rate;
-                schedule.Collect(headEffectEnd + .001, speed, 7, rate, visible);
+                schedule.Collect(headEffectEnd + .001, ringLead, 7, rate, visible);
                 TestAssert.Equal(0, visible.Count, "The slide is culled after its head effect finishes.");
-                schedule.Collect(headEffectEnd - .001, speed, 7, rate, visible);
+                schedule.Collect(headEffectEnd - .001, ringLead, 7, rate, visible);
                 TestAssert.True(visible.SequenceEqual(new[] { 0 }),
                     "Seeking back restores the head effect even when the slide's tail was earlier.");
             }
@@ -974,7 +975,7 @@ namespace MajMusic.Tests
             var minedHold = Chart("1bhm[1:1],");
             field.SetChart(minedHold);
             field.SetFrame(2.8, settings);
-            var tail = PlayfieldPose.Ring(2.8 - minedHold.Notes[0].EndTime, PlayfieldPose.RingSpeed(settings.NoteSpeed));
+            var tail = PlayfieldPose.MajViewAppearance.Ring(2.8 - minedHold.Notes[0].EndTime, PlayfieldPose.RingSpeed(settings.NoteSpeed));
             using (var mine = SKBitmap.Decode(Capture(field)))
             {
                 TestAssert.True(HasColor(mine, LanePixel(1, tail.Distance), 10, static color => color == SKColors.Magenta),
@@ -1027,6 +1028,7 @@ namespace MajMusic.Tests
             using var standard = ChartSkin.LoadBuiltIn(ChartSkinPreset.Standard);
             using var dx = ChartSkin.LoadBuiltIn(ChartSkinPreset.Dx);
             TestAssert.True(standard is not null && dx is not null, "Both skin packs must load from the app's embedded resources.");
+            VerifyDxNoteSize(standard!, dx!);
             field.SetChart(Chart("1/3/A1/6h[4:1],"));
             field.SetFrame(1, settings);
             field.SetSkin(standard);
@@ -1044,12 +1046,42 @@ namespace MajMusic.Tests
             var dxArea = CountTapPixels(dxTap);
             TestAssert.True(standardArea > 0 && Math.Abs(standardArea - dxArea) <= standardArea * .1,
                 "A DX TAP's extra transparent padding must not shrink its visible ink.");
+            VerifyDxRingGrowth();
             field.SetSkin(null);
 
             var options = new ChartPracticeOptions { Skin = ChartSkinPreset.Dx };
             var saved = System.Text.Json.JsonSerializer.Serialize(options.Normalize());
             TestAssert.Equal(ChartSkinPreset.Dx, System.Text.Json.JsonSerializer.Deserialize<ChartPracticeOptions>(saved)!.Normalize().Skin,
                 "The selected skin must survive saving and restoring the practice settings.");
+
+            void VerifyDxRingGrowth()
+            {
+                var dxSettings = settings with { Skin = ChartSkinPreset.Dx };
+                var speed = PlayfieldPose.RingSpeed(settings.NoteSpeed);
+                var play = PlayfieldPose.PlayAppearance;
+                var standardGrowth = PlayfieldPose.MajViewAppearance;
+                var growthTime = 1 - PlayfieldCoordinates.JudgmentRadius / speed;
+                var dxPose = play.Ring(growthTime - 1, speed);
+                var dxHold = play.Hold(growthTime - 1, growthTime - 1.5, speed);
+                TestAssert.True(Math.Abs(dxPose.Scale - .675375) < 1e-10 && dxHold.Scale == dxPose.Scale,
+                    "The TAP head, star head and HOLD must use the Play growth rate in DX.");
+
+                field.SetFrame(growthTime, settings);
+                var standardGrowingArea = CountTapPixels(dxTap);
+                field.SetFrame(growthTime, dxSettings);
+                var dxGrowingArea = CountTapPixels(dxTap);
+                TestAssert.True(standardGrowingArea > 0 && dxGrowingArea > standardGrowingArea * 1.5,
+                    "At the same instant the DX TAP must render at Play's larger intermediate size.");
+
+                var earlierTime = 1 - (play.Travel + standardGrowth.Travel) / (2 * speed);
+                field.SetFrame(earlierTime, settings);
+                TestAssert.Equal(0, CountTapPixels(dxTap), "Standard must still use the MajView appearance window.");
+                field.SetFrame(earlierTime, dxSettings);
+                TestAssert.True(CountTapPixels(dxTap) > 0, "DX notes must enter the render queue at Play's earlier appearance.");
+
+                field.SetFrame(.97, dxSettings);
+                TestAssert.Equal(dxArea, CountTapPixels(dxTap), "The fully grown DX TAP must retain its original size.");
+            }
 
             int CountTapPixels(ChartSkin? skin)
             {
@@ -1066,6 +1098,57 @@ namespace MajMusic.Tests
                 bitmap.Erase(SKColors.Lime, new SKRectI(edge - 24, edge - 24, edge + 24, edge + 24));
                 using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
                 return new MemoryStream(data.ToArray(), writable: false);
+            }
+        }
+
+        /// <summary>Measures the playable ink in both shipped skin packs in chart units.</summary>
+        /// <param name="standard">The Standard reference skin.</param>
+        /// <param name="dx">The DX skin with its padded ring sprites.</param>
+        private static void VerifyDxNoteSize(ChartSkin standard, ChartSkin dx)
+        {
+            VerifySameWidth(SkinPart.Tap, "TapSkins/tap.png");
+            VerifySameWidth(SkinPart.Star, "StarSkins/star.png");
+            VerifySameWidth(SkinPart.DoubleStar, "StarSkins/star_double.png");
+
+            var dxStar = dx.Find(SkinPart.Star, SkinVariant.Normal)!;
+            var dxEx = dx.FindEx(SkinPart.Star, ExTint.Slide)!;
+            var headWidth = dx.RingSpriteSize(SkinPart.Star, dxStar, .7).Width / dxStar.PixelSize.Width;
+            var overlayWidth = dx.RingSpriteSize(SkinPart.Star, dxEx, .7).Width / dxEx.PixelSize.Width;
+            TestAssert.Equal(headWidth, overlayWidth, "A DX star and its EX overlay must grow at the same scale.");
+
+            void VerifySameWidth(SkinPart part, string file)
+            {
+                var standardSprite = standard.Find(part, SkinVariant.Normal)!;
+                var dxSprite = dx.Find(part, SkinVariant.Normal)!;
+                var standardInk = VisibleWidth("Standard", file);
+                var dxInk = VisibleWidth("DX", file);
+                foreach (var scale in new[] { .4, 1d, 1.5 })
+                {
+                    var expected = standard.RingSpriteSize(part, standardSprite, scale).Width / standardSprite.PixelSize.Width * standardInk;
+                    var actual = dx.RingSpriteSize(part, dxSprite, scale).Width / dxSprite.PixelSize.Width * dxInk;
+                    TestAssert.True(expected > 0 && Math.Abs(actual - expected) < .001,
+                        $"DX {part} art must match its Standard width at scale {scale}. Expected {expected:F3}, got {actual:F3}.");
+                }
+            }
+
+            static int VisibleWidth(string skin, string file)
+            {
+                using var source = AssetLoader.Open(new Uri($"avares://MajMusicView/Assets/Skins/{skin}/{file}"));
+                using var bitmap = SKBitmap.Decode(source);
+                var left = bitmap.Width;
+                var right = -1;
+                for (var y = 0; y < bitmap.Height; y++)
+                {
+                    for (var x = 0; x < bitmap.Width; x++)
+                    {
+                        if (bitmap.GetPixel(x, y).Alpha >= 100)
+                        {
+                            left = Math.Min(left, x);
+                            right = Math.Max(right, x);
+                        }
+                    }
+                }
+                return right - left + 1;
             }
         }
 
@@ -1111,7 +1194,7 @@ namespace MajMusic.Tests
 
             field.SetChart(Chart("1b,"));
             var speed = PlayfieldPose.RingSpeed(settings.NoteSpeed);
-            var birth = 1 - PlayfieldPose.RingTravel / speed;
+            var birth = 1 - PlayfieldPose.MajViewAppearance.Travel / speed;
             var peak = birth + 24d / 60;
             AssertBrightness(peak, LanePixel(1, 4.8 + (peak - 1) * speed), new SKColor(94, 117, 156));
             field.SetSkin(null);
@@ -1139,15 +1222,15 @@ namespace MajMusic.Tests
             {
                 var speed = PlayfieldPose.RingSpeed(noteSpeed);
                 var innerRingAge = (PlayfieldPose.MinimumRingDistance - 4.8) / speed;
-                var growing = PlayfieldPose.Hold(innerRingAge - .02, innerRingAge - .02 - duration, speed);
-                var moving = PlayfieldPose.Hold(innerRingAge + .002, innerRingAge + .002 - duration, speed);
+                var growing = PlayfieldPose.MajViewAppearance.Hold(innerRingAge - .02, innerRingAge - .02 - duration, speed);
+                var moving = PlayfieldPose.MajViewAppearance.Hold(innerRingAge + .002, innerRingAge + .002 - duration, speed);
                 TestAssert.True(growing.Head == growing.Tail && growing.Scale < 1 && !growing.ShowsTail,
                     "Both ends grow together at the inner ring before a HOLD starts moving.");
                 TestAssert.True(moving.Head > moving.Tail && moving.Tail == growing.Tail && moving.Scale == 1,
                     "The head advances along the lane while the tail waits at the inner ring.");
 
                 var time = note.EndTime - .001;
-                var pose = PlayfieldPose.Hold(time - note.Time, time - note.EndTime, speed);
+                var pose = PlayfieldPose.MajViewAppearance.Hold(time - note.Time, time - note.EndTime, speed);
                 TestAssert.True(pose.Head == 4.8 && pose.ShowsTail && Math.Abs(pose.TailMarker - pose.Tail + .0175) < 1e-12,
                     "The head stays at the judgment ring and the tail marker follows its own position.");
 

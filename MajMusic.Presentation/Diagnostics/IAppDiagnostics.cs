@@ -5,6 +5,13 @@ namespace MajMusic.Presentation.Diagnostics
     /// <summary>Connects settings to the host's diagnostic log and sharing mechanism.</summary>
     public interface IAppDiagnostics
     {
+        /// <summary>Gets the host's current diagnostic settings.</summary>
+        AppDiagnosticOptions Options { get; }
+
+        /// <summary>Applies and persists the diagnostic settings on the current host.</summary>
+        /// <param name="options">The requested detail level and retained journal size.</param>
+        void Configure(AppDiagnosticOptions options);
+
         /// <summary>Records an observed application failure.</summary>
         /// <param name="exception">The failure whose type and origin can help reproduce the issue.</param>
         void RecordFailure(Exception exception);

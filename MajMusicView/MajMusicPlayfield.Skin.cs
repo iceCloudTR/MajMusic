@@ -29,13 +29,11 @@ namespace MajMusicView
             return true;
         }
 
-        private void DrawRingSprite(DrawingContext context, Bitmap sprite, Point center, double scale,
+        private void DrawRingSprite(DrawingContext context, SkinPart part, Bitmap sprite, Point center, double scale,
             double rotation, double brightness = 1)
         {
-            // Ring sprites use 100 pixels per chart unit, including any transparent padding.
-            var unitsPerPixel = scale / 100;
-            DrawSprite(context, sprite, center, sprite.PixelSize.Width * unitsPerPixel,
-                sprite.PixelSize.Height * unitsPerPixel, rotation, false, brightness);
+            var size = _skin!.RingSpriteSize(part, sprite, scale);
+            DrawSprite(context, sprite, center, size.Width, size.Height, rotation, false, brightness);
         }
 
         private void DrawSprite(DrawingContext context, Bitmap sprite, Point center, double width, double height,
@@ -70,12 +68,12 @@ namespace MajMusicView
 
         private void DrawHoldSlices(DrawingContext context, Bitmap sprite, PlayfieldPose.HoldNote pose, double brightness)
         {
-            // The sliced import reserves a 53 px border at 100 pixels per unit. The
-            // object's spawn scale applies to the border; changing length stretches only the center.
-            const double capRatio = 53d / 200;
+            // The spawn scale also applies to the caps. As the HOLD length changes,
+            // only the center slice stretches.
+            var cap = _ringAppearance.HoldCapPixels;
             var slices = new SpriteSlices(new Rect(sprite.Size),
                 new Rect(-pose.Width / 2, -pose.Length / 2, pose.Width, pose.Length),
-                sprite.Size.Height * capRatio, .53 * pose.Scale);
+                sprite.Size.Height * (cap / 200), cap / 100 * pose.Scale);
             if (brightness > SpriteShineDrawing.MinimumShine && _skin?.FindShineTexture(sprite) is { } texture)
             {
                 context.Custom(SpriteShineDrawing.ForSlices(texture, slices, brightness));

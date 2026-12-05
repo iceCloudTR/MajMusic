@@ -14,7 +14,7 @@ namespace MajMusic.Tests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try
             {
-                await using (var journal = new DiagnosticJournal(scratch.FullName, segmentBytes))
+                await using (var journal = new DiagnosticJournal(scratch.FullName, 4 * segmentBytes))
                 {
                     for (var index = 0; index < 16; index++)
                     {
@@ -29,7 +29,7 @@ namespace MajMusic.Tests
                     journal.Record("App.Stopped");
                 }
 
-                await using (var reopened = new DiagnosticJournal(scratch.FullName, segmentBytes))
+                await using (var reopened = new DiagnosticJournal(scratch.FullName, 4 * segmentBytes))
                 {
                     reopened.Record("App.Started");
                     var snapshot = await reopened.SnapshotAsync(timeout.Token);
@@ -39,6 +39,31 @@ namespace MajMusic.Tests
                         "The next application session shares earlier events before the new session.");
                     TestAssert.True(scratch.GetFiles("*.log") is { Length: 4 } segments && segments.All(segment => segment.Length <= segmentBytes),
                         "The retained journal has four size-bounded segments.");
+                }
+
+                const int smallerLimit = 192;
+                await using (var journal = new DiagnosticJournal(scratch.FullName, 4096))
+                {
+                    for (var index = 0; index < 10; index++)
+                    {
+                        journal.Record($"Resize 谱面第 {index:00} 条");
+                    }
+                    journal.SetMaximumBytes(smallerLimit);
+                    var resized = await journal.SnapshotAsync(timeout.Token);
+                    TestAssert.True(resized.Contains("谱面第 09 条") && !resized.Contains("谱面第 00 条")
+                        && !resized.Contains('�'), "Shrinking retention must keep the newest complete UTF-8 log lines.");
+                    TestAssert.True(scratch.GetFiles("*.log").Sum(file => file.Length) <= smallerLimit,
+                        "Changing the limit must trim saved history even without a following event.");
+                    journal.Record("After shrinking");
+                    var snapshot = await journal.SnapshotAsync(timeout.Token);
+                    TestAssert.True(snapshot.Contains("After shrinking")
+                        && scratch.GetFiles("*.log").Sum(file => file.Length) <= smallerLimit,
+                        "Subsequent writes must respect the new total byte limit.");
+                }
+                await using (var reopened = new DiagnosticJournal(scratch.FullName, smallerLimit))
+                {
+                    TestAssert.True((await reopened.SnapshotAsync(timeout.Token)).Contains("After shrinking"),
+                        "The latest events remain available under the saved smaller limit.");
                 }
             }
             finally

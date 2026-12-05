@@ -16,6 +16,7 @@ using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
 using MajMusic.Infrastructure.Application;
 using MajMusic.Infrastructure.Storage;
+using MajMusic.Presentation.Diagnostics;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Views;
@@ -202,7 +203,11 @@ namespace MajMusic.Tests
                     Audio = new MediaResource(), Cover = new MediaResource { LocalPath = cover }, Duration = TimeSpan.FromMinutes(3),
                     AudioInfo = new AudioStreamInfo { BitrateBitsPerSecond = 320000, SampleRateHz = 44100 }
                 }], timeout.Token);
-                await using var model = new MainViewModel(workspace, new PlaybackService(new HeadlessTests.TimelineBackend()));
+                var diagnostics = new SettingsDiagnostics();
+                await using var model = new MainViewModel(workspace, new PlaybackService(new HeadlessTests.TimelineBackend()))
+                {
+                    Diagnostics = diagnostics
+                };
                 await model.InitializeAsync();
                 model.ShowLibraryModeCommand.Execute(null);
                 await model.HomeUpdate;
@@ -242,6 +247,7 @@ namespace MajMusic.Tests
                     var mobile = view.GetVisualDescendants().OfType<MobileMusicView>().Single();
                     var mobilePicker = mobile.GetVisualDescendants().OfType<ArcSelect>().Single(control => control.Name == "MobileAppearancePicker");
                     TestAssert.True(mobilePicker.Bounds.Height >= 44, "The phone appearance picker must retain a 44-DIP touch target.");
+                    AssertDiagnosticSettings(mobile, diagnostics);
                     var phoneMaterial = mobile.GetVisualDescendants().OfType<MaterialPicker>().Single(item => item.IsEffectivelyVisible);
                     TestAssert.True(phoneMaterial.FindControl<RadioButton>("GaussianOption")?.IsChecked == true, "Responsive layout must retain the material selection.");
                     ChooseMaterial(window, phoneMaterial, "GlassOption");
@@ -271,6 +277,53 @@ namespace MajMusic.Tests
 
                 return true;
             }, timeout.Token);
+        }
+
+        /// <summary>Verifies that mobile controls restore and independently apply the host's diagnostic preferences.</summary>
+        /// <param name="mobile">The actual mobile settings view.</param>
+        /// <param name="diagnostics">The diagnostic settings fixture.</param>
+        private static void AssertDiagnosticSettings(MobileMusicView mobile, SettingsDiagnostics diagnostics)
+        {
+            var pickers = mobile.GetVisualDescendants().OfType<ArcSelect>().ToArray();
+            var detail = pickers.Single(item => item.Name == "MobileDiagnosticDetailPicker");
+            var size = pickers.Single(item => item.Name == "MobileDiagnosticSizePicker");
+            TestAssert.True(detail.IsEffectivelyVisible && size.IsEffectivelyVisible,
+                "Both diagnostic settings must be visible on supported hosts.");
+            TestAssert.Equal<object?>(DiagnosticDetailLevel.Errors, detail.SelectedItem, "The host's saved detail level must be restored.");
+            TestAssert.Equal<object?>(10, size.SelectedItem, "The host's saved size cap must be restored.");
+            detail.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, DiagnosticDetailLevel.Verbose);
+            TestAssert.Equal(new AppDiagnosticOptions(DiagnosticDetailLevel.Verbose, 10), diagnostics.Options,
+                "Changing the detail level must apply immediately without affecting the size cap.");
+            size.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, 1);
+            TestAssert.Equal(new AppDiagnosticOptions(DiagnosticDetailLevel.Verbose, 1), diagnostics.Options,
+                "Changing the size cap must apply immediately without affecting the detail level.");
+        }
+
+        /// <summary>Supplies already-restored diagnostic preferences to the mobile settings view.</summary>
+        private sealed class SettingsDiagnostics : IAppDiagnostics
+        {
+            /// <inheritdoc />
+            public AppDiagnosticOptions Options { get; private set; } = new(DiagnosticDetailLevel.Errors, 10);
+
+            /// <inheritdoc />
+            public void Configure(AppDiagnosticOptions options)
+            {
+                Options = options;
+            }
+
+            /// <inheritdoc />
+            public void RecordFailure(Exception exception)
+            {
+            }
+
+            /// <inheritdoc />
+            public void RecordEvent(DiagnosticArea area, DiagnosticAction action, DiagnosticResult result,
+                int? statusCode = null, long? elapsedMilliseconds = null, int? value = null)
+            {
+            }
+
+            /// <inheritdoc />
+            public Task ShareAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         }
 
         private static void ChooseMaterial(Window window, MaterialPicker picker, string name)

@@ -1,6 +1,7 @@
 #nullable enable
 
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Diagnostics;
 using MajMusic.Presentation.ViewModels;
 
 namespace MajMusic.Presentation.Converters
@@ -16,6 +17,16 @@ namespace MajMusic.Presentation.Converters
         public static Func<object?, string?> SearchSourcePriority { get; } = static item => (item as SearchSourcePriorityOption)?.Name;
         /// <summary>Gets the visible range used by an explicitly requested local-music cleanup.</summary>
         public static Func<object?, string?> LocalMediaCleanup { get; } = static item => (item as LocalMediaCleanupOption)?.Name;
+        /// <summary>Gets the label used for a diagnostic detail level.</summary>
+        public static Func<object?, string?> DiagnosticDetail { get; } = static item => item switch
+        {
+            DiagnosticDetailLevel.Errors => "仅错误",
+            DiagnosticDetailLevel.Standard => "标准",
+            DiagnosticDetailLevel.Verbose => "详细",
+            _ => null
+        };
+        /// <summary>Gets the local journal cap label in mebibytes.</summary>
+        public static Func<object?, string?> DiagnosticSize { get; } = static item => item is int limit ? $"{limit} MiB" : null;
         /// <summary>Gets the display label of an independent endpoint and its current account.</summary>
         public static Func<object?, string?> Endpoint { get; } = static item => (item as EndpointProfile)?.DisplayName;
         /// <summary>Gets the display label of a remembered account or Guest.</summary>

@@ -108,8 +108,8 @@ namespace MajMusic.Presentation.Diagnostics
         HttpAccount,
         /// <summary>Request a chart.</summary>
         HttpChart,
-        /// <summary>Request comments or votes.</summary>
-        HttpComments,
+        /// <summary>Request a page of comments.</summary>
+        HttpCommentList,
         /// <summary>Request an audio track.</summary>
         HttpAudio,
         /// <summary>Request cover art.</summary>
@@ -185,7 +185,15 @@ namespace MajMusic.Presentation.Diagnostics
         /// <summary>Change the vote for a chart.</summary>
         LikeSong,
         /// <summary>Change the vote for a comment.</summary>
-        LikeComment
+        LikeComment,
+        /// <summary>Request engagement counts and the active vote for a chart.</summary>
+        HttpInteractionSummary,
+        /// <summary>Request a single comment and its replies.</summary>
+        HttpCommentDetail,
+        /// <summary>Create or remove a comment through the source.</summary>
+        HttpCommentMutation,
+        /// <summary>Submit a chart or comment vote.</summary>
+        HttpVote
     }
 
     /// <summary>Describes the observed outcome of a diagnostic event.</summary>
@@ -200,6 +208,8 @@ namespace MajMusic.Presentation.Diagnostics
         /// <summary>The operation was canceled.</summary>
         Canceled,
         /// <summary>A state or selection changed.</summary>
-        Changed
+        Changed,
+        /// <summary>The HTTP endpoint requested a redirect.</summary>
+        Redirected
     }
 }

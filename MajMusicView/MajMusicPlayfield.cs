@@ -33,6 +33,7 @@ namespace MajMusicView
         private double _fraction = 1;
         private double _seconds;
         private double _ringSpeed = PlayfieldPose.RingSpeed(7);
+        private PlayfieldPose.RingAppearance _ringAppearance = PlayfieldPose.MajViewAppearance;
         private IImage? _cover;
         private IImage? _video;
         private double _videoOpacity = 1;
@@ -151,6 +152,11 @@ namespace MajMusicView
                 {
                     _ringSpeed = PlayfieldPose.RingSpeed(options.NoteSpeed);
                 }
+                if (_options.Skin != options.Skin)
+                {
+                    _ringAppearance = options.Skin == ChartSkinPreset.Dx
+                        ? PlayfieldPose.PlayAppearance : PlayfieldPose.MajViewAppearance;
+                }
                 _options = options;
                 InvalidateVisual();
             }
@@ -247,7 +253,8 @@ namespace MajMusicView
             {
                 PlayfieldCombo.Draw(context, schedule.Combo(_seconds));
             }
-            schedule.Collect(_seconds, _ringSpeed, _options.TouchSpeed, _effectClock.CullRate(_seconds, _options.Speed), _visible);
+            schedule.Collect(_seconds, _ringAppearance.Travel / _ringSpeed, _options.TouchSpeed,
+                _effectClock.CullRate(_seconds, _options.Speed), _visible);
             if (_liveFrame)
             {
                 _judgmentClock.BeginFrame(_seconds);

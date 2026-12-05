@@ -8,6 +8,13 @@ namespace MajMusic.Presentation.ViewModels
 {
     public sealed partial class MainViewModel
     {
+        /// <summary>Gets the supported levels of diagnostic detail.</summary>
+        public IReadOnlyList<DiagnosticDetailLevel> DiagnosticDetailLevels { get; } =
+            Array.AsReadOnly(Enum.GetValues<DiagnosticDetailLevel>());
+
+        /// <summary>Gets the supported caps for the retained journal.</summary>
+        public IReadOnlyList<int> DiagnosticSizeLimits => AppDiagnosticOptions.SupportedSizesMiB;
+
         /// <summary>Gets or sets the diagnostic service provided by the host.</summary>
         public IAppDiagnostics? Diagnostics { private get; init; }
 
@@ -16,6 +23,46 @@ namespace MajMusic.Presentation.ViewModels
 
         /// <summary>Gets the action that opens the system log share chooser.</summary>
         public AsyncCommand ShareDiagnosticsCommand { get; private set; } = null!;
+
+        /// <summary>Gets or selects the diagnostic detail level, applying valid edits immediately.</summary>
+        public DiagnosticDetailLevel? SelectedDiagnosticDetailLevel
+        {
+            get => Diagnostics?.Options.DetailLevel ?? AppDiagnosticOptions.Default.DetailLevel;
+            set
+            {
+                if (Diagnostics is { } diagnostics && value is { } level)
+                {
+                    ApplyDiagnosticOptions(diagnostics, diagnostics.Options with { DetailLevel = level }, nameof(SelectedDiagnosticDetailLevel));
+                }
+            }
+        }
+
+        /// <summary>Gets or selects the size cap for retained diagnostics.</summary>
+        public int? SelectedDiagnosticSizeLimit
+        {
+            get => Diagnostics?.Options.MaximumSizeMiB ?? AppDiagnosticOptions.Default.MaximumSizeMiB;
+            set
+            {
+                if (Diagnostics is { } diagnostics && value is { } limit)
+                {
+                    ApplyDiagnosticOptions(diagnostics, diagnostics.Options with { MaximumSizeMiB = limit }, nameof(SelectedDiagnosticSizeLimit));
+                }
+            }
+        }
+
+        /// <summary>Commits a diagnostic setting change as long as the view model remains active.</summary>
+        /// <param name="diagnostics">The host that owns diagnostic persistence.</param>
+        /// <param name="options">The proposed settings.</param>
+        /// <param name="propertyName">The affected selection property.</param>
+        private void ApplyDiagnosticOptions(IAppDiagnostics diagnostics, AppDiagnosticOptions options, string propertyName)
+        {
+            options = options.Normalize();
+            if (!Volatile.Read(ref _isDisposing) && options != diagnostics.Options)
+            {
+                diagnostics.Configure(options);
+                OnPropertyChanged(propertyName);
+            }
+        }
 
         private void InitializeDiagnostics()
         {

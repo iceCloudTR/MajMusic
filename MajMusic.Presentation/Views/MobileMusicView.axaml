@@ -269,8 +269,20 @@
                         <views:AppUpdateSettings />
                     </Border>
                     <Border Classes="mobilePanel" IsVisible="{Binding CanShareDiagnostics}">
-                        <arcm:Button x:Name="MobileShareDiagnostics" Content="分享诊断日志" MinHeight="44"
-                                     Variant="Tinted" Command="{Binding ShareDiagnosticsCommand}" />
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="诊断日志" FontSize="17" FontWeight="SemiBold" />
+                            <arc:Select x:Name="MobileDiagnosticDetailPicker" Classes="mobilePicker" Size="Medium"
+                                        Label="日志详细级别" ItemsSource="{Binding DiagnosticDetailLevels}"
+                                        TextSelector="{x:Static converters:MusicSelectLabels.DiagnosticDetail}"
+                                        SelectedItem="{Binding SelectedDiagnosticDetailLevel, Mode=TwoWay}" />
+                            <arc:Select x:Name="MobileDiagnosticSizePicker" Classes="mobilePicker" Size="Medium"
+                                        Label="本地日志大小上限" ItemsSource="{Binding DiagnosticSizeLimits}"
+                                        TextSelector="{x:Static converters:MusicSelectLabels.DiagnosticSize}"
+                                        SelectedItem="{Binding SelectedDiagnosticSizeLimit, Mode=TwoWay}" />
+                            <TextBlock Text="超过上限时，自动清理最早的日志。" Classes="mobileLabel" TextWrapping="Wrap" />
+                            <arcm:Button x:Name="MobileShareDiagnostics" Content="分享诊断日志" MinHeight="44"
+                                         Variant="Tinted" Command="{Binding ShareDiagnosticsCommand}" />
+                        </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>

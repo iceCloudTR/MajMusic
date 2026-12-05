@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Runtime.InteropServices;
+using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -32,6 +33,7 @@ namespace MajMusicView
         private static readonly (Key Key, string File)[] Files = CreateFileMap();
         private readonly Dictionary<Key, Bitmap> _textures = new();
         private readonly Dictionary<Bitmap, SpriteShineTexture> _shineTextures = new();
+        private ChartSkinPreset Preset { get; init; }
 
         /// <summary>Decodes the resources for one of the two bundled skins.</summary>
         /// <param name="preset">The selected appearance.</param>
@@ -45,13 +47,13 @@ namespace MajMusicView
             {
                 var uri = new Uri(root, file);
                 return AssetLoader.Exists(uri) ? AssetLoader.Open(uri) : null;
-            }, cancellationToken, useReferencePalette: true);
+            }, cancellationToken, useReferencePalette: true, preset: preset);
         }
 
         internal static ChartSkin? Load(Func<string, Stream?> open, CancellationToken cancellationToken = default,
-            bool useReferencePalette = false)
+            bool useReferencePalette = false, ChartSkinPreset preset = ChartSkinPreset.Standard)
         {
-            var skin = new ChartSkin();
+            var skin = new ChartSkin { Preset = preset };
             try
             {
                 foreach (var (key, file) in Files)
@@ -134,6 +136,20 @@ namespace MajMusicView
             || (key.Part == SkinPart.Wifi && key.Variant == SkinVariant.Mine)
             || ((key.Variant is SkinVariant.Break or SkinVariant.BreakMine)
                 && key.Part is SkinPart.Tap or SkinPart.Star or SkinPart.DoubleStar or SkinPart.Slide or SkinPart.Wifi);
+
+        /// <summary>Calculates ring sprite bounds from the skin pixels and the note's current scale.</summary>
+        /// <param name="part">The ring note family used to calibrate paired layers.</param>
+        /// <param name="sprite">The base or EX sprite to draw.</param>
+        /// <param name="scale">The note's animated scale in chart units.</param>
+        /// <returns>The sprite dimensions in chart units.</returns>
+        internal Size RingSpriteSize(SkinPart part, Bitmap sprite, double scale)
+        {
+            // The normal DX single star has 108 px of visible width in its padded canvas.
+            // Match the Standard single star's 112 px width and use one scale for both layers.
+            var skinScale = Preset == ChartSkinPreset.Dx && part == SkinPart.Star ? 112d / 108 : 1;
+            var unitsPerPixel = scale * skinScale / 100;
+            return new Size(sprite.PixelSize.Width * unitsPerPixel, sprite.PixelSize.Height * unitsPerPixel);
+        }
 
         internal SpriteShineTexture? FindShineTexture(Bitmap sprite) => _shineTextures.GetValueOrDefault(sprite);
 
