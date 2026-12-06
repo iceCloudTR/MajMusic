@@ -2,7 +2,9 @@
 
 using Avalonia;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
+using Avalonia.Rendering.SceneGraph;
+using Avalonia.Skia;
+using SkiaSharp;
 using static MajMusicView.PlayfieldCoordinates;
 
 namespace MajMusicView
@@ -10,25 +12,16 @@ namespace MajMusicView
     public sealed partial class MajMusicPlayfield
     {
         private const double RingJudgeCenterRadius = 3.92;
-        private const double RingJudgeTextureExtent = 4.9;
         private const double RingJudgeSettleTime = 4d / 60;
         private const double RingJudgeFadeStart = 10d / 60;
         private const double RingJudgeEnd = 16d / 60;
-        private static readonly Lazy<Bitmap> NormalRingJudge = new(() => CreateRingJudgeTrail(false));
-        private static readonly Lazy<Bitmap> BreakRingJudge = new(() => CreateRingJudgeTrail(true));
-
-        /// <summary>Prepares the two procedural judgment trails shared by all lanes.</summary>
-        private static void PrepareRingJudgmentResources()
-        {
-            _ = NormalRingJudge.Value;
-            _ = BreakRingJudge.Value;
-        }
 
         /// <summary>Draws the independently animated ring behind the hit's outward sprite pivot.</summary>
         /// <param name="context">The playfield drawing context.</param>
         /// <param name="lane">The lane that received the ring impact.</param>
         /// <param name="impact">The elapsed time and kind of the most recent lane impact.</param>
-        private static void DrawRingJudgmentTrail(DrawingContext context, int lane, RingImpact impact)
+        /// <param name="useMesh">Whether the projected trail can use the padded texture mesh.</param>
+        internal static void DrawRingJudgmentTrail(DrawingContext context, int lane, RingImpact impact, bool useMesh)
         {
             var age = impact.Age;
             if (age >= RingJudgeEnd)
@@ -37,43 +30,90 @@ namespace MajMusicView
             }
 
             var progress = Math.Min(age / RingJudgeSettleTime, 1);
-            var extent = RingJudgeTextureExtent * Hermite(progress, 1.2, 1, -.2, 0);
+            var scale = Hermite(progress, 1.2, 1, -.2, 0);
             var center = AtLane(lane, RingJudgeCenterRadius);
-            var bounds = new Rect(-extent, -extent, 2 * extent, 2 * extent);
-            using var transform = context.PushTransform(Matrix.CreateRotation(Angle(lane) + Math.PI / 2)
-                * Matrix.CreateTranslation(center.X, center.Y));
+            var placement = Matrix.CreateRotation(Angle(lane) + Math.PI / 2)
+                * Matrix.CreateTranslation(center.X, center.Y);
+            // The mesh and shader share local coordinates, so the same transform animates their size.
+            using var transform = context.PushTransform(useMesh && progress < 1
+                ? Matrix.CreateScale(scale, scale) * placement
+                : placement);
             using var fade = context.PushOpacity(FadeOut(age, RingJudgeFadeStart, RingJudgeEnd));
-            context.DrawImage(NormalRingJudge.Value, bounds);
-            if (impact.IsBreak && ((int)(age * 30) & 1) != 0)
+            var breakVisible = impact.IsBreak && ((int)(age * 30) & 1) != 0;
+            if (useMesh)
             {
-                context.DrawImage(BreakRingJudge.Value, bounds);
+                context.Custom(breakVisible ? TrailDrawing.Flashing : TrailDrawing.Normal);
+                return;
+            }
+            var extent = PlayfieldEffectTextures.RingJudgeExtent * scale;
+            var bounds = new Rect(-extent, -extent, 2 * extent, 2 * extent);
+            context.DrawImage(PlayfieldEffectTextures.NormalRingJudge.Value.Bitmap, bounds);
+            if (breakVisible)
+            {
+                context.DrawImage(PlayfieldEffectTextures.BreakRingJudge.Value.Bitmap, bounds);
             }
         }
 
-        /// <summary>Generates the inward, onscreen half of a soft judgment circle.</summary>
-        /// <param name="isBreak">Whether to generate the red overlay used on alternating break frames.</param>
-        /// <returns>The light's premultiplied bitmap.</returns>
-        private static Bitmap CreateRingJudgeTrail(bool isBreak)
+        private sealed class TrailDrawing(bool breakVisible) : ICustomDrawOperation
         {
-            return CreateGlowBitmap(512, point =>
+            private static readonly SKVertices Vertices = MakeTrailMesh();
+            internal static readonly TrailDrawing Normal = new(false);
+            internal static readonly TrailDrawing Flashing = new(true);
+
+            public Rect Bounds { get; } = new(-PlayfieldEffectTextures.RingJudgeExtent, -PlayfieldEffectTextures.RingJudgeExtent,
+                2 * PlayfieldEffectTextures.RingJudgeExtent, 2 * PlayfieldEffectTextures.RingJudgeExtent);
+
+            public void Render(ImmediateDrawingContext context)
             {
-                // The emitter is outside the aperture. Only the inner half of the circle can be seen.
-                if (point.Y < 0)
+                var normal = PlayfieldEffectTextures.NormalRingJudge.Value;
+                if (context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature)
                 {
-                    return default;
+                    context.DrawBitmap(normal.Bitmap, new Rect(normal.Bitmap.Size), Bounds);
+                    if (breakVisible)
+                    {
+                        var flashing = PlayfieldEffectTextures.BreakRingJudge.Value.Bitmap;
+                        context.DrawBitmap(flashing, new Rect(flashing.Size), Bounds);
+                    }
+                    return;
                 }
-                var radius = Math.Sqrt(point.X * point.X + point.Y * point.Y) * RingJudgeTextureExtent;
-                var distance = (radius - JudgmentRadius) / .020;
-                if (Math.Abs(distance) > 3)
+
+                using var lease = feature.Lease();
+                var canvas = lease.SkCanvas;
+                var alpha = (byte)(lease.CurrentOpacity * 255);
+                canvas.DrawVertices(Vertices, SKBlendMode.SrcOver, normal.Paints[alpha]);
+                if (breakVisible)
                 {
-                    return default;
+                    canvas.DrawVertices(Vertices, SKBlendMode.SrcOver, PlayfieldEffectTextures.BreakRingJudge.Value.Paints[alpha]);
                 }
-                var deviation = Math.Asin(Math.Min(point.Y * RingJudgeTextureExtent / radius, 1));
-                var strength = .055 * Math.Exp(-2.22 * deviation - .5 * distance * distance);
-                return isBreak
-                    ? new GlowPixel(0, 0, 254 * strength, 255 * strength)
-                    : new GlowPixel(254 * strength, 109 * strength, 254 * strength, 255 * strength);
-            });
+            }
+
+            public bool HitTest(Point point) => false;
+
+            public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
+
+            public void Dispose()
+            {
+            }
+
+            private static SKVertices MakeTrailMesh()
+            {
+                // The texture is transparent outside the semicircle. Pad the strip past its filtered edges.
+                const int sections = 32;
+                const double padding = .16;
+                const double anglePadding = .04;
+                var outer = JudgmentRadius + .06 + padding;
+                var inner = JudgmentRadius - .06 - padding;
+                var points = new SKPoint[2 * (sections + 1)];
+                for (var index = 0; index <= sections; index++)
+                {
+                    var angle = -anglePadding + index * ((Math.PI + 2 * anglePadding) / sections);
+                    var (sin, cos) = Math.SinCos(angle);
+                    points[2 * index] = new SKPoint((float)(inner * cos), (float)(inner * sin));
+                    points[2 * index + 1] = new SKPoint((float)(outer * cos), (float)(outer * sin));
+                }
+                // Unspecified UVs keep the shader in the original sprite's local coordinate space.
+                return SKVertices.CreateCopy(SKVertexMode.TriangleStrip, points, null);
+            }
         }
     }
 }

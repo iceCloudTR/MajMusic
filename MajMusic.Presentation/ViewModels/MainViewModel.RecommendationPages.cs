@@ -23,6 +23,8 @@ namespace MajMusic.Presentation.ViewModels
         private IReadOnlyList<RecommendationPageItem> _recommendationPages = Array.Empty<RecommendationPageItem>();
         /// <summary>Allows at most one automatic batch attempt for an account during each distinct browsing intent.</summary>
         private readonly Dictionary<string, long> _recommendationAttemptVersions = new(StringComparer.Ordinal);
+        private bool _mobileHomeObscured;
+        private bool _recommendationsAwaitPublication;
 
         /// <summary>Gets the numbered pages of the currently attached account batch.</summary>
         public IReadOnlyList<RecommendationPageItem> RecommendationPages => _recommendationPages;
@@ -42,6 +44,30 @@ namespace MajMusic.Presentation.ViewModels
         public AsyncCommand PreviousRecommendationPageCommand { get; private set; } = null!;
         /// <summary>Gets the command opening the next cached page.</summary>
         public AsyncCommand NextRecommendationPageCommand { get; private set; } = null!;
+
+        /// <summary>Publishes a pending recommendation page once the mobile Home surface is exposed.</summary>
+        /// <param name="obscured">Whether another page, an expanded drawer or a slide covers Home.</param>
+        internal void SetMobileHomeObscured(bool obscured)
+        {
+            _mobileHomeObscured = obscured;
+            if (!obscured && _recommendationsAwaitPublication)
+            {
+                _recommendationsAwaitPublication = false;
+                if (IsRecommendationsMode)
+                {
+                    QueueHomeUpdate(false, publishCachedRecommendations: true);
+                }
+            }
+        }
+
+        private bool DeferRecommendationPublication()
+        {
+            if (_mobileHomeObscured)
+            {
+                _recommendationsAwaitPublication = true;
+            }
+            return _mobileHomeObscured;
+        }
 
         /// <summary>Creates transport-independent local page actions.</summary>
         private void InitializeRecommendationPagingCommands()
@@ -152,9 +178,10 @@ namespace MajMusic.Presentation.ViewModels
                 QueueWarmBrowsePreviews();
                 if (IsRecommendationsMode && (pageIndex == 0
                     || !previousPage.Select(track => (track.Id, track.SourceId, track.EndpointId))
-                        .SequenceEqual(CurrentRecommendationPageTracks().Select(track => (track.Id, track.SourceId, track.EndpointId)))))
+                        .SequenceEqual(CurrentRecommendationPageTracks().Select(track => (track.Id, track.SourceId, track.EndpointId))))
+                    && (refresh || !DeferRecommendationPublication()))
                 {
-                    await ReloadLibraryCoreAsync(cancellationToken, preservePage: pageIndex > 0);
+                    await ReloadLibraryCoreAsync(cancellationToken, preservePage: pageIndex > 0, automaticRecommendations: !refresh);
                 }
 
                 if (complete)

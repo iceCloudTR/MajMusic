@@ -4,8 +4,11 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using MajMusic.Core.Abstractions;
@@ -32,11 +35,14 @@ namespace MajMusic.Tests
                 ValidateHorizontalFollowThreshold();
                 ValidateReaderScrolling();
                 ValidateNoteDecay();
+                ValidatePartialLinePreparation();
+                ValidateCulledSyntaxRuns();
                 var clock = new ManualFrameClock();
                 using var frames = clock.Install();
                 var workspace = new ChartSourceWorkspace();
                 var playback = new PlaybackService(new LibraryExperienceTests.ExperienceBackend());
                 await using var model = new MainViewModel(workspace, playback);
+                ValidateCommentScrollRecycling(model);
                 await model.InitializeAsync().WaitAsync(timeout.Token);
                 model.ShowLibraryModeCommand.Execute(null);
                 await model.HomeUpdate.WaitAsync(timeout.Token);
@@ -76,6 +82,14 @@ namespace MajMusic.Tests
                     TestAssert.True(composer.IsEffectivelyVisible && !pane.IsEffectivelyVisible
                         && !pane.GetVisualDescendants().OfType<TextEditor>().Any(),
                         "Reading comments must not construct the source editor.");
+                    if (model.MajViewDifficulties.Count == 0)
+                    {
+                        var tabs = Find(desktop, "DesktopSongPreviewTabs");
+                        var pending = tabs.GetVisualDescendants().OfType<Control>().Single(control =>
+                            control.IsEffectivelyVisible && AutomationProperties.GetName(control) == "谱面预览");
+                        Tap(window, pending);
+                        await WaitForAsync(() => model.MajViewDifficulties.Any(level => level.Number == 5));
+                    }
                     TapTab(window, desktop, "DesktopSongPreviewTabs", 5);
                     await WaitForAsync(() => reader.IsEffectivelyVisible && model.ChartSourceDocument?.Text == ChartSourceWorkspace.Original);
                     TestAssert.True(pane.IsEffectivelyVisible && !composer.IsEffectivelyVisible
@@ -321,6 +335,7 @@ namespace MajMusic.Tests
                 var source = SimaiSourceDocument.Parse("&inote_5=(120){4}" + string.Concat(Enumerable.Repeat("1,", 100))
                     + "\n" + string.Concat(Enumerable.Repeat("2,", 100)) + "\n3,\nE");
                 reader.SetDocument(source);
+                reader.SetDifficulty(5);
                 reader.SetFollowing(true);
                 reader.SetCursor(0, null);
                 Layout(window);
@@ -389,6 +404,21 @@ namespace MajMusic.Tests
                 TestAssert.True(intermediateOffset > firstOffset && reader.GetLineHorizontalOffset(0) > intermediateOffset
                     && reader.GetLineHorizontalOffset(1) == secondOffset,
                     "Following a note near the end of a long row must animate that row without shifting its neighbor.");
+
+                ArcMotion.SetLevel(window, ArcMotionLevel.Off);
+                reader.SetCursor(2, null);
+                Layout(window);
+                var tappedPoint = reader.TranslatePoint(new Point(18, reader.Bounds.Height / 2), window)!.Value;
+                SimaiSourceNote? tappedNote = null;
+                reader.NoteInvoked += (note, _) => tappedNote = note;
+                using (var touch = window.TouchBegin(tappedPoint, RawInputModifiers.None))
+                {
+                    reader.SetCursor(3, null);
+                    Layout(window);
+                    window.TouchEnd(touch, tappedPoint, RawInputModifiers.None);
+                }
+                TestAssert.True(tappedNote?.LineIndex == 2,
+                    "Tapping a note must still target the row under the finger at press when playback scrolls before release.");
             }
             finally
             {
@@ -411,6 +441,113 @@ namespace MajMusic.Tests
                 "A long row starts to move near the three-quarter point and advances only as far as the next token needs.");
             TestAssert.Equal(0d, line.GetFollowOffset(next, 0, line.Width),
                 "A row that fits inside the viewport must stay still.");
+        }
+
+        private static void ValidatePartialLinePreparation()
+        {
+            using var line = new ChartSourceReaderLine(new SimaiSourceLine(0, new string('1', 16_000), []),
+                dark: true, deferLayout: true);
+            TestAssert.Equal(0, line.PreparedChunkCount, "A cold row must keep text shaping out of the render discovering it.");
+            line.PrepareToWidth(320);
+            var first = line.HitTestColumn(new Point(12, line.Height / 2));
+            TestAssert.True(line.PreparedChunkCount == 1 && !line.IsComplete && first is not null,
+                "A large line must prepare only the visible chunks while preserving token hit testing.");
+            var follow = line.GetFollowOffset(new SimaiSourceNote(0, 1_000, 1, 1), 0, 320);
+            TestAssert.True(follow > 320 && line.PreparedChunkCount < 10 && !line.IsComplete,
+                "Following a note needs its prefix and one viewport of lookahead, not the full physical line.");
+        }
+
+        private static void ValidateCulledSyntaxRuns()
+        {
+            var source = "&inote_5=(145){16}" + string.Concat(Enumerable.Repeat("1x,3h[8:1],5>2[16:3],", 16)) + "\nE";
+            var pattern = SimaiSourceDocument.Parse(source).Lines[0];
+            using var line = new ChartSourceReaderLine(pattern, dark: true);
+            var viewport = new Rect(0, 0, 240, 32);
+            var note = new SimaiSourceNote(0, pattern.Text.IndexOf("5>2", StringComparison.Ordinal), 9, 0);
+            foreach (var offset in new[] { 0, line.Width * .3, line.Width - viewport.Width })
+            {
+                var origin = new Point(-offset, 7.4);
+                var wholeLine = new Rect(origin.X - 3, 0, line.Width + 6, viewport.Height);
+
+                byte[] Paint(Rect textBounds)
+                {
+                    var visual = new SyntaxDrawing(context =>
+                    {
+                        using var clip = context.PushClip(viewport);
+                        line.DrawHighlight(context, origin, viewport, note, .6);
+                        line.DrawSelection(context, origin, viewport, note);
+                        line.DrawText(context, origin, textBounds);
+                    });
+                    visual.Measure(viewport.Size);
+                    visual.Arrange(viewport);
+                    using var bitmap = new RenderTargetBitmap(new PixelSize(660, 88), new Vector(264, 264));
+                    bitmap.Render(visual);
+                    using var output = new MemoryStream();
+                    bitmap.Save(output, PngBitmapEncoderOptions.Default);
+                    return output.ToArray();
+                }
+
+                var expected = Paint(wholeLine);
+                TestAssert.True(!expected.AsSpan().SequenceEqual(Paint(new Rect(origin.X - 2, 0, 1, 1))),
+                    "The comparison must include visible syntax glyphs.");
+                TestAssert.True(expected.AsSpan().SequenceEqual(Paint(viewport)),
+                    "Skipping hidden syntax runs must preserve clipped glyphs, the active note and the selection outline.");
+            }
+        }
+
+        private sealed class SyntaxDrawing(Action<DrawingContext> draw) : Control
+        {
+            public override void Render(DrawingContext context) => draw(context);
+        }
+
+        private static void ValidateCommentScrollRecycling(MainViewModel model)
+        {
+            var entries = Enumerable.Range(0, 96).Select(index => new SongCommentItemViewModel(model, new TrackComment
+            {
+                Id = index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Author = $"Author {index}",
+                Body = new string('字', 25 + index % 5 * 45)
+            }, depth: index % 4)).ToArray();
+            var list = new SongCommentListBox
+            {
+                ItemsSource = entries,
+                ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel())
+            };
+            list.Classes.Add("mobileActions");
+            var window = new Window { Content = list, Width = 340, Height = 260 };
+            var mounts = new Dictionary<Control, (SongCommentRow Row, int Index)>();
+            var reused = 0;
+            list.ContainerPrepared += (_, args) =>
+            {
+                var row = (SongCommentRow)((ListBoxItem)args.Container).Content!;
+                if (mounts.TryGetValue(args.Container, out var previous) && previous.Index != args.Index)
+                {
+                    TestAssert.True(ReferenceEquals(row, previous.Row) && row.Classes.Contains("mobileActions"),
+                        "Recycling a comment must preserve its view and touch actions.");
+                    reused++;
+                }
+                mounts[args.Container] = (row, args.Index);
+            };
+            try
+            {
+                window.Show();
+                Layout(window);
+                foreach (var index in new[] { 18, 55, 89, 5 })
+                {
+                    list.ScrollIntoView(index);
+                    Layout(window);
+                    var container = (ListBoxItem)list.ContainerFromIndex(index)!;
+                    var row = (SongCommentRow)container.Content!;
+                    TestAssert.True(ReferenceEquals(row.DataContext, entries[index]),
+                        "The reused view must inherit the indicated comment with the original action owner.");
+                }
+                TestAssert.True(reused > 0 && mounts.Count < entries.Length / 2,
+                    "Disjoint viewport jumps should reuse rows while holding only a bounded number of comment views.");
+            }
+            finally
+            {
+                window.Close();
+            }
         }
 
         private sealed class ChartSourceWorkspace : SocialPresentationTests.SocialWorkspace, IChartPreviewWorkspace, IMajViewPreviewHost, IChartDraftWorkspace

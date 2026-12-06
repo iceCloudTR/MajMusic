@@ -8,7 +8,7 @@ using ArcPage = TKCode.Arc.Mobile.Page;
 
 namespace MajMusic.Presentation.Views
 {
-    /// <summary>Lets an explicitly opting-in host apply normalized platform insets exactly once to its mobile page.</summary>
+    /// <summary>Lets an explicitly opting-in host apply normalized platform insets once to its active shell.</summary>
     public sealed class PageSafeAreaOwner : IDisposable
     {
         /// <summary>Reuses one registration per live host without retaining detached activity views.</summary>
@@ -17,8 +17,8 @@ namespace MajMusic.Presentation.Views
         private readonly TopLevel _topLevel;
         /// <summary>Owns the root's attachment lifetime.</summary>
         private readonly Control _root;
-        /// <summary>Applies the single inner safe-area padding and preserves Arc keyboard avoidance.</summary>
-        private readonly ArcPage _page;
+        /// <summary>Applies the single safe area to the current presentation.</summary>
+        private readonly Action<Thickness> _applyPadding;
         /// <summary>Reports platform safe-area values already expressed in logical pixels.</summary>
         private readonly ISafeAreaSource _insets;
         /// <summary>Rejects callbacks after the root's presentation lifetime ends.</summary>
@@ -30,13 +30,30 @@ namespace MajMusic.Presentation.Views
         /// <param name="page">The mobile page that owns the one visible safe area.</param>
         /// <param name="insets">The current platform source reporting already normalized padding.</param>
         internal PageSafeAreaOwner(TopLevel topLevel, Control root, ArcPage page, ISafeAreaSource insets)
+            : this(topLevel, root, insets, padding =>
+            {
+                page.UsePlatformSafeArea = false;
+                page.SafeArea = padding;
+            })
+        {
+        }
+
+        /// <summary>Connects normalized insets to both presentations of the mobile host.</summary>
+        /// <param name="topLevel">The actual host window owning scale and system insets.</param>
+        /// <param name="root">The responsive music view.</param>
+        /// <param name="insets">The platform source reporting already normalized padding.</param>
+        internal PageSafeAreaOwner(TopLevel topLevel, MainView root, ISafeAreaSource insets)
+            : this(topLevel, root, insets, root.SetResponsiveSafeArea)
+        {
+        }
+
+        private PageSafeAreaOwner(TopLevel topLevel, Control root, ISafeAreaSource insets, Action<Thickness> applyPadding)
         {
             _topLevel = topLevel;
             _root = root;
-            _page = page;
             _insets = insets;
+            _applyPadding = applyPadding;
             TopLevel.SetAutoSafeAreaPadding(root, false);
-            page.UsePlatformSafeArea = false;
             _insets.Changed += OnSafeAreaChanged;
             _insets.EnableEdgeToEdge();
 
@@ -47,10 +64,9 @@ namespace MajMusic.Presentation.Views
 
         /// <summary>Registers a host explicitly; other desktop, Apple and unregistered mobile providers remain unchanged.</summary>
         /// <param name="topLevel">The actual platform presentation root.</param>
-        /// <param name="root">The activity's shared music view.</param>
-        /// <param name="page">The page receiving one normalized safe-area padding.</param>
+        /// <param name="root">The activity's responsive music view.</param>
         /// <returns>The live root-owned registration.</returns>
-        public static PageSafeAreaOwner Attach(TopLevel topLevel, Control root, ArcPage page)
+        public static PageSafeAreaOwner Attach(TopLevel topLevel, MainView root)
         {
             if (Owners.TryGetValue(root, out var current) && !current._disposed)
             {
@@ -58,7 +74,7 @@ namespace MajMusic.Presentation.Views
             }
 
             Owners.Remove(root);
-            var owner = new PageSafeAreaOwner(topLevel, root, page, new NativeInsetsSource(topLevel.InsetsManager));
+            var owner = new PageSafeAreaOwner(topLevel, root, new NativeInsetsSource(topLevel.InsetsManager));
             Owners.Add(root, owner);
             return owner;
         }
@@ -84,7 +100,7 @@ namespace MajMusic.Presentation.Views
         {
             if (!_disposed)
             {
-                _page.SafeArea = _insets.Padding;
+                _applyPadding(_insets.Padding);
             }
         }
 

@@ -89,10 +89,9 @@
                             <TextBlock Grid.Column="1" Text="加载中" Classes="detailMuted" IsVisible="{Binding IsSongSocialLoading}" />
                         </Grid>
                         <TextBlock Grid.Row="1" Text="{Binding SongSocialStatus}" Classes="detailMuted" IsVisible="{Binding HasSongSocialStatus}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                        <ListBox x:Name="SongCommentsList" Classes="songComments" Grid.Row="2" ItemsSource="{Binding SongComments}" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                            <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
-                            <ListBox.ItemTemplate><DataTemplate x:DataType="vm:SongCommentItemViewModel"><views:SongCommentRow /></DataTemplate></ListBox.ItemTemplate>
-                        </ListBox>
+                        <views:SongCommentListBox x:Name="SongCommentsList" Classes="songComments" Grid.Row="2" ItemsSource="{Binding SongComments}" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <views:SongCommentListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></views:SongCommentListBox.ItemsPanel>
+                        </views:SongCommentListBox>
                         <arc:Button x:Name="LoadMoreSongCommentsButton" Grid.Row="3" Content="加载更多" MinHeight="44" Command="{Binding LoadMoreSongCommentsCommand}" IsVisible="{Binding HasMoreSongComments}" HorizontalAlignment="Center" />
                     </Grid>
                     <views:ChartPreviewSlot x:Name="ChartPreviewHost" IsVisible="{Binding IsSongChartPreviewSelected}"
@@ -103,7 +102,8 @@
         <Border x:Name="DesktopComposerPane" Grid.Row="1" Grid.Column="4" Classes="card" Padding="12">
             <theme:DetailPaneTransition x:Name="DesktopComposerTransition">
                 <DockPanel ClipToBounds="True">
-                    <Grid x:Name="DesktopComposerForm" DockPanel.Dock="Top" VerticalAlignment="Top" MaxHeight="296" RowDefinitions="44,*" RowSpacing="8">
+                    <ScrollViewer x:Name="DesktopComposerScroll" DockPanel.Dock="Top" HorizontalScrollBarVisibility="Disabled">
+                    <Grid x:Name="DesktopComposerForm" VerticalAlignment="Top" MaxHeight="296" RowDefinitions="44,*" RowSpacing="8">
                         <arc:Button x:Name="SongLikeButton" HorizontalAlignment="Left" Classes.primary="{Binding IsSongLiked}" MinHeight="44" Command="{Binding ToggleSongLikeCommand}" IsEnabled="{Binding CanLikeSong}" IsVisible="{Binding IsSongSocialVisible}" AutomationProperties.Name="点赞" LabelSwapMode="None">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Path Width="15" Height="15" Stretch="Uniform" StrokeThickness="1.5" Stroke="{DynamicResource MusicTextBrush}" StrokeJoin="Round"
@@ -121,6 +121,7 @@
                             <arc:Button x:Name="PostSongCommentButton" Classes="primary" Grid.Row="2" HorizontalAlignment="Right" MinWidth="76" Content="发送" MinHeight="44" Command="{Binding PostSongCommentCommand}" IsEnabled="{Binding CanPostSongComment}" />
                         </Grid>
                     </Grid>
+                    </ScrollViewer>
                     <Grid>
                         <views:XxlbCompanion x:Name="DesktopChartCompanion" IsVisible="False" />
                         <views:ChartSourcePane x:Name="DesktopChartSourcePane" IsVisible="False" />

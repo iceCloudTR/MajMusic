@@ -1,5 +1,7 @@
 #nullable enable
 
+using MajMusic.Core.Models;
+
 namespace MajMusicView
 {
     /// <summary>Supplies MajView's recorded feedback sounds to the native platform outputs.</summary>
@@ -38,6 +40,22 @@ namespace MajMusicView
 
         /// <summary>Gets shared headerless sample data for outputs that mix PCM directly.</summary>
         public static ReadOnlyMemory<byte> GetPcm(ChartPracticeEffect effect) => Pcm[effect].Value;
+
+        /// <summary>Gets the saved level of the practice sound's mixer channel.</summary>
+        /// <param name="effect">The effect routed through the mixer.</param>
+        /// <param name="options">The current practice sound levels.</param>
+        /// <returns>The channel gain, before the master and effects levels.</returns>
+        public static double ChannelGain(ChartPracticeEffect effect, ChartPracticeOptions options) => effect switch
+        {
+            ChartPracticeEffect.Answer => options.AnswerVolume,
+            ChartPracticeEffect.Judge => options.JudgeVolume,
+            ChartPracticeEffect.Slide => options.SlideVolume,
+            ChartPracticeEffect.Break or ChartPracticeEffect.JudgeBreak => options.BreakVolume,
+            ChartPracticeEffect.Ex or ChartPracticeEffect.HoldRiser => options.ExVolume,
+            ChartPracticeEffect.Touch => options.TouchVolume,
+            ChartPracticeEffect.Hanabi => options.HanabiVolume,
+            _ => options.OthersVolume
+        };
 
         private static byte[] ReadPcm(ChartPracticeEffect effect)
         {

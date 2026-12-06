@@ -171,6 +171,15 @@ namespace MajMusic.Tests
             fixture.Transport.Override = (request, _) => Task.FromResult<HttpResponseMessage?>(request.Address.AbsolutePath.EndsWith("/comments", StringComparison.Ordinal)
                 ? Transport.Json(new { page = 2, pageSize = 20, total = 0, sort = "best", items = Array.Empty<object>() }) : null);
             await TestAssert.ThrowsAsync<JsonException>(() => fixture.Workspace.GetTrackCommentsAsync(track, cancellationToken: token));
+
+            fixture.Transport.Override = (request, _) => request.Address.AbsolutePath.EndsWith("/account/profile", StringComparison.Ordinal)
+                ? Task.FromException<HttpResponseMessage?>(new SourceRequestTimeoutException(new TimeoutException()))
+                : Task.FromResult<HttpResponseMessage?>(null);
+            var page = await fixture.Workspace.GetTrackCommentsAsync(track, cancellationToken: token);
+            TestAssert.True(page.CanInteract && !page.Items.Single().CanDelete
+                && fixture.Transport.Requests.Last().Address.AbsolutePath.EndsWith("/account/profile", StringComparison.Ordinal),
+                "A timed-out optional profile keeps the successful comment page readable without granting unverified ownership.");
+
             fixture.Transport.Override = (request, _) => Task.FromResult<HttpResponseMessage?>(IsSocialMutation(request)
                 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{}") } : null);
             before = fixture.Transport.Requests.Count(IsSocialMutation);

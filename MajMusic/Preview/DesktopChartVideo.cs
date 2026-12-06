@@ -6,7 +6,6 @@ using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Avalonia.Threading;
 using LibVLCSharp.Shared;
 
 namespace MajMusic.Preview
@@ -186,37 +185,50 @@ namespace MajMusic.Preview
             _firstFrame.TrySetResult();
             if (active() && Volatile.Read(ref _disposed) == 0 && Interlocked.Exchange(ref _frameQueued, 1) == 0)
             {
-                Dispatcher.UIThread.Post(Present, DispatcherPriority.Render);
+                // Keep video copies off the UI thread. The chart surface coalesces the resulting notifications.
+                ThreadPool.UnsafeQueueUserWorkItem(static video => video.PublishFrame(), this, preferLocal: false);
             }
         }
 
-        private void Present()
+        private void PublishFrame()
         {
-            Interlocked.Exchange(ref _frameQueued, 0);
-            if (!active() || Volatile.Read(ref _disposed) != 0 || !_pixels.Wait(0))
-            {
-                return;
-            }
             try
             {
-                if (Volatile.Read(ref _disposed) != 0)
+                if (!active() || Volatile.Read(ref _disposed) != 0 || !_pixels.Wait(0))
                 {
                     return;
                 }
-                var frame = _frame ??= new WriteableBitmap(_size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
-                using var target = frame.Lock();
-                CopyFrame(target);
+                try
+                {
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        return;
+                    }
+                    var frame = _frame ?? new WriteableBitmap(_size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+                    using (var target = frame.Lock())
+                    {
+                        CopyFrame(target);
+                    }
+                    Volatile.Write(ref _frame, frame);
+                }
+                finally
+                {
+                    _pixels.Release();
+                }
+                if (Volatile.Read(ref _disposed) == 0 && active())
+                {
+                    FrameChanged?.Invoke(this, EventArgs.Empty);
+                }
             }
             finally
             {
-                _pixels.Release();
+                Volatile.Write(ref _frameQueued, 0);
             }
-            FrameChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private unsafe void CopyFrame(ILockedFramebuffer target)
         {
-            // Both buffers stay locked by Present until this copy returns.
+            // Both buffers stay locked by PublishFrame until this copy returns.
             var source = (byte*)_plane;
             var destination = (byte*)target.Address;
             var targetStride = target.RowBytes;

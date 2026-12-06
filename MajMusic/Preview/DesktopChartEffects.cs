@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using LibVLCSharp.Shared;
+using MajMusic.Core.Models;
 using MajMusicView;
 using NAudio.CoreAudioApi;
 
@@ -49,6 +50,11 @@ namespace MajMusic.Preview
                 _queue.Writer.TryWrite(new Cue(effect, (int)Math.Round(Math.Clamp(gain, 0, 1) * 100), Volatile.Read(ref _generation)));
             }
         }
+
+        /// <summary>Applies changed settings to voices already playing on the Windows mixer.</summary>
+        /// <param name="options">The current practice channel levels.</param>
+        /// <param name="gain">The player's master gain.</param>
+        internal void ApplyMix(ChartPracticeOptions options, double gain) => _mixer?.ApplyMix(options, gain);
 
         internal void StopAll()
         {

@@ -51,8 +51,15 @@ namespace MajMusic.Tests
                     await model.PlaySelectedAsync();
                     window.Show();
                     Layout(window);
+                    void Advance(int milliseconds)
+                    {
+                        clock.Advance(TimeSpan.FromMilliseconds(milliseconds), TimeSpan.FromMilliseconds(5));
+                        Layout(window);
+                    }
                     Tap(window, main.FindControl<Control>("DesktopExpandDetailsButton")!);
-                    await model.EnsureMajViewDifficultiesAsync();
+                    Advance(600);
+                    await model.EnsureMajViewDifficultiesAsync().WaitAsync(timeout.Token);
+                    Layout(window);
                     var details = main.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!;
                     TapTab(window, details, "DesktopSongPreviewTabs", 0);
                     var left = main.FindControl<Border>("LibraryDetails")!;
@@ -60,11 +67,6 @@ namespace MajMusic.Tests
                     var cover = main.FindControl<Viewbox>("DesktopDetailsCover")!;
                     var thumbnail = Find(main, "TransportCover");
                     var title = Find(main, "TransportCaptionTitle");
-                    void Advance(int milliseconds)
-                    {
-                        clock.Advance(TimeSpan.FromMilliseconds(milliseconds), TimeSpan.FromMilliseconds(5));
-                        Layout(window);
-                    }
                     Advance(600);
                     var leftFrame = BoundsIn(left, window);
                     var rightFrame = BoundsIn(right, window);
@@ -114,6 +116,7 @@ namespace MajMusic.Tests
                         if (slot > 0)
                         {
                             workspace.Media.AllowOpen.TrySetResult();
+                            Advance(300);
                             while (workspace.Preview?.Chart is null || !model.CanSeek)
                             {
                                 await Task.Delay(5, timeout.Token);

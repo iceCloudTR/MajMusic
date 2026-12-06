@@ -35,6 +35,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Rejects activation after the card leaves the owning view.</summary>
         private bool _disposed;
         private bool _retainCoverWhileDetached;
+        private bool _resourcesDeferred;
 
         internal bool RetainCoverWhileDetached
         {
@@ -128,7 +129,36 @@ namespace MajMusic.Presentation.ViewModels
             {
                 StartThumbnail();
             }
+            else if (_resourcesDeferred)
+            {
+                StartThumbnail();
+            }
 
+            return _activationTask;
+        }
+
+        /// <summary>Attaches to ready artwork without starting reads for a card moving through the viewport.</summary>
+        internal void ActivateCached()
+        {
+            if (_disposed || ++_attachments != 1)
+            {
+                return;
+            }
+
+            _resourcesDeferred = true;
+            if (_lease is null && _cache.AcquireReadyArtwork(_track, null) is { } ready)
+            {
+                _lease = ready;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Cover)));
+            }
+        }
+
+        internal Task LoadDeferredResourcesAsync()
+        {
+            if (_attachments > 0 && _resourcesDeferred)
+            {
+                StartThumbnail();
+            }
             return _activationTask;
         }
 
@@ -233,6 +263,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Starts one new descriptor request while retaining the preceding bitmap until replacement.</summary>
         private void StartThumbnail()
         {
+            _resourcesDeferred = false;
             _activation?.Cancel();
             var cancellation = new CancellationTokenSource();
             _activation = cancellation;
@@ -308,6 +339,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Cancels this card's request and clears its binding before releasing the shared bitmap.</summary>
         private void StopThumbnail()
         {
+            _resourcesDeferred = false;
             _preparedCoverIdentity = null;
             _generation++;
             _activation?.Cancel();

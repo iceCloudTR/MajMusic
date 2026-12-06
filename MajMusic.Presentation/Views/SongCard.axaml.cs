@@ -4,7 +4,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Layout;
 using Avalonia.VisualTree;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Theme;
@@ -35,10 +34,13 @@ namespace MajMusic.Presentation.Views
         private double _measuredCardWidth;
         /// <summary>Cancels optional metadata when the item leaves the viewport.</summary>
         private CancellationTokenSource? _activationCancellation;
+        private BrowseCardListBox? _browseList;
         /// <summary>Retains the exact presentation whose artwork lease is active.</summary>
         private SongCardViewModel? _attachedCard;
         /// <summary>Tracks whether this control currently belongs to a rendered viewport.</summary>
         private bool _attached;
+        /// <summary>Waits for inherited visibility only when an attached card could not activate.</summary>
+        private bool _waitingForVisibleLayout;
         /// <summary>Prevents a completed long press from also opening the normal song inspector.</summary>
         private bool _suppressContextTap;
 
@@ -54,7 +56,6 @@ namespace MajMusic.Presentation.Views
             InitializeComponent();
             DataContextChanged += OnCardDataContextChanged;
             Loaded += OnCardLoaded;
-            EffectiveViewportChanged += OnCardViewportChanged;
             SizeChanged += OnCardSizeChanged;
             SetValue(InputElement.IsHoldingEnabledProperty, true);
             AddHandler(ContextRequestedEvent, OnCardContextRequested, RoutingStrategies.Bubble);
@@ -147,6 +148,7 @@ namespace MajMusic.Presentation.Views
         {
             base.OnAttachedToVisualTree(e);
             _attached = true;
+            _browseList = this.FindAncestorOfType<BrowseCardListBox>();
             await ActivateCardAsync();
         }
 
@@ -154,8 +156,10 @@ namespace MajMusic.Presentation.Views
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             _attached = false;
+            WaitForVisibleLayout(false);
             MusicContextMenus.Close(this);
             DeactivateCard();
+            _browseList = null;
             base.OnDetachedFromVisualTree(e);
         }
 
@@ -179,14 +183,34 @@ namespace MajMusic.Presentation.Views
             await ActivateCardAsync();
         }
 
-        /// <summary>Retries a presentation that enters the scroll viewport after being hidden or recycled.</summary>
+        /// <summary>Retries artwork when an attached card's ancestor becomes visible.</summary>
         /// <param name="sender">The visible song presentation.</param>
-        /// <param name="e">The effective scroll viewport.</param>
-        private async void OnCardViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
+        /// <param name="e">The layout completion notification.</param>
+        private async void OnCardVisibleLayout(object? sender, EventArgs e)
         {
-            if (_attached && e.EffectiveViewport.Intersects(new Rect(Bounds.Size)))
+            if (IsEffectivelyVisible)
             {
                 await ActivateCardAsync();
+            }
+        }
+
+        /// <summary>Keeps active cards out of Avalonia's per-layout effective viewport geometry walk.</summary>
+        /// <param name="waiting">Whether an otherwise eligible card is waiting for inherited visibility.</param>
+        private void WaitForVisibleLayout(bool waiting)
+        {
+            if (_waitingForVisibleLayout == waiting)
+            {
+                return;
+            }
+
+            _waitingForVisibleLayout = waiting;
+            if (waiting)
+            {
+                LayoutUpdated += OnCardVisibleLayout;
+            }
+            else
+            {
+                LayoutUpdated -= OnCardVisibleLayout;
             }
         }
 
@@ -200,19 +224,45 @@ namespace MajMusic.Presentation.Views
             }
 
             DeactivateCard();
-            if (!_attached || !IsBrowsingActive || !IsEffectivelyVisible || DataContext is not SongCardViewModel card)
+            if (!_attached || !IsBrowsingActive || !IsVisible || DataContext is not SongCardViewModel card)
+            {
+                WaitForVisibleLayout(false);
+                return;
+            }
+            WaitForVisibleLayout(!IsEffectivelyVisible);
+            if (!IsEffectivelyVisible)
             {
                 return;
             }
 
+            _attachedCard = card;
+            if (_browseList?.TryDeferCard(this) == true)
+            {
+                card.ActivateCached();
+                return;
+            }
+
+            await LoadVisibleResourcesAsync(card, attach: true);
+        }
+
+        /// <summary>Completes the still-visible card's optional work once the list settles.</summary>
+        internal async void ResumeDeferredResources()
+        {
+            if (_attached && IsBrowsingActive && IsEffectivelyVisible && _attachedCard is { } card)
+            {
+                await LoadVisibleResourcesAsync(card, attach: false);
+            }
+        }
+
+        private async Task LoadVisibleResourcesAsync(SongCardViewModel card, bool attach)
+        {
             var cancellation = new CancellationTokenSource();
             _activationCancellation = cancellation;
-            _attachedCard = card;
             try
             {
                 var metadata = this.FindAncestorOfType<MainView>()?.DataContext is MainViewModel owner
                     ? owner.EnsureBrowseMetadataAsync(card, cancellation.Token) : Task.CompletedTask;
-                await Task.WhenAll(card.ActivateAsync(), metadata);
+                await Task.WhenAll(attach ? card.ActivateAsync() : card.LoadDeferredResourcesAsync(), metadata);
             }
             catch (OperationCanceledException)
             {
@@ -222,11 +272,20 @@ namespace MajMusic.Presentation.Views
             {
                 System.Diagnostics.Trace.TraceWarning("Song artwork could not be loaded: {0}", exception.GetType().Name);
             }
+            finally
+            {
+                if (ReferenceEquals(_activationCancellation, cancellation))
+                {
+                    _activationCancellation = null;
+                    cancellation.Dispose();
+                }
+            }
         }
 
         /// <summary>Releases the current artwork lease and cancels its optional metadata read.</summary>
         private void DeactivateCard()
         {
+            _browseList?.CancelDeferredCard(this);
             _activationCancellation?.Cancel();
             _activationCancellation?.Dispose();
             _activationCancellation = null;

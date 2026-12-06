@@ -12,10 +12,14 @@ namespace MajMusicView
         private bool _mediaOpened;
         private bool _videoAllowed;
         private bool _videoResolved;
+        private bool _videoLoadFailed;
         private string? _resolvedVideoPath;
 
         /// <summary>Gets the optional video resolved for a chart copy without opening any new media.</summary>
         public string? ResolvedVideoPath => Volatile.Read(ref _resolvedVideoPath) ?? Assets.VideoPath;
+
+        /// <summary>Gets whether the optional background is being resolved for the expanded preview.</summary>
+        public bool IsResolvingVideo => Volatile.Read(ref _videoWork) is not null;
 
         /// <summary>Defers loading the background independently of the preview's soundtrack.</summary>
         /// <param name="resolveVideo">Resolves the background once the host finishes opening.</param>
@@ -23,9 +27,10 @@ namespace MajMusicView
         {
             lock (_gate)
             {
-                if (!_closed && _worker is null)
+                if (!_closed && _resolveVideo is null && Assets.VideoPath is null)
                 {
                     _resolveVideo = resolveVideo;
+                    UpdateDeferredVideo();
                 }
             }
         }
@@ -39,6 +44,11 @@ namespace MajMusicView
                 if (_videoAllowed != allowed)
                 {
                     _videoAllowed = allowed;
+                    if (allowed && _videoLoadFailed)
+                    {
+                        _videoLoadFailed = false;
+                        _videoResolved = false;
+                    }
                     UpdateDeferredVideo();
                 }
             }
@@ -61,6 +71,7 @@ namespace MajMusicView
                 var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
                 _videoRequest = request;
                 _videoWork = Task.Run(() => LoadDeferredVideoAsync(resolveVideo, media, request));
+                VisualChanged?.Invoke(this, EventArgs.Empty);
             }
         }
 
@@ -98,6 +109,7 @@ namespace MajMusicView
                     if (!_closed && !request.IsCancellationRequested)
                     {
                         _videoResolved = true;
+                        _videoLoadFailed = true;
                         PrepareStillBackground(videoUnavailable: true);
                     }
                 }
@@ -110,6 +122,7 @@ namespace MajMusicView
                     _videoWork = null;
                     request.Dispose();
                     UpdateDeferredVideo();
+                    VisualChanged?.Invoke(this, EventArgs.Empty);
                 }
             }
         }

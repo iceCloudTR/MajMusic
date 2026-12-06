@@ -3,7 +3,12 @@
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
+using Avalonia.Data;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
@@ -19,6 +24,10 @@ namespace MajMusic.Presentation.Views
     /// <summary>Builds object-specific Arc menus without redirecting actions through unrelated global selections.</summary>
     internal static class MusicContextMenus
     {
+        private const int InlinePlaylistLimit = 16;
+
+        private static readonly IValueConverter PlaylistDestinationLabel = new FuncValueConverter<MusicPlaylist, string?>(MusicSelectLabels.Playlist);
+
         /// <summary>Keeps at most one live menu per attached interaction target.</summary>
         private static readonly ConditionalWeakTable<Control, MenuState> Menus = new();
 
@@ -50,14 +59,21 @@ namespace MajMusic.Presentation.Views
         {
             var menu = Surface("歌曲操作");
             menu.Items.Add(Action("播放", owner, () => owner.PlayTrackFromMenuAsync(track), () => owner.CanPlay, ArcIcons.Play));
-            var add = new MenuEntry { Header = "加入歌单", Icon = LocalIcon(ArcIcons.Plus) };
-            foreach (var entry in PlaylistDestinations(owner, track))
+            var destinations = owner.GetPlaylistDestinations(InlinePlaylistLimit + 1);
+            if (destinations.Length > InlinePlaylistLimit)
             {
-                add.Items.Add(entry);
+                menu.Items.Add(Action("加入歌单", owner, () => ChoosePlaylistAsync(target, owner, track, owner.GetPlaylistDestinations()),
+                    () => owner.IsIdle, ArcIcons.Plus));
             }
-
-            add.IsEnabled = add.Items.Count > 0;
-            menu.Items.Add(add);
+            else
+            {
+                var add = new MenuEntry { Header = "加入歌单", Icon = LocalIcon(ArcIcons.Plus), IsEnabled = destinations.Length > 0 };
+                foreach (var entry in PlaylistDestinations(owner, track, destinations))
+                {
+                    add.Items.Add(entry);
+                }
+                menu.Items.Add(add);
+            }
             menu.Items.Add(Action(owner.IsTrackFavoriteForMenu(track) ? "取消喜欢" : "喜欢", owner,
                 () => owner.ToggleTrackFavoriteFromMenuAsync(track), () => owner.IsIdle && owner.HasFavorites, ArcIcons.Heart));
             if (owner.CanDownloadTrackForMenu(track))
@@ -98,8 +114,17 @@ namespace MajMusic.Presentation.Views
         /// <summary>Opens writable destinations directly from the inspected song, including removal from its current list.</summary>
         internal static void OpenSongPlaylists(Control target, MainViewModel owner, MusicTrack track)
         {
+            var destinations = owner.GetPlaylistDestinations();
+            var current = owner.BrowsedPlaylistForMenu;
+            var removable = current is not null && owner.CanRemoveTrackForMenu(track, current) ? current : null;
+            if (destinations.Length > InlinePlaylistLimit)
+            {
+                new AsyncCommand(() => ChoosePlaylistAsync(target, owner, track, destinations, removable), owner.ReportError).Execute(null);
+                return;
+            }
+
             var menu = Surface("加入歌单");
-            foreach (var entry in PlaylistDestinations(owner, track))
+            foreach (var entry in PlaylistDestinations(owner, track, destinations))
             {
                 menu.Items.Add(entry);
             }
@@ -115,10 +140,10 @@ namespace MajMusic.Presentation.Views
                 };
                 menu.Items.Add(create);
             }
-            if (owner.BrowsedPlaylistForMenu is { } current && owner.CanRemoveTrackForMenu(track, current))
+            if (removable is not null)
             {
-                var remove = Action("从当前歌单移除", owner, () => owner.RemoveTrackFromPlaylistFromMenuAsync(track, current),
-                    () => owner.CanRemoveTrackForMenu(track, current), ArcIcons.Minus);
+                var remove = Action("从当前歌单移除", owner, () => owner.RemoveTrackFromPlaylistFromMenuAsync(track, removable),
+                    () => owner.CanRemoveTrackForMenu(track, removable), ArcIcons.Minus);
                 remove.HasSeparatorBefore = true;
                 menu.Items.Add(remove);
             }
@@ -126,12 +151,83 @@ namespace MajMusic.Presentation.Views
         }
 
         /// <summary>Builds fresh menu entries bound to the captured track and each editable playlist.</summary>
-        private static IEnumerable<MenuEntry> PlaylistDestinations(MainViewModel owner, MusicTrack track)
+        private static IEnumerable<MenuEntry> PlaylistDestinations(MainViewModel owner, MusicTrack track, IEnumerable<MusicPlaylist> destinations)
         {
-            foreach (var playlist in owner.Playlists.Where(owner.CanEditPlaylistForMenu))
+            foreach (var playlist in destinations)
             {
                 yield return Action(MusicSelectLabels.Playlist(playlist) ?? playlist.Name, owner,
                     () => owner.AddTrackToPlaylistFromMenuAsync(track, playlist), () => owner.CanEditPlaylistForMenu(playlist));
+            }
+        }
+
+        /// <summary>Uses a bounded, keyboard-navigable viewport instead of mounting a menu row for every playlist.</summary>
+        private static async Task ChoosePlaylistAsync(Control target, MainViewModel owner, MusicTrack track,
+            IReadOnlyList<MusicPlaylist> destinations, MusicPlaylist? removable = null)
+        {
+            if (destinations.Count == 0)
+            {
+                return;
+            }
+            Close(target);
+            var height = TopLevel.GetTopLevel(target)?.ClientSize.Height ?? 440;
+            var list = new ListBox
+            {
+                Name = "PlaylistDestinationList",
+                ItemsSource = destinations,
+                SelectedIndex = 0,
+                MaxHeight = Math.Clamp(height - (removable is null ? 112 : 164), 96, 420),
+                IsTextSearchEnabled = true,
+                ItemsPanel = new FuncTemplate<Panel?>(static () => new VirtualizingStackPanel { CacheLength = .25 }),
+                ItemTemplate = new FuncDataTemplate<MusicPlaylist>((_, _) =>
+                {
+                    var label = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                    label.Bind(TextBlock.TextProperty, new Binding { Converter = PlaylistDestinationLabel });
+                    return new Border { MinHeight = 44, Padding = new Thickness(12, 0), Child = label };
+                }, supportsRecycling: true)
+            };
+            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+            ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Auto);
+            TextSearch.SetTextBinding(list, new Binding(nameof(MusicPlaylist.Name)));
+            Avalonia.Automation.AutomationProperties.SetName(list, "可编辑歌单");
+            var dialog = new MusicMenuDialog { Title = "加入歌单", Content = list, BackdropBlur = 0 };
+            if (removable is not null)
+            {
+                var remove = new TKCode.Arc.Button { Content = "从当前歌单移除", Variant = ButtonVariant.Danger };
+                Dialog.SetResult(remove, true);
+                dialog.Actions = remove;
+            }
+            list.Loaded += (_, _) =>
+            {
+                if (list.ContainerFromIndex(0)?.Focus(NavigationMethod.Tab) != true)
+                {
+                    list.Focus(NavigationMethod.Tab);
+                }
+            };
+            list.Tapped += (_, args) =>
+            {
+                if (args.Source is Visual visual && visual.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext is MusicPlaylist playlist)
+                {
+                    dialog.Close(playlist);
+                    args.Handled = true;
+                }
+            };
+            list.KeyDown += (_, args) =>
+            {
+                if (args.Key is Key.Enter or Key.Space && list.SelectedItem is MusicPlaylist playlist)
+                {
+                    dialog.Close(playlist);
+                    args.Handled = true;
+                }
+            };
+
+            switch (await dialog.ShowAsync(target))
+            {
+                case MusicPlaylist chosen:
+                    await owner.AddTrackToPlaylistFromMenuAsync(track, chosen);
+                    break;
+                case true when removable is not null:
+                    await owner.RemoveTrackFromPlaylistFromMenuAsync(track, removable);
+                    break;
             }
         }
 
@@ -280,7 +376,7 @@ namespace MajMusic.Presentation.Views
             TKCode.Arc.Dialog.SetResult(save, true);
             TKCode.Arc.Dialog.SetResult(cancel, false);
             input.TextChanged += (_, _) => save.IsEnabled = !string.IsNullOrWhiteSpace(input.Text);
-            var dialog = new PlaylistRenameDialog
+            var dialog = new MusicMenuDialog
             {
                 Name = "RenamePlaylistDialog",
                 Title = "重命名歌单",
@@ -343,8 +439,8 @@ namespace MajMusic.Presentation.Views
             }
         }
 
-        /// <summary>Keeps the temporary rename dialog's close glyph on its owning rendering dispatcher.</summary>
-        private sealed class PlaylistRenameDialog : TKCode.Arc.Dialog
+        /// <summary>Keeps temporary menu dialogs' close glyphs on their owning rendering dispatchers.</summary>
+        private sealed class MusicMenuDialog : TKCode.Arc.Dialog
         {
             /// <summary>Uses the standard Arc dialog theme for this object-specific editor.</summary>
             protected override Type StyleKeyOverride => typeof(TKCode.Arc.Dialog);

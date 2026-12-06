@@ -22,7 +22,11 @@ namespace MajMusic.Presentation.ViewModels
                 return existing;
             }
             var token = _lifetime.Token;
-            var loading = Task.Run(() => ChartSkin.LoadBuiltIn(preset, token), token);
+            var loading = Task.Run(() =>
+            {
+                PlayfieldEffectTextures.Prepare();
+                return ChartSkin.LoadBuiltIn(preset, token);
+            }, token);
             _chartSkins[preset] = loading;
             return loading;
         }

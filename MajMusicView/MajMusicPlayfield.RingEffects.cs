@@ -1,10 +1,9 @@
 #nullable enable
 
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Platform;
+using Avalonia.Rendering.SceneGraph;
 using static MajMusicView.PlayfieldCoordinates;
 
 namespace MajMusicView
@@ -14,9 +13,6 @@ namespace MajMusicView
         private const double HoldEmissionInterval = .1;
         private const double HoldParticleLifetime = .3;
         private const double HoldParticleFrameAdvance = 1d / 240;
-        private static readonly Lazy<Bitmap> ImpactHexagon = new(() => LoadEffectBitmap("Hex.png"));
-        private static readonly Lazy<Bitmap> ImpactStar = new(() => LoadEffectBitmap("StarEffect.png"));
-        private static readonly Lazy<Bitmap> HoldRing = new(() => LoadEffectBitmap("HoldRing.png"));
 
         // The TapEffect and BreakEffect clips share their transform and alpha curves.
         private static readonly CurveKey[] ImpactScale = [new(0, .5), new(11d / 60, 1, 16d / 9), new(.45, 1.3)];
@@ -38,13 +34,6 @@ namespace MajMusicView
             new(new Point(-.502, -.492), new Point(-.3718518, -.36444443), new Vector(1.004, .984), 1, .8, .5)
         ];
 
-        private static void PrepareRingDrawingResources()
-        {
-            _ = ImpactHexagon.Value;
-            _ = ImpactStar.Value;
-            _ = HoldRing.Value;
-        }
-
         private static void DrawRingImpact(DrawingContext context, int lane, RingImpact impact) =>
             // Scene effect roots turn in the opposite direction from the eight sensor positions.
             DrawHitImpact(context, AtRing(lane), impact.Age, FirstLaneAngle - (lane - 1) * LaneAngle, impact.IsBreak);
@@ -57,21 +46,44 @@ namespace MajMusicView
             // Position, rotation, scale and alpha are sampled together in the Animator clip.
             var age = elapsed * PlayfieldEffects.RingImpactSpeed;
             var scale = Sample(ImpactScale, age);
-            var spin = Sample(ImpactRotation, age);
-            var outline = (isBreak ? ImpactStar : ImpactHexagon).Value;
+            var outline = (isBreak ? PlayfieldEffectTextures.ImpactStar : PlayfieldEffectTextures.ImpactHexagon).Value;
             // The five SpriteRenderers use a centred sprite at 100 pixels per chart unit.
             var extent = outline.PixelSize.Width / 200d * scale;
             using var fade = context.PushOpacity(Sample(ImpactOpacity, age));
-            DrawImpactOutline(context, outline, center, extent, orientation);
-            var satellitePivot = Rotate(new Point(0, .002 * scale), orientation);
-            foreach (var satellite in ImpactSatellites)
+            // The five sprites share an orientation. Their centers can move inside that transform.
+            using var transform = context.PushTransform(Matrix.CreateRotation(orientation)
+                * Matrix.CreateTranslation(center.X, center.Y));
+            context.Custom(new ImpactDrawing(outline, age, scale, extent));
+        }
+
+        private sealed class ImpactDrawing(Bitmap outline, double age, double scale, double extent) : ICustomDrawOperation
+        {
+            // The animated satellites stay within one scaled chart unit of the local origin.
+            public Rect Bounds => SpriteBounds(default, extent + scale);
+
+            public void Render(ImmediateDrawingContext context)
             {
-                var local = SampleSatellitePosition(satellite, age);
-                var offset = Rotate(new Point(local.X * scale, local.Y * scale), orientation + satellite.Direction * spin);
-                var size = extent * (.4788 + (satellite.LargestScale - .4788) * Ease(age / (16d / 60)));
-                DrawImpactOutline(context, outline, center
-                    + new Vector(satellitePivot.X + offset.X, satellitePivot.Y + offset.Y), size, orientation);
+                var spin = Sample(ImpactRotation, age);
+                var growth = Ease(age / (16d / 60));
+                var pivot = new Vector(0, .002 * scale);
+                context.DrawBitmap(outline, SpriteBounds(default, extent));
+                foreach (var satellite in ImpactSatellites)
+                {
+                    var local = SampleSatellitePosition(satellite, age);
+                    var position = Rotate(new Point(local.X * scale, local.Y * scale), satellite.Direction * spin);
+                    var size = extent * (.4788 + (satellite.LargestScale - .4788) * growth);
+                    context.DrawBitmap(outline, SpriteBounds(position + pivot, size));
+                }
             }
+
+            public bool HitTest(Point point) => false;
+
+            public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
+
+            public void Dispose() { }
+
+            private static Rect SpriteBounds(Point position, double extent) =>
+                new(position.X - extent, position.Y - extent, extent * 2, extent * 2);
         }
 
         private static Point SampleSatellitePosition(ImpactSatellite satellite, double age)
@@ -92,13 +104,6 @@ namespace MajMusicView
                 Hermite(progress, satellite.Middle.Y, 0, satellite.MiddleTangent.Y * remaining, 0));
         }
 
-        private static void DrawImpactOutline(DrawingContext context, Bitmap outline, Point center,
-            double extent, double rotation)
-        {
-            using var transform = context.PushTransform(Matrix.CreateRotation(rotation) * Matrix.CreateTranslation(center.X, center.Y));
-            context.DrawImage(outline, new Rect(-extent, -extent, extent * 2, extent * 2));
-        }
-
         private static void DrawHoldAura(DrawingContext context, Point center, double elapsed)
         {
             var generation = (long)Math.Floor(elapsed / HoldEmissionInterval);
@@ -106,46 +111,39 @@ namespace MajMusicView
             // The prewarmed emitter recycles the dead particle's slot. The newest quad draws last
             // and the other two alternate in the unsorted renderer's premultiplied-alpha draw order.
             var first = (generation & 1) == 0 ? 2 : 1;
-            DrawParticle(youngest + first * HoldEmissionInterval);
-            DrawParticle(youngest + (3 - first) * HoldEmissionInterval);
-            DrawParticle(youngest);
-
-            void DrawParticle(double seconds)
-            {
-                var age = seconds / HoldParticleLifetime;
-                var radius = Sample(HoldDiameter, age) * 1.2;
-                using var fade = context.PushOpacity(SampleHoldOpacity(age));
-                context.DrawImage(HoldRing.Value, new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2));
-            }
+            context.Custom(new HoldAuraDrawing(center, youngest, first));
         }
 
-        private static Bitmap LoadEffectBitmap(string fileName)
+        private sealed class HoldAuraDrawing(Point center, double youngest, int first) : ICustomDrawOperation
         {
-            using var asset = AssetLoader.Open(new Uri($"avares://MajMusicView/Assets/Effects/{fileName}"));
-            return new Bitmap(asset);
-        }
+            private const double MaximumRadius = 1.2;
 
-        private static Bitmap CreateGlowBitmap(int size, Func<Point, GlowPixel> sample)
-        {
-            var image = new WriteableBitmap(new PixelSize(size, size), new Vector(96, 96), PixelFormats.Bgra8888, AlphaFormat.Premul);
-            using var pixels = image.Lock();
-            var row = new byte[size * 4];
-            for (var y = 0; y < size; y++)
+            public Rect Bounds => ParticleBounds(MaximumRadius);
+
+            public void Render(ImmediateDrawingContext context)
             {
-                var vertical = (2d * y + 1 - size) / size;
-                for (var x = 0; x < size; x++)
+                var outline = PlayfieldEffectTextures.HoldRing.Value;
+                DrawParticle(youngest + first * HoldEmissionInterval);
+                DrawParticle(youngest + (3 - first) * HoldEmissionInterval);
+                DrawParticle(youngest);
+
+                void DrawParticle(double seconds)
                 {
-                    var horizontal = (2d * x + 1 - size) / size;
-                    var pixel = sample(new Point(horizontal, vertical));
-                    var offset = x * 4;
-                    row[offset] = (byte)Math.Round(pixel.Blue);
-                    row[offset + 1] = (byte)Math.Round(pixel.Green);
-                    row[offset + 2] = (byte)Math.Round(pixel.Red);
-                    row[offset + 3] = (byte)Math.Round(pixel.Alpha);
+                    var age = seconds / HoldParticleLifetime;
+                    var bounds = ParticleBounds(Sample(HoldDiameter, age) * MaximumRadius);
+                    using var fade = context.PushOpacity(SampleHoldOpacity(age), bounds);
+                    context.DrawBitmap(outline, bounds);
                 }
-                Marshal.Copy(row, 0, IntPtr.Add(pixels.Address, y * pixels.RowBytes), row.Length);
             }
-            return image;
+
+            public bool HitTest(Point point) => false;
+
+            public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
+
+            public void Dispose() { }
+
+            private Rect ParticleBounds(double radius) =>
+                new(center.X - radius, center.Y - radius, radius * 2, radius * 2);
         }
 
         private static double SampleHoldOpacity(double age) => SampleLinear(HoldOpacity, age);
@@ -191,7 +189,6 @@ namespace MajMusicView
         }
 
         private readonly record struct CurveKey(double Time, double Value, double Slope = 0);
-        private readonly record struct GlowPixel(double Blue, double Green, double Red, double Alpha);
         private readonly record struct ImpactSatellite(Point Start, Point Middle, Vector MiddleTangent, int Direction,
             double LargestScale, double EndTime);
     }

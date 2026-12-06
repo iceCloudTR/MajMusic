@@ -8,8 +8,8 @@ using SkiaSharp;
 
 namespace MajMusicView
 {
-    /// <summary>Draws the practice counter using cached outlines of the bundled rounded font.</summary>
-    internal static class PlayfieldCombo
+    /// <summary>Retains the current counter layout and shares the outlines of the bundled rounded font.</summary>
+    internal sealed class PlayfieldCombo
     {
         private const double WorldUnit = 2 * PlayfieldCoordinates.DiscRadius / 480;
         private const double DigitWidthScale = .88;
@@ -20,35 +20,51 @@ namespace MajMusicView
         private static readonly GlyphPaint HeaderPaint = new(1.5, new Vector(.8, 1.4));
         private static readonly GlyphPaint DigitPaint = new(2.2, new Vector(1.2, 1.8));
         private static readonly Lazy<ComboFace> Face = new(LoadFace);
+        private readonly PlacedDigit[] _placed = new PlacedDigit[10];
+        private int _value;
+        private int _digitCount;
 
         internal static void Prepare()
         {
             _ = Face.Value;
         }
 
-        internal static void Draw(DrawingContext context, int value)
+        internal void Draw(DrawingContext context, int value)
         {
             using var scale = context.PushTransform(Matrix.CreateScale(WorldUnit, WorldUnit));
             var face = Face.Value;
-            DrawGlyph(context, face.Header, HeaderPaint, face.HeaderPosition);
+            DrawGlyph(context, face.Header, HeaderPaint, face.HeaderPlacement);
+            if (value != _value)
+            {
+                PlaceDigits(face.Digits, value);
+                _value = value;
+            }
+            foreach (ref readonly var digit in _placed.AsSpan(0, _digitCount))
+            {
+                DrawGlyph(context, digit.Shape, DigitPaint, digit.Placement);
+            }
+        }
+
+        private void PlaceDigits(NumberGlyph[] digits, int value)
+        {
+            _digitCount = 0;
             if (value <= 0)
             {
                 return;
             }
-
             Span<char> buffer = stackalloc char[10];
-            value.TryFormat(buffer, out var length, provider: CultureInfo.InvariantCulture);
-            var number = buffer[..length];
+            value.TryFormat(buffer, out _digitCount, provider: CultureInfo.InvariantCulture);
+            var number = buffer[.._digitCount];
             var width = 0d;
             foreach (var digit in number)
             {
-                width += face.Digits[digit - '0'].Advance;
+                width += digits[digit - '0'].Advance;
             }
             var left = -width / 2;
-            foreach (var digit in number)
+            for (var index = 0; index < number.Length; index++)
             {
-                var glyph = face.Digits[digit - '0'];
-                DrawGlyph(context, glyph.Shape, DigitPaint, new Vector(left, 11.5));
+                var glyph = digits[number[index] - '0'];
+                _placed[index] = new PlacedDigit(glyph.Shape, Matrix.CreateTranslation(left, 11.5));
                 left += glyph.Advance;
             }
         }
@@ -71,7 +87,7 @@ namespace MajMusicView
                 digits[index] = new NumberGlyph(shape, ink.Width * DigitWidthScale + DigitGap);
             }
 
-            return new ComboFace(header, new Vector(-bounds.Center.X, -27.5 - bounds.Bottom), digits);
+            return new ComboFace(header, Matrix.CreateTranslation(-bounds.Center.X, -27.5 - bounds.Bottom), digits);
         }
 
         private static Geometry ReadHeader(SKFont font)
@@ -96,10 +112,10 @@ namespace MajMusicView
             return Geometry.Parse("F1 " + path.ToSvgPathData());
         }
 
-        private static void DrawGlyph(DrawingContext context, Geometry shape, GlyphPaint paint, Vector position)
+        private static void DrawGlyph(DrawingContext context, Geometry shape, GlyphPaint paint, Matrix placement)
         {
-            using var placement = context.PushTransform(Matrix.CreateTranslation(position));
-            using (context.PushTransform(Matrix.CreateTranslation(paint.ShadowOffset)))
+            using var transform = context.PushTransform(placement);
+            using (context.PushTransform(paint.ShadowPlacement))
             {
                 context.DrawGeometry(Brushes.Black, paint.Shadow, shape);
             }
@@ -111,10 +127,11 @@ namespace MajMusicView
         {
             internal IPen Rim { get; } = new Pen(Outline, thickness, lineJoin: PenLineJoin.Round).ToImmutable();
             internal IPen Shadow { get; } = new Pen(Brushes.Black, thickness, lineJoin: PenLineJoin.Round).ToImmutable();
-            internal Vector ShadowOffset { get; } = shadowOffset;
+            internal Matrix ShadowPlacement { get; } = Matrix.CreateTranslation(shadowOffset);
         }
 
-        private sealed record ComboFace(Geometry Header, Vector HeaderPosition, NumberGlyph[] Digits);
+        private sealed record ComboFace(Geometry Header, Matrix HeaderPlacement, NumberGlyph[] Digits);
         private readonly record struct NumberGlyph(Geometry Shape, double Advance);
+        private readonly record struct PlacedDigit(Geometry Shape, Matrix Placement);
     }
 }

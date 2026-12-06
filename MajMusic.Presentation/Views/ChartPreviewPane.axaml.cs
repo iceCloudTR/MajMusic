@@ -4,6 +4,7 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
@@ -14,11 +15,38 @@ using TKCode.Arc.Motion;
 
 namespace MajMusic.Presentation.Views
 {
-    /// <summary>Creates the practice controls at the first visible layout and keeps them for later difficulties.</summary>
+    /// <summary>Displays a lightweight placeholder until the chart or its retry action is ready.</summary>
     public sealed class ChartPreviewSlot : Border
     {
+        private readonly TextBlock _placeholder = new()
+        {
+            Text = "正在准备谱面",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            MaxWidth = 300,
+            Margin = new Thickness(8)
+        };
+        private MainViewModel? _owner;
         private bool _allowDrawerScore;
         private (bool Enabled, double Expansion)? _drawerVideo;
+
+        /// <summary>Retains a single placeholder and one instance of the full practice controls.</summary>
+        public ChartPreviewSlot()
+        {
+            _placeholder.Classes.Add("detailMuted");
+            Child = _placeholder;
+            DataContextChanged += (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(this) is not null)
+                {
+                    ObserveOwner(DataContext as MainViewModel);
+                }
+            };
+        }
+
+        internal Task DifficultyUpdate => (Child as ChartPreviewPane)?.DifficultyUpdate ?? Task.CompletedTask;
 
         internal void SetDrawerVideo(bool enabled, double expansion)
         {
@@ -40,19 +68,66 @@ namespace MajMusic.Presentation.Views
         }
 
         /// <inheritdoc />
-        protected override Size MeasureOverride(Size availableSize)
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
-            if (Child is null)
+            base.OnAttachedToVisualTree(e);
+            ObserveOwner(DataContext as MainViewModel);
+        }
+
+        /// <inheritdoc />
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            ObserveOwner(null);
+            base.OnDetachedFromVisualTree(e);
+        }
+
+        private void ObserveOwner(MainViewModel? owner)
+        {
+            if (ReferenceEquals(owner, _owner))
             {
-                var pane = new ChartPreviewPane();
-                pane.SetDrawerScoreVisible(_allowDrawerScore);
-                if (_drawerVideo is { } video)
-                {
-                    pane.SetDrawerVideo(video.Enabled, video.Expansion);
-                }
-                Child = pane;
+                return;
             }
-            return base.MeasureOverride(availableSize);
+            if (_owner is not null)
+            {
+                _owner.PropertyChanged -= OnPreviewChanged;
+            }
+            _owner = owner;
+            if (owner is not null)
+            {
+                owner.PropertyChanged += OnPreviewChanged;
+                UpdateContent();
+            }
+        }
+
+        private void OnPreviewChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(MainViewModel.MajViewAddress) or nameof(MainViewModel.MajViewStatus)
+                or nameof(MainViewModel.DrawerPreviewSession) or nameof(MainViewModel.CanRetryMajView))
+            {
+                UpdateContent();
+            }
+        }
+
+        private void UpdateContent()
+        {
+            if (!ReferenceEquals(Child, _placeholder) || _owner is not { } owner)
+            {
+                return;
+            }
+            _placeholder.Text = string.IsNullOrEmpty(owner.MajViewStatus) ? "正在准备谱面" : owner.MajViewStatus;
+            if (owner.MajViewAddress is null && !owner.CanRetryMajView && owner.DrawerPreviewSession is null)
+            {
+                return;
+            }
+
+            var pane = new ChartPreviewPane();
+            pane.SetWaitingFrameShown(_placeholder.IsEffectivelyVisible && _placeholder.Bounds is { Width: > 0, Height: > 0 });
+            pane.SetDrawerScoreVisible(_allowDrawerScore);
+            if (_drawerVideo is { } video)
+            {
+                pane.SetDrawerVideo(video.Enabled, video.Expansion);
+            }
+            Child = pane;
         }
     }
 
@@ -72,6 +147,10 @@ namespace MajMusic.Presentation.Views
 
         internal static Func<MainViewModel, Control> CreateChartSurface { get; set; } = owner =>
             new NativeChartSurface(owner, owner.NativeChartPreview ?? throw new InvalidOperationException("谱面预览会话不可用。"));
+
+        internal Task DifficultyUpdate => DifficultyMotion.TransitionUpdate;
+
+        internal void SetWaitingFrameShown(bool shown) => _waitingFrameShown = shown;
 
         /// <summary>Initializes the shared desktop and mobile preview entry.</summary>
         public ChartPreviewPane()
@@ -294,9 +373,9 @@ namespace MajMusic.Presentation.Views
             _waitingFrameShown = false;
             var owned = _displayedSession is not null && ReferenceEquals(_displayedSession, _owner?.ActiveChartSession);
             ClearSurface();
-            if (owned)
+            if (owned && _owner is { IsChangingResponsiveShell: false } owner)
             {
-                _owner?.CloseMajView();
+                owner.CloseMajView();
             }
         }
 

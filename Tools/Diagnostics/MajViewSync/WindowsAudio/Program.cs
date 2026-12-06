@@ -177,8 +177,17 @@ static void VerifyAudio(string fixture)
         var options = new ChartPracticeOptions();
         chart.ConfigureAsync(options, 1, default).GetAwaiter().GetResult();
         chart.SeekAsync(4, default).GetAwaiter().GetResult();
+        if (chart.ReadVisualClock() != (4d, 0d))
+        {
+            throw new InvalidOperationException("A paused seek must put the visual clock at the exact requested position.");
+        }
         chart.SetPlayingAsync(true, default).GetAwaiter().GetResult();
+        var startClock = chart.ReadVisualClock();
         var playing = Sample("1× after seek", .85);
+        if (startClock is not { Rate: 1 } start || chart.ReadVisualClock() is not { Rate: 1 } live || live.Position <= start.Position)
+        {
+            throw new InvalidOperationException("The Windows visual clock must advance while the soundtrack plays without a session worker.");
+        }
         if (chart.VideoFrame is null || playing.Song < .0002 || playing.Video > playing.Song * .08)
         {
             throw new InvalidOperationException("Expected the 220 Hz song and the PV picture without the PV's 1400 Hz soundtrack.");
@@ -191,7 +200,12 @@ static void VerifyAudio(string fixture)
         chart.ConfigureAsync(options, 1, default).GetAwaiter().GetResult();
         RequireAudio(Sample("Unmuted"), "Restoring the gain did not resume audio.");
         chart.SetPlayingAsync(false, default).GetAwaiter().GetResult();
+        var pausedClock = chart.ReadVisualClock();
         RequireSilence(Sample("Paused"), "Pausing did not silence the song.");
+        if (pausedClock is not { Rate: 0 } || chart.ReadVisualClock() != pausedClock)
+        {
+            throw new InvalidOperationException("The visual clock must stay at the pausing position.");
+        }
         chart.SetPlayingAsync(true, default).GetAwaiter().GetResult();
         RequireAudio(Sample("Resumed"), "Resuming did not restore audio.");
 
@@ -213,6 +227,10 @@ static void VerifyAudio(string fixture)
         {
             chart.SeekAsync(4, default).GetAwaiter().GetResult();
             chart.ConfigureAsync(options with { Speed = rate }, 1, default).GetAwaiter().GetResult();
+            if (chart.ReadVisualClock() is not { } sample || sample.Rate != rate)
+            {
+                throw new InvalidOperationException($"Expected the visual clock to use the configured {rate}× rate.");
+            }
             RequireAudio(Sample($"{rate}×", 1.2), $"The song lost its 220 Hz tone at {rate}×.");
         }
 

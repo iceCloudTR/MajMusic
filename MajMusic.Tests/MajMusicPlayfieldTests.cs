@@ -1,6 +1,7 @@
 #nullable enable
 
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -12,7 +13,7 @@ using SkiaSharp;
 namespace MajMusic.Tests
 {
     /// <summary>Checks the Avalonia playfield at sampled chart times without a browser or audio device.</summary>
-    internal static class MajMusicPlayfieldTests
+    internal static partial class MajMusicPlayfieldTests
     {
         private const int Side = 420;
 
@@ -30,6 +31,14 @@ namespace MajMusic.Tests
                 VerifyPreparedWindows();
                 VerifySlideTrackPoses();
                 VerifySlideRailOcclusion(field, settings);
+                VerifyBatchedSlideSprites();
+                VerifyBatchedHoldSlices();
+                VerifyDecodedSkinSprites();
+                VerifyGuideMesh();
+                VerifyRetainedJudgmentRing();
+                VerifyMeshedRingJudgmentTrail();
+                VerifyFireworkRayCulling();
+                VerifyRetainedFireworkMaterial();
 
                 field.SetChart(Chart("1,"));
                 field.SetFrame(1, settings);
@@ -1277,7 +1286,167 @@ namespace MajMusic.Tests
 
         private static MajMusicChart Chart(string notes) => MajMusicChart.Parse("&first=1\n&inote_5=(120){1}" + notes + "E", 5);
 
-        private static byte[] Capture(MajMusicPlayfield field)
+        private static void VerifyBatchedSlideSprites()
+        {
+            using var skin = ChartSkin.Load(file => file is "SlideSkins/slide.png" or "SlideSkins/slide_break.png" ? MakeArrow() : null)!;
+            var track = new SlideRoutes.Track(
+            [
+                new SlideRoutes.Arrow(new Point(2.1, -1.1), new Size(1.3, 1.4), 0, 0),
+                new SlideRoutes.Arrow(new Point(.2, .3), new Size(1.3, 1.4), Math.PI / 6, 0),
+                new SlideRoutes.Arrow(new Point(-.27, .55), new Size(1.3, 1.4), -Math.PI / 4, 0, FlipX: true),
+                new SlideRoutes.Arrow(new Point(-1.5, -1.3), new Size(1.3, 1.4), Math.PI / 2, 0)
+            ], [], default, false);
+            foreach (var (variant, gain) in new[] { (SkinVariant.Normal, 1d), (SkinVariant.Break, 1.24) })
+            {
+                var texture = skin.FindShineTexture(skin.Find(SkinPart.Slide, variant)!)!;
+                var individual = new SlideSpriteSample(track, texture, gain, batched: false);
+                var batched = new SlideSpriteSample(track, texture, gain, batched: true);
+                individual.Arrange(new Rect(0, 0, Side, Side));
+                batched.Arrange(new Rect(0, 0, Side, Side));
+                TestAssert.True(Capture(individual).SequenceEqual(Capture(batched)),
+                    $"A batched {variant} rail must retain the individual arrows' transforms, color, and overlapping opacity.");
+            }
+
+            static Stream MakeArrow()
+            {
+                using var bitmap = new SKBitmap(20, 30);
+                bitmap.Erase(new SKColor(130, 54, 95, 188));
+                bitmap.Erase(new SKColor(65, 110, 20, 160), new SKRectI(2, 5, 10, 24));
+                using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+                return new MemoryStream(data.ToArray(), writable: false);
+            }
+        }
+
+        private sealed class SlideSpriteSample(SlideRoutes.Track track, SpriteShineTexture texture, double gain, bool batched) : Control
+        {
+            public override void Render(DrawingContext context)
+            {
+                var source = new Rect(texture.Bitmap.Size);
+                using var projection = context.PushTransform(Matrix.CreateScale(Side / 10.8, Side / 10.8)
+                    * Matrix.CreateTranslation(Side / 2d, Side / 2d));
+                using var opacity = context.PushOpacity(.45);
+                if (batched)
+                {
+                    context.Custom(SpriteShineDrawing.ForRail(texture, source, track, 1, 4, gain));
+                    return;
+                }
+
+                foreach (ref readonly var arrow in track.Arrows.AsSpan(1))
+                {
+                    using var transform = context.PushTransform(arrow.Transform);
+                    if (gain == 1)
+                    {
+                        context.DrawImage(texture.Bitmap, source, arrow.Destination);
+                    }
+                    else
+                    {
+                        context.Custom(new SpriteShineDrawing(texture, source, arrow.Destination, gain));
+                    }
+                }
+            }
+        }
+
+        private static void VerifyBatchedHoldSlices()
+        {
+            using var skin = ChartSkin.Load(file => file == "HoldSkins/hold.png" ? MakeHold() : null)!;
+            var texture = skin.FindShineTexture(skin.Find(SkinPart.Hold, SkinVariant.Normal)!)!;
+            foreach (var (length, scale, opacity) in new[] { (1.2, .71, 1d), (4.1, 1d, .46) })
+            {
+                var width = 1.22 * scale;
+                var slices = new SpriteSlices(new Rect(texture.Bitmap.Size),
+                    new Rect(-width / 2, -length / 2, width, length), texture.Bitmap.Size.Height * .265, .53 * scale);
+                var individual = new HoldSpriteSample(texture, slices, opacity, batched: false);
+                var batched = new HoldSpriteSample(texture, slices, opacity, batched: true);
+                individual.Arrange(new Rect(0, 0, Side, Side));
+                batched.Arrange(new Rect(0, 0, Side, Side));
+                TestAssert.True(Capture(individual).SequenceEqual(Capture(batched)),
+                    $"Batched HOLD slices must match the individual cap and body sprites at length {length}, opacity {opacity}.");
+            }
+
+            static Stream MakeHold()
+            {
+                using var bitmap = new SKBitmap(26, 34);
+                bitmap.Erase(new SKColor(160, 45, 95, 203));
+                bitmap.Erase(new SKColor(120, 60, 190, 132), new SKRectI(2, 3, 24, 16));
+                bitmap.Erase(new SKColor(56, 130, 230, 223), new SKRectI(4, 19, 16, 32));
+                using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+                return new MemoryStream(data.ToArray(), writable: false);
+            }
+        }
+
+        private sealed class HoldSpriteSample(SpriteShineTexture texture, SpriteSlices slices, double opacity, bool batched) : Control
+        {
+            public override void Render(DrawingContext context)
+            {
+                using var projection = context.PushTransform(Matrix.CreateRotation(Math.PI / 7) * Matrix.CreateScale(31.42, 31.42)
+                    * Matrix.CreateTranslation(Side / 2d + .33, Side / 2d - .27));
+                using var fade = context.PushOpacity(opacity);
+                if (batched)
+                {
+                    context.Custom(SpriteShineDrawing.ForSlices(texture, slices, 1));
+                    return;
+                }
+
+                var first = slices.First;
+                var middle = slices.Middle;
+                var last = slices.Last;
+                context.DrawImage(texture.Bitmap, first.Source, first.Destination);
+                context.DrawImage(texture.Bitmap, middle.Source, middle.Destination);
+                context.DrawImage(texture.Bitmap, last.Source, last.Destination);
+            }
+        }
+
+        private static void VerifyRetainedJudgmentRing()
+        {
+            foreach (var (scale, opacity) in new[] { (38.2, 1d), (31.4, .46) })
+            {
+                var individual = new JudgmentRingSample(retained: false, scale, opacity);
+                var batched = new JudgmentRingSample(retained: true, scale, opacity);
+                individual.Arrange(new Rect(0, 0, Side, Side));
+                batched.Arrange(new Rect(0, 0, Side, Side));
+                TestAssert.True(Capture(individual).SequenceEqual(Capture(batched)),
+                    $"The retained judgment ring must match the individual circles at scale {scale}, opacity {opacity}.");
+            }
+        }
+
+        private sealed class JudgmentRingSample(bool retained, double scale, double opacity) : Control
+        {
+            public override void Render(DrawingContext context)
+            {
+                using var projection = context.PushTransform(Matrix.CreateScale(scale, scale)
+                    * Matrix.CreateTranslation(Side / 2d + .45, Side / 2d - .21));
+                using var fade = context.PushOpacity(opacity);
+                if (retained)
+                {
+                    context.Custom(PlayfieldJudgmentRing.Instance);
+                    return;
+                }
+                context.DrawEllipse(null, new Pen(Brushes.White, .06).ToImmutable(), default,
+                    PlayfieldCoordinates.JudgmentRadius, PlayfieldCoordinates.JudgmentRadius);
+                for (var lane = 1; lane <= 8; lane++)
+                {
+                    context.DrawEllipse(Brushes.White, null, PlayfieldCoordinates.AtRing(lane), .144, .144);
+                }
+            }
+        }
+
+        private static void VerifyFireworkRayCulling()
+        {
+            const double pixels = 1080;
+            const double disc = PlayfieldCoordinates.DiscRadius;
+            const int fullFade = 64;
+            var firstStop = Math.Sqrt(.018 / .589);
+            TestAssert.True(MajMusicPlayfield.FireworkRaysMayIntersectDisc(default, (disc + .01) / firstStop, fullFade, pixels),
+                "The ray draw must cover antialiasing samples just beyond the disc's geometric edge.");
+            TestAssert.True(!MajMusicPlayfield.FireworkRaysMayIntersectDisc(default, (disc + .03) / firstStop, fullFade, pixels),
+                "An expanded center firework must skip ray bands once their first visible stop clears the disc.");
+            TestAssert.True(MajMusicPlayfield.FireworkRaysMayIntersectDisc(new Point(0, 4.1), (disc + .03) / firstStop, fullFade, pixels),
+                "An off-center touch firework still reaches the opposite side of the disc at the same scale.");
+            TestAssert.True(!MajMusicPlayfield.FireworkRaysMayIntersectDisc(default, disc, 1, pixels),
+                "A gradient below its transparent cutoff must skip the ray bands independently of size.");
+        }
+
+        private static byte[] Capture(Control field)
         {
             using var bitmap = new RenderTargetBitmap(new PixelSize(Side, Side));
             bitmap.Render(field);

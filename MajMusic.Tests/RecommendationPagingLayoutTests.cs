@@ -38,9 +38,82 @@ namespace MajMusic.Tests
                 {
                     await ValidateAsync(clock, scenario.Width, scenario.Height, scenario.Songs, timeout.Token);
                 }
+                await ValidateCompactDrawerPublicationAsync(clock, timeout.Token);
 
                 return true;
             }, timeout.Token);
+        }
+
+        /// <summary>Holds an arriving recommendation page until a moving compact drawer settles.</summary>
+        private static async Task ValidateCompactDrawerPublicationAsync(ManualFrameClock clock, CancellationToken token)
+        {
+            var endpoint = new EndpointConfiguration
+            {
+                Id = "pager-source",
+                Name = "Fixture source",
+                BaseUri = new Uri("https://pager.example.invalid/api/"),
+                Accounts = [new SavedEndpointAccount { Id = "pager-account", Username = "Fixture" }],
+                SelectedAccountId = "pager-account"
+            };
+            var workspace = new LibraryExperienceTests.ExperienceWorkspace
+            {
+                Settings = new AppSettings { OnlineEnabled = true, ActiveEndpointId = endpoint.Id, Endpoints = [endpoint] }
+            };
+            workspace.Sessions[endpoint.Id] = new EndpointSession { EndpointId = endpoint.Id, Username = "Fixture", IsLoggedIn = true };
+            var nextPage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            workspace.RecommendationOverride = async (_, page, cancellation) =>
+            {
+                if (page == 0)
+                {
+                    return Enumerable.Range(0, 40).Concat(Enumerable.Range(0, 10)).Select(index => Track(index, true)).ToArray();
+                }
+                nextPage.TrySetResult();
+                await release.Task.WaitAsync(cancellation);
+                return Enumerable.Range(40, 20).Select(index => Track(index, true)).ToArray();
+            };
+            await using var model = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()));
+            var view = new MainView(useViewportAspectRatio: true) { DataContext = model };
+            var window = new Window { Content = view, Width = 390, Height = 844 };
+            try
+            {
+                await model.InitializeAsync().WaitAsync(token);
+                var batch = model.EnsureHomeRecommendationsAsync();
+                await nextPage.Task.WaitAsync(token);
+                window.Show();
+                Pump(window);
+                var browser = view.GetVisualDescendants().OfType<BrowseTracksView>().Single();
+                var sheet = view.GetVisualDescendants().OfType<InterruptibleSongSheet>().Single();
+                TestAssert.Equal(40, model.CardTracks.Count, "The running feed must initially expose its partial first page.");
+                TestAssert.True(sheet.BeginInteractiveOpen(), "The real compact drawer must accept a pull from the player.");
+                sheet.UpdateInteractiveOpen(20);
+                Pump(window);
+                TestAssert.True(!sheet.ShowsExpandedContent && !browser.IsBrowseWarmupAllowed,
+                    "Home must pause optional work even in the compact part of the pull.");
+
+                release.TrySetResult();
+                await batch.WaitAsync(token);
+                TestAssert.True(model.RecommendationTotalCount == 60 && model.CardTracks.Count == 40,
+                    "The source batch must continue while the visible cards wait for the drawer.");
+                sheet.EndInteractiveOpen(0);
+                Pump(window);
+                TestAssert.True(sheet.IsOpen && !sheet.IsExpanded && !browser.IsBrowseWarmupAllowed,
+                    "A compact release must keep Home work suspended while it settles.");
+                Advance(clock, window, 500);
+                while (!browser.IsBrowseWarmupAllowed)
+                {
+                    await Task.Delay(5, token);
+                    Pump(window);
+                }
+                await model.HomeUpdate.WaitAsync(token);
+                TestAssert.Equal(50, model.CardTracks.Count, "A settled compact drawer must resume publication of the latest first page.");
+                TestAssert.Equal(2, workspace.RecommendationRequests.Count, "Uncovering Home must reuse the fetched source batch.");
+            }
+            finally
+            {
+                release.TrySetResult();
+                window.Close();
+            }
         }
 
         /// <summary>Uses actual End and pointer gestures to navigate one finite source batch.</summary>

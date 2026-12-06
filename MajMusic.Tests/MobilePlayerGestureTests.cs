@@ -4,6 +4,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MajMusic.Core.Models;
@@ -11,6 +14,7 @@ using MajMusic.Core.Playback;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Views;
 using MajMusic.Presentation.Theme;
+using SkiaSharp;
 using TKCode.Arc.Motion;
 using ArcSheet = TKCode.Arc.Mobile.Sheet;
 using ArcSlider = TKCode.Arc.Slider;
@@ -35,6 +39,8 @@ namespace MajMusic.Tests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await session.Dispatch<bool>(async () =>
             {
+                ValidateRevealLayout();
+                ValidateScrimRendering();
                 var workspace = new LibraryExperienceTests.ExperienceWorkspace();
                 workspace.Library.AddRange(Enumerable.Range(0, 120).Select(index => new MusicTrack
                 {
@@ -170,6 +176,20 @@ namespace MajMusic.Tests
             }, timeout.Token);
         }
 
+        /// <summary>Checks that opacity can keep moving without remeasuring an unchanged reveal height.</summary>
+        private static void ValidateRevealLayout()
+        {
+            var reveal = new DrawerReveal { Child = new Border { Width = 80, Height = 40 }, Progress = .5 };
+            reveal.Measure(new Size(100, 100));
+            reveal.Progress = .501;
+            TestAssert.True(reveal.IsMeasureValid && reveal.DesiredSize.Height == 20 && reveal.Opacity == .501,
+                "A subpixel reveal should keep the existing measured row while continuing the fade.");
+            reveal.Progress = .55;
+            TestAssert.True(!reveal.IsMeasureValid, "Crossing a physical pixel should invalidate footer measure.");
+            reveal.Measure(new Size(100, 100));
+            TestAssert.Equal(22d, reveal.DesiredSize.Height, "The revealed row should then claim its new height.");
+        }
+
         /// <summary>Checks that fractional glass travel cannot feed the next layout pass via the footer's measured height.</summary>
         private static async Task ValidateScaledDrawerAsync(Window window, MobileMusicView mobile, MainViewModel model, CancellationToken token)
         {
@@ -177,6 +197,7 @@ namespace MajMusic.Tests
             var glass = mobile.FindControl<Border>("MobileMiniPlayer")!;
             var slot = mobile.FindControl<Control>("MobilePlayerSlot")!;
             var handle = sheet.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "PART_Handle");
+            var scrim = sheet.GetVisualDescendants().OfType<DrawerScrim>().Single();
             foreach (var scale in new[] { 1.25, 1.5 })
             {
                 sheet.IsOpen = false;
@@ -195,6 +216,7 @@ namespace MajMusic.Tests
                         Layout(window);
                         TestAssert.True(sheet.TransitionProgress is > 0 and < 1 && Math.Abs(slot.Bounds.Height - restingHeight) < .01,
                             $"A partial glass reveal must leave the measured footer unchanged: {scale}x, pull {dy:F2}, slot {restingHeight:F3} -> {slot.Bounds.Height:F3}.");
+                        CheckScrimCutout(sheet, scrim, slot.Margin.Top, glass.CornerRadius.TopLeft);
                     }
                     window.TouchEnd(finger, contactPoint - new Vector(0, 47.35), RawInputModifiers.None);
                 }
@@ -221,6 +243,83 @@ namespace MajMusic.Tests
             }
         }
 
+        /// <summary>Compares the efficient outline with the rounded subtraction along the visible corners.</summary>
+        private static void CheckScrimCutout(InterruptibleSongSheet sheet, DrawerScrim scrim, double gap, double radius)
+        {
+            var visible = sheet.VisiblePanelHeight;
+            var cutoutHeight = visible + gap * Math.Clamp(visible / 12, 0, 1) - gap;
+            if (cutoutHeight <= 0)
+            {
+                return;
+            }
+            var viewport = new Rect(sheet.Bounds.Size);
+            var cutout = new Rect(sheet.PanelGutter.Left, viewport.Bottom - cutoutHeight,
+                viewport.Width - sheet.PanelGutter.Left - sheet.PanelGutter.Right, cutoutHeight + 2 * radius);
+            var expected = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(viewport),
+                new RectangleGeometry(cutout, radius, radius));
+            foreach (var x in new[] { cutout.Left - 1, cutout.Left + 1, cutout.Left + radius, cutout.Center.X,
+                cutout.Right - radius, cutout.Right - 1, cutout.Right + 1 })
+            {
+                foreach (var y in new[] { cutout.Top - 1, cutout.Top + 1, viewport.Bottom - .5 })
+                {
+                    var point = new Point(x, y);
+                    if (viewport.Contains(point))
+                    {
+                        TestAssert.Equal(expected.FillContains(point), scrim.HitTest(point),
+                            $"The scrim should follow the original rounded cutout at {point}.");
+                    }
+                }
+            }
+        }
+
+        /// <summary>Compares directly painting the scrim with masking a full rectangle.</summary>
+        private static void ValidateScrimRendering()
+        {
+            var pixels = new PixelSize(244, 310);
+            var viewport = new Rect(0, 0, pixels.Width, pixels.Height);
+            var brush = new SolidColorBrush(Color.FromArgb(136, 0, 0, 0));
+            foreach (var top in new[] { 21.35, 103.2, 198.65, 306.4 })
+            {
+                const double radius = 21;
+                var player = new Rect(12.3, top, viewport.Width - 24.8, viewport.Height - top + 2 * radius);
+                var masked = new Border { Background = brush, Opacity = .76, Clip = DrawerScrim.MakeOutline(viewport, player, radius) };
+                var direct = new DrawerScrim { Background = brush, Opacity = .76 };
+                direct.SetAperture(viewport, player, radius);
+                using var reference = Rasterize(masked);
+                using var actual = Rasterize(direct);
+                using var referencePixmap = reference.PeekPixels();
+                using var actualPixmap = actual.PeekPixels();
+                var first = referencePixmap.GetPixelSpan();
+                var second = actualPixmap.GetPixelSpan();
+                var changed = 0;
+                for (var index = 0; index < first.Length; index++)
+                {
+                    if (first[index] != second[index])
+                    {
+                        changed++;
+                        var difference = Math.Abs(first[index] - second[index]);
+                        TestAssert.True(difference <= 3, $"Scrim edge coverage changed by {difference} at {top}.");
+                    }
+                }
+                TestAssert.True(changed < first.Length / 200,
+                    $"Only scrim boundary pixels may differ at {top}: {changed} of {first.Length} channels changed.");
+            }
+
+            SKBitmap Rasterize(Control overlay)
+            {
+                var scene = new Grid { Background = Brushes.Wheat };
+                scene.Children.Add(overlay);
+                scene.Measure(viewport.Size);
+                scene.Arrange(viewport);
+                using var bitmap = new RenderTargetBitmap(pixels);
+                bitmap.Render(scene);
+                using var buffer = new MemoryStream();
+                bitmap.Save(buffer, PngBitmapEncoderOptions.Default);
+                buffer.Position = 0;
+                return SKBitmap.Decode(buffer);
+            }
+        }
+
         /// <summary>Checks the glass bounds during direct manipulation, cancellation and animated tap-to-open.</summary>
         /// <param name="window">The touch input and layout root.</param>
         /// <param name="mobile">The shared player and sheet layout.</param>
@@ -242,12 +341,21 @@ namespace MajMusic.Tests
                 Layout(window);
                 var firstHeight = player.Bounds.Height;
                 CheckSingleGrabber(window, mobile, grip, player);
-                window.TouchMove(finger, start + new Vector(0, -52), RawInputModifiers.None);
+                var presentedOffset = sheet.PanelOffset;
+                // Headless TouchMove pumps the dispatcher per injection. Feed this batch to the
+                // same sheet entry point used by the player's touch handler without running a frame.
+                sheet.UpdateInteractiveOpen(37);
+                sheet.UpdateInteractiveOpen(45);
+                sheet.UpdateInteractiveOpen(52);
+                TestAssert.Equal(presentedOffset, sheet.PanelOffset,
+                    "Several touch samples inside one display frame must not rebuild the drawer between samples.");
                 Layout(window);
                 CheckSingleGrabber(window, mobile, grip, player);
                 TestAssert.True(sheet.TransitionProgress is > 0 and < 1 && firstHeight > closedHeight + 3
                     && player.Bounds.Height > firstHeight + 3 && Math.Abs(player.TranslatePoint(new Point(0, player.Bounds.Height), window)!.Value.Y - bottom) <= 1,
                     $"The visible glass must grow with the finger while its bottom stays anchored: {closedHeight}, {firstHeight}, {player.Bounds.Height}.");
+                TestAssert.True(Math.Abs(sheet.PanelOffset - presentedOffset + 22) <= 1e-6,
+                    "The next display frame must follow the latest touch sample precisely.");
                 var owner = (MainViewModel)mobile.DataContext!;
                 await WaitAsync(() => !owner.IsPlaying, token);
                 TestAssert.True(sheet.IsDragging, "The audio must pause before the player pull releases its contact.");

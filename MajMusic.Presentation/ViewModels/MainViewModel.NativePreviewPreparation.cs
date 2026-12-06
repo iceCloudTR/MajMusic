@@ -11,11 +11,17 @@ namespace MajMusic.Presentation.ViewModels
     public sealed partial class MainViewModel
     {
         private NativePreparation? _nativePreparation;
+        private (MusicTrack Track, MajMusicPreviewSession.PreparedVisual Visual)? _drawerInitialVisual;
         private MusicTrack? _drawerSourceTrack;
         private CancellationTokenSource? _drawerSourceRead;
         private bool? _drawerVideoAllowed;
+        private readonly object _drawerVideoGate = new();
+        private DrawerVideoLoad? _drawerVideoLoad;
         private bool IncludeVideoInInitialPreview => _drawerVideoAllowed is null && ShowPreviewVideo;
         private bool DeferDrawerVideo => _drawerVideoAllowed is not null && ShowPreviewVideo;
+
+        /// <summary>Transferring the same preview between responsive shells keeps its media session open.</summary>
+        internal bool IsChangingResponsiveShell { get; set; }
 
         internal CachedChartSource? DrawerChartSource { get; private set; }
         private MajMusicPreviewSession? _drawerPreviewSession;
@@ -33,14 +39,22 @@ namespace MajMusic.Presentation.ViewModels
             if (_drawerVideoAllowed != allowed)
             {
                 _drawerVideoAllowed = allowed;
+                if (allowed is null && !IsSongDetailsExpanded)
+                {
+                    _ = ReleaseDrawerVideoAsync();
+                }
                 UpdateDrawerVideo();
             }
         }
 
         private void UpdateDrawerVideo()
         {
-            var allowed = _drawerVideoAllowed == true && ShowPreviewVideo;
-            DrawerPreviewSession?.SetVideoAllowed(allowed);
+            var allowed = _drawerVideoAllowed != false && ShowPreviewVideo;
+            if (allowed && _drawerVideoAllowed == true && !_usingNewChartAudio && NativeChartPreview is { } preview)
+            {
+                EnableDeferredVideo(preview, SelectedTrack);
+            }
+            DrawerPreviewSession?.SetVideoAllowed(_drawerVideoAllowed == true && ShowPreviewVideo);
             NativeChartPreview?.SetVideoAllowed(allowed);
         }
 
@@ -48,17 +62,73 @@ namespace MajMusic.Presentation.ViewModels
         {
             if (track is not null && _workspace is IChartPreviewWorkspace source)
             {
-                session.DeferVideo(token => TraceOperationAsync(DiagnosticArea.Chart, DiagnosticAction.LoadPreviewVideo,
-                    () => source.ResolveChartVideoAsync(track, token), value: static path => path is null ? 0 : 1));
+                session.DeferVideo(token => WaitForDrawerVideoAsync(source, track, token));
             }
         }
 
+        /// <summary>Shares an authorized PV transfer across the selected song's expanded tabs.</summary>
+        /// <param name="source">The chart resource provider.</param>
+        /// <param name="track">The song that opened the preview.</param>
+        /// <param name="waiter">Cancels this renderer's wait independently of other tabs.</param>
+        /// <returns>The downloaded PV path, when this chart has one.</returns>
+        private Task<string?> WaitForDrawerVideoAsync(IChartPreviewWorkspace source, MusicTrack track, CancellationToken waiter)
+        {
+            lock (_drawerVideoGate)
+            {
+                waiter.ThrowIfCancellationRequested();
+                if (!IsSongDetailsExpanded || !ShowPreviewVideo || !SamePreviewTrack(SelectedTrack, track))
+                {
+                    return Task.FromResult<string?>(null);
+                }
+
+                var load = _drawerVideoLoad;
+                if (load is null || load.Work.IsFaulted || load.Work.IsCanceled)
+                {
+                    load?.Cancellation.Dispose();
+                    var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                    var token = cancellation.Token;
+                    var work = Task.Run(() => TraceOperationAsync(DiagnosticArea.Chart, DiagnosticAction.LoadPreviewVideo,
+                        () => source.ResolveChartVideoAsync(track, token), value: static path => path is null ? 0 : 1));
+                    _drawerVideoLoad = load = new DrawerVideoLoad(cancellation, work);
+                }
+
+                return load.Work.WaitAsync(waiter);
+            }
+        }
+
+        /// <summary>Releases a download when the expanded details or selected song are dismissed.</summary>
+        /// <returns>A task that completes once the released request has stopped.</returns>
+        private Task ReleaseDrawerVideoAsync()
+        {
+            DrawerVideoLoad? load;
+            lock (_drawerVideoGate)
+            {
+                load = _drawerVideoLoad;
+                _drawerVideoLoad = null;
+            }
+            return load is null ? Task.CompletedTask : CancelDrawerVideoAsync(load);
+        }
+
+        /// <summary>Cancels and observes previously traced PV activity before disposing its token.</summary>
+        /// <param name="load">The no-longer-selected background request.</param>
+        /// <returns>A task that completes after the request releases its resources.</returns>
+        private static async Task CancelDrawerVideoAsync(DrawerVideoLoad load)
+        {
+            using (load.Cancellation)
+            {
+                load.Cancellation.Cancel();
+                await ((Task)load.Work).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+
+        private sealed record DrawerVideoLoad(CancellationTokenSource Cancellation, Task<string?> Work);
+
         /// <summary>Stages the inspected score without opening media or changing the playing track.</summary>
-        internal void PrepareDrawerSource(bool retryMissing = false)
+        private void PrepareDrawerSource()
         {
             var track = SelectedTrack;
             if (_isDisposing || _workspace is not IChartPreviewWorkspace source ||
-                SamePreviewTrack(_drawerSourceTrack, track) && (!retryMissing || DrawerChartSource is not null || _drawerSourceRead is not null))
+                SamePreviewTrack(_drawerSourceTrack, track) && (DrawerChartSource is not null || _drawerSourceRead is not null))
             {
                 return;
             }
@@ -108,10 +178,10 @@ namespace MajMusic.Presentation.ViewModels
 
         internal bool UsesNativeChartPreview => _workspace is IMajViewPreviewHost { UsesNativeChartPreview: true };
 
-        /// <summary>Starts a paused preview at the first upward gesture, independently of the music transport.</summary>
-        internal void BeginDrawerPreview()
+        /// <summary>Stages a paused preview once the expanded drawer has finished moving.</summary>
+        private void BeginDrawerPreview()
         {
-            if (_isDisposing || IsSongDetailsExpanded || SelectedTrack is not { } track || !UsesNativeChartPreview)
+            if (_isDisposing || !IsSongDetailsExpanded || SelectedTrack is not { } track || !UsesNativeChartPreview)
             {
                 return;
             }
@@ -140,6 +210,7 @@ namespace MajMusic.Presentation.ViewModels
             var position = SamePreviewTrack(track, MusicTransportTrack) ? PositionSeconds : 0;
             var skin = forDrawer ? GetChartSkinAsync(options.Skin) : null;
             var source = SamePreviewTrack(_drawerSourceTrack, track) ? DrawerChartSource?.Document : null;
+            var previous = forDrawer && _drawerInitialVisual is { } saved && SamePreviewTrack(saved.Track, track) ? saved.Visual : null;
             var token = cancellation.Token;
             preparation.Loading = Task.Run(async () =>
             {
@@ -163,12 +234,10 @@ namespace MajMusic.Presentation.ViewModels
                         {
                             native.UseSource(source);
                         }
-                        native.PrepareInitialVisual(token);
+                        // The prepared score can be published before opening the audio decoder and background.
+                        preparation.InitialVisual = native.PrepareInitialVisual(token, prepareBackground: !forDrawer, previous: previous);
                         if (skin is not null)
                         {
-                            // The drawer owns a silent, paused decoder until the user commits the detent.
-                            native.SetIntent(new ChartIntent(-1, -1, -1, position, false, options, 0, false,
-                                Difficulty: native.Assets.Difficulties[^1].Number));
                             await skin.WaitAsync(token).ConfigureAwait(false);
                         }
                     }
@@ -193,6 +262,7 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     if (await preparation.Loading is MajMusicPreviewSession native && ReferenceEquals(_nativePreparation, preparation))
                     {
+                        RetainDrawerInitialVisual(preparation);
                         DrawerPreviewPosition = position;
                         if (native.SourceDocument is { } document && !ReferenceEquals(DrawerChartSource?.Document, document))
                         {
@@ -224,6 +294,7 @@ namespace MajMusic.Presentation.ViewModels
                 if (session is not null and not MajMusicPreviewSession { MediaFailed: true }
                     && (preparation.Validate is null || await preparation.Validate(token)))
                 {
+                    RetainDrawerInitialVisual(preparation);
                     preparation.Cancellation.Dispose();
                     return session;
                 }
@@ -260,9 +331,21 @@ namespace MajMusic.Presentation.ViewModels
 
         private Task ReleasePreparedNativePreviewAsync()
         {
+            if (_isDisposing)
+            {
+                _drawerInitialVisual = null;
+            }
             var preparation = Interlocked.Exchange(ref _nativePreparation, null);
             DrawerPreviewSession = null;
             return preparation?.DisposeAsync() ?? Task.CompletedTask;
+        }
+
+        private void RetainDrawerInitialVisual(NativePreparation preparation)
+        {
+            if (!_isDisposing && preparation.ForDrawer && preparation.InitialVisual is { } visual && SamePreviewTrack(SelectedTrack, preparation.Track))
+            {
+                _drawerInitialVisual = (preparation.Track, visual);
+            }
         }
 
         private sealed record NativePreparation(MusicTrack Track, bool IncludeVideo, bool DeferVideo, bool ForDrawer,
@@ -270,6 +353,7 @@ namespace MajMusic.Presentation.ViewModels
         {
             internal Task<IMajViewPreviewSession?> Loading { get; set; } = Task.FromResult<IMajViewPreviewSession?>(null);
             internal Func<CancellationToken, Task<bool>>? Validate { get; set; }
+            internal MajMusicPreviewSession.PreparedVisual? InitialVisual { get; set; }
 
             internal async Task DisposeAsync()
             {

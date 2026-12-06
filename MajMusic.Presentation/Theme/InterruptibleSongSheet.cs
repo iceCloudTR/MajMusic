@@ -11,6 +11,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using MajMusic.Presentation.Views;
 using TKCode.Arc.Gestures;
 using TKCode.Arc.Mobile;
 using TKCode.Arc.Motion;
@@ -51,7 +52,7 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Applies the shared position to the official panel without changing its layout.</summary>
         private readonly TranslateTransform _translation = new();
         /// <summary>Retains the template's dismissible background.</summary>
-        private Border? _scrim;
+        private DrawerScrim? _scrim;
         /// <summary>Retains the content-sized panel from the Arc template.</summary>
         private Border? _panel;
         private Border? _surface;
@@ -59,8 +60,29 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Updates the transport from the same position used for touch and release motion.</summary>
         internal event Action? PositionChanged;
 
-        internal double VisiblePanelHeight => Math.Max(0, FullPanelHeight - PanelOffset);
+        internal double VisiblePanelHeight => Math.Max(0, PositionedPanelHeight - PanelOffset);
         internal double CompactHeight => CompactPanelHeight;
+
+        private double _unreservedFooter;
+
+        /// <summary>Moves the sheet's visible bottom to the player's top without resizing its body.</summary>
+        internal void SetUnreservedFooter(double height)
+        {
+            if (_unreservedFooter == height)
+            {
+                return;
+            }
+            _unreservedFooter = height;
+            UpdateViewportClip();
+            RetargetLayout();
+        }
+
+        private double VisibleViewportHeight => Math.Max(0, Bounds.Height - _unreservedFooter);
+
+        private void UpdateViewportClip()
+        {
+            Clip = _unreservedFooter > 0 ? new RectangleGeometry(new Rect(0, 0, Bounds.Width, VisibleViewportHeight)) : null;
+        }
 
         /// <summary>Reveals the growing player behind the drawer controls without dimming its face.</summary>
         internal void SetPlayerBackdrop(bool joined, double visibleHeight, double radius)
@@ -72,24 +94,13 @@ namespace MajMusic.Presentation.Theme
             _surface.Opacity = joined ? 0 : 1;
             if (!joined || visibleHeight <= 0)
             {
-                _scrim.Clip = null;
+                _scrim.ClearAperture();
                 return;
             }
-            var viewport = new Rect(Bounds.Size);
-            var cutout = new Rect(PanelGutter.Left, Bounds.Height - visibleHeight,
+            var viewport = new Rect(0, 0, Bounds.Width, VisibleViewportHeight);
+            var cutout = new Rect(PanelGutter.Left, viewport.Bottom - visibleHeight,
                 Math.Max(0, Bounds.Width - PanelGutter.Left - PanelGutter.Right), visibleHeight + 2 * radius);
-            var previous = _scrim.Clip as CombinedGeometry;
-            var outer = previous?.Geometry1 as RectangleGeometry;
-            var inner = previous?.Geometry2 as RectangleGeometry;
-            if (outer?.Rect == viewport && inner?.Rect == cutout && inner.RadiusX == radius)
-            {
-                return;
-            }
-            // The compositor receives the top-level clip. Mutating a child of an existing combined
-            // geometry can leave the previous rounded cutout on the presented frame after collapse.
-            _scrim.Clip = new CombinedGeometry(GeometryCombineMode.Exclude,
-                outer?.Rect == viewport ? outer : new RectangleGeometry(viewport),
-                new RectangleGeometry(cutout, radius, radius));
+            _scrim.SetAperture(viewport, cutout, radius);
         }
         /// <summary>Retains the title and grabber gesture surface.</summary>
         private Control? _handle;
@@ -105,6 +116,7 @@ namespace MajMusic.Presentation.Theme
         private DragTracker? _bodyDrag;
         /// <summary>Retains the current operation instead of an unobserved completion continuation.</summary>
         private Task<bool> _sheetUpdate = Task.FromResult(true);
+        private TaskCompletionSource? _dragUpdate;
         private double _expansionProgress;
         /// <summary>Retains the measured padded body height used at the compact resting point.</summary>
         private double _compactContentHeight;
@@ -179,10 +191,18 @@ namespace MajMusic.Presentation.Theme
         public new double PanelOffset => _translation.Y;
         /// <summary>Gets completion of the current transition; false means that another target interrupted it.</summary>
         public Task<bool> SheetUpdate => _sheetUpdate;
+        /// <summary>Completes when the finger releases the sheet or the template is removed.</summary>
+        internal Task DragUpdate => _dragUpdate?.Task ?? Task.CompletedTask;
+        /// <summary>Identifies a new gesture or a new resting target, even when motion is disabled.</summary>
+        internal int MotionRevision { get; private set; }
         /// <summary>Gets the distance required to move the complete panel beyond the bottom edge.</summary>
-        private double ClosedOffset => FullPanelHeight + ClosedGap;
+        private double ClosedOffset => PositionedPanelHeight + ClosedGap;
         /// <summary>Gets the stable full-height pane size used for all three resting points.</summary>
         private double FullPanelHeight => Math.Max(0, Bounds.Height - PanelGutter.Top - PanelGutter.Bottom)
+            * Math.Clamp(MaxHeightFraction, 0.1, 1);
+
+        /// <summary>Gets the height between the handle's upper resting edge and the visibly moving footer.</summary>
+        private double PositionedPanelHeight => Math.Max(0, VisibleViewportHeight - PanelGutter.Top - PanelGutter.Bottom)
             * Math.Clamp(MaxHeightFraction, 0.1, 1);
         /// <summary>Gets the frame height above and below the compact body.</summary>
         private double FrameHeight => _practiceFullscreen ? 0 : (_handle is { Bounds.Height: > 0 } handle
@@ -205,7 +225,7 @@ namespace MajMusic.Presentation.Theme
         private double CompactPanelHeight => Math.Min(FullPanelHeight, FrameHeight +
             (_compactContentHeight > 0 ? _compactContentHeight : 172));
         /// <summary>Gets the compact pane's distance below the expanded resting point.</summary>
-        private double CompactOffset => FullPanelHeight - CompactPanelHeight;
+        private double CompactOffset => Math.Max(0, PositionedPanelHeight - CompactPanelHeight);
         // The animation's three stops stay fixed when the footer resizes; pointer travel is measured in pixels.
         private double TargetPosition => IsOpen ? IsExpanded ? 2 : 1 : 0;
         private double _dragOffset;
@@ -213,10 +233,15 @@ namespace MajMusic.Presentation.Theme
         private double _dragClosedOffset;
         private double _releaseCorrection;
         private double _releasePosition;
+        private double? _pendingDragOffset;
+        private Action<TimeSpan>? _pointerFrame;
+        private bool _pointerFramePending;
+        private int _templateRevision;
 
         private void BeginPointerTracking()
         {
             _dragOffset = PanelOffset;
+            _pendingDragOffset = null;
             // From full height the footer still contains chart information. Both lower stops are
             // measured against the viewport they will occupy after those rows have folded away.
             var footer = (MeasureRevealedFooter?.Invoke() ?? 0) * Math.Clamp(MaxHeightFraction, 0.1, 1);
@@ -224,17 +249,46 @@ namespace MajMusic.Presentation.Theme
             _dragClosedOffset = ClosedOffset + footer;
             _releaseCorrection = 0;
             _dragging = true;
+            MotionRevision++;
+            _dragUpdate ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             DragStarted?.Invoke();
             PositionChanged?.Invoke();
         }
 
+        /// <summary>Retains the latest contact for the next display frame.</summary>
         private void MoveToPointer(double offset)
         {
-            _dragOffset = Math.Clamp(offset, 0, _dragClosedOffset);
+            var next = Math.Clamp(offset, 0, _dragClosedOffset);
+            _pendingDragOffset = next == _dragOffset ? null : next;
+            if (_pendingDragOffset is null || _pointerFramePending)
+            {
+                return;
+            }
+            if (TopLevel.GetTopLevel(this) is { } host && _pointerFrame is { } callback)
+            {
+                _pointerFramePending = true;
+                host.RequestAnimationFrame(callback);
+            }
+            else
+            {
+                ApplyPointerPosition();
+            }
+        }
+
+        /// <summary>Commits one actual pointer location without easing or changing the release coordinate space.</summary>
+        private void ApplyPointerPosition()
+        {
+            var offset = _pendingDragOffset;
+            _pendingDragOffset = null;
+            if (!_dragging || _motion is null || offset is not { } next)
+            {
+                return;
+            }
+            _dragOffset = next;
             var position = _dragOffset >= _dragCompactOffset
                 ? (_dragClosedOffset - _dragOffset) / (_dragClosedOffset - _dragCompactOffset)
                 : 2 - _dragOffset / _dragCompactOffset;
-            _motion!.Jump(position);
+            _motion.Jump(position);
         }
 
         /// <summary>Catches the current position for a pull beginning on the player.</summary>
@@ -291,6 +345,7 @@ namespace MajMusic.Presentation.Theme
                 CommitDetent(_interactiveOriginOpen, _interactiveOriginExpanded);
                 return;
             }
+            ApplyPointerPosition();
             if (_interactiveOriginOpen)
             {
                 SettleOpenDrag(_interactiveOriginOffset, _interactiveOriginExpanded, -upwardVelocity);
@@ -308,7 +363,7 @@ namespace MajMusic.Presentation.Theme
             // Sheet's template hook installs its private spring and drag writers. ContentControl has no
             // template hook of its own; its presenter registers independently, so only that private engine is replaced.
             DisconnectTemplate();
-            _scrim = e.NameScope.Find<Border>("PART_Scrim");
+            _scrim = e.NameScope.Find<DrawerScrim>("PART_DrawerBackdrop");
             _panel = e.NameScope.Find<Border>("PART_Panel");
             _surface = e.NameScope.Find<Border>("PART_Surface");
             _handle = e.NameScope.Find<Control>("PART_Handle");
@@ -379,6 +434,10 @@ namespace MajMusic.Presentation.Theme
 
             if (change.Property == BoundsProperty || change.Property == MaxHeightFractionProperty || change.Property == PanelGutterProperty)
             {
+                if (change.Property == BoundsProperty)
+                {
+                    UpdateViewportClip();
+                }
                 UpdatePanelSize();
                 RetargetLayout();
             }
@@ -395,6 +454,15 @@ namespace MajMusic.Presentation.Theme
             _panel.RenderTransform = _translation;
             _panel.SizeChanged += OnPanelSizeChanged;
             _level = ArcMotion.GetEffectiveLevel(this);
+            var revision = ++_templateRevision;
+            _pointerFrame = _ =>
+            {
+                if (revision == _templateRevision)
+                {
+                    _pointerFramePending = false;
+                    ApplyPointerPosition();
+                }
+            };
             _motion = new MotionValue<double>(this, TargetPosition, MotionVectors.Double);
             _motion.Changed += ApplyPosition;
             _present = IsOpen;
@@ -427,6 +495,10 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Stops all template work before detach or template replacement.</summary>
         private void DisconnectTemplate()
         {
+            _templateRevision++;
+            _pointerFrame = null;
+            _pointerFramePending = false;
+            _pendingDragOffset = null;
             _interactiveOpening = false;
             _dragging = false;
             _bodyGestureSource = null;
@@ -461,6 +533,7 @@ namespace MajMusic.Presentation.Theme
             }
 
             _sheetUpdate = Task.FromResult(true);
+            FinishDragUpdate();
         }
 
         /// <summary>Retargets from the currently displayed position without carrying the old direction's velocity.</summary>
@@ -468,12 +541,21 @@ namespace MajMusic.Presentation.Theme
         {
             var wasDragging = _dragging;
             _dragging = false;
+            _pendingDragOffset = null;
             AnimateToTarget();
+            FinishDragUpdate();
             if (wasDragging)
             {
                 PositionChanged?.Invoke();
             }
             Settling?.Invoke();
+        }
+
+        private void FinishDragUpdate()
+        {
+            MotionRevision++;
+            _dragUpdate?.TrySetResult();
+            _dragUpdate = null;
         }
 
         private void AnimateToTarget()
@@ -704,7 +786,7 @@ namespace MajMusic.Presentation.Theme
             for (Visual? element = _bodyGestureSource; element is not null && element != _body; element = element.GetVisualParent())
             {
                 if (element is TextBox or Avalonia.Controls.Button or RangeBase or GridSplitter
-                    or MajMusic.Presentation.Views.PracticeTimeline or MajMusic.Presentation.Views.ChartSourcePane)
+                    or PracticeTimeline or ChartSourcePane or Border { Child: ChartSourcePane })
                 {
                     e.Cancel = true;
                     return;
@@ -767,6 +849,7 @@ namespace MajMusic.Presentation.Theme
             }
 
             MoveFromGrip(e.Offset.Y);
+            ApplyPointerPosition();
             SettleOpenDrag(_dragOrigin, _dragOriginExpanded, e.Velocity.Y);
         }
 

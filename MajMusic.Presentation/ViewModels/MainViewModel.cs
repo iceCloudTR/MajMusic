@@ -289,7 +289,7 @@ namespace MajMusic.Presentation.ViewModels
                 }
             }
         }
-        /// <summary>Shows a successful synchronization briefly in both players' status areas.</summary>
+        /// <summary>Shows a successful synchronization briefly in the application header.</summary>
         /// <param name="message">The confirmation to display.</param>
         private void ShowSyncConfirmation(string message)
         {
@@ -422,7 +422,7 @@ namespace MajMusic.Presentation.ViewModels
             if (UsesNativeChartPreview)
             {
                 _ = GetChartSkinAsync(ChartOptions.Skin);
-                Dispatcher.UIThread.Post(global::MajMusicView.MajMusicPlayfield.PrepareDrawingResources, DispatcherPriority.Background);
+                Dispatcher.UIThread.Post(global::MajMusicView.MajMusicPlayfield.PrepareCounterGeometry, DispatcherPriority.Background);
             }
             RestoreAppearanceSettings(_settings);
             RestoreCardLayoutSettings(_settings.CardLayout);
@@ -687,6 +687,7 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     LoginRejectedException login => login.UserMessage,
                     BrowserVerificationRequiredException => "接入点需要浏览器验证",
+                    SourceRequestTimeoutException => "接入点响应超时，请重试",
                     TimeoutException => "下载超时",
                     HttpRequestException request => request.StatusCode switch
                     {
@@ -725,6 +726,8 @@ namespace MajMusic.Presentation.ViewModels
         private async Task DisposeCoreAsync(Task[] operations)
         {
             _lifetime.Cancel();
+            ResetChartLoadDelay();
+            var videoRelease = ReleaseDrawerVideoAsync();
             await ReleasePreparedNativePreviewAsync();
             await ReleaseMajViewSessionAsync();
             CancelSongSocialRequests();
@@ -740,6 +743,7 @@ namespace MajMusic.Presentation.ViewModels
             await DisposeCardsAsync();
 
             await Task.WhenAll(operations);
+            await videoRelease;
             await ReleaseChartSkinsAsync();
             var previous = Cover;
             Cover = null;
@@ -863,14 +867,16 @@ namespace MajMusic.Presentation.ViewModels
         /// <param name="cancellationToken">Cancels an obsolete merged search.</param>
         /// <param name="preservePage">Whether a feed append should retain the current page.</param>
         /// <param name="manageLoading">Whether this operation owns its loading presentation.</param>
+        /// <param name="automaticRecommendations">Whether this publication can wait for the mobile Home surface.</param>
         /// <returns>A task representing the current visible content snapshot.</returns>
-        private async Task ReloadLibraryCoreAsync(CancellationToken cancellationToken, bool preservePage = false, bool manageLoading = true)
+        private async Task ReloadLibraryCoreAsync(CancellationToken cancellationToken, bool preservePage = false, bool manageLoading = true,
+            bool automaticRecommendations = false)
         {
             var loadingOwner = manageLoading && !preservePage ? BeginBrowseLoad(false) : 0;
             try
             {
                 await TraceOperationAsync(DiagnosticArea.Library, IsSearching ? DiagnosticAction.Search : DiagnosticAction.LoadLibrary,
-                    () => ReadLibrarySnapshotAsync(cancellationToken, preservePage));
+                    () => ReadLibrarySnapshotAsync(cancellationToken, preservePage, automaticRecommendations));
             }
             finally
             {
@@ -884,8 +890,9 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Prepares pure catalog data on a worker and publishes only the latest query's lightweight rows.</summary>
         /// <param name="cancellationToken">Cancels an obsolete catalog read.</param>
         /// <param name="preservePage">Whether a recommendation continuation retains its scroll position.</param>
+        /// <param name="automaticRecommendations">Whether this publication can wait for the mobile Home surface.</param>
         /// <returns>A task representing publication of the current snapshot.</returns>
-        private async Task ReadLibrarySnapshotAsync(CancellationToken cancellationToken, bool preservePage)
+        private async Task ReadLibrarySnapshotAsync(CancellationToken cancellationToken, bool preservePage, bool automaticRecommendations)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var readVersion = Interlocked.Increment(ref _browseReadVersion);
@@ -899,9 +906,12 @@ namespace MajMusic.Presentation.ViewModels
             var target = searching ? null : PreviewFor(mode);
             var playlistIds = Playlists.FirstOrDefault(item => item.Id == _activePlaylistId)?.TrackIds.ToArray();
             var sourceNames = _settings.Endpoints.ToDictionary(item => item.Id, item => item.Name, StringComparer.Ordinal);
-            IReadOnlyList<MusicTrack> found = !searching && mode == HomeBrowseMode.Recommendations
-                ? CurrentRecommendationPageTracks()
-                : await _workspace.SearchAsync(searching ? SearchText : null, cancellationToken);
+            IReadOnlyList<MusicTrack> found = (searching, mode) switch
+            {
+                (false, HomeBrowseMode.Recommendations) => CurrentRecommendationPageTracks(),
+                (false, HomeBrowseMode.Playlists) when playlistIds is null or { Length: 0 } => [],
+                _ => await _workspace.SearchAsync(searching ? SearchText : null, cancellationToken)
+            };
             var entries = await Task.Run(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -933,6 +943,10 @@ namespace MajMusic.Presentation.ViewModels
 
                 cancellationToken.ThrowIfCancellationRequested();
                 if (version != _homeVersion || readVersion != Volatile.Read(ref _browseReadVersion))
+                {
+                    return;
+                }
+                if (automaticRecommendations && mode == HomeBrowseMode.Recommendations && DeferRecommendationPublication())
                 {
                     return;
                 }

@@ -1,6 +1,7 @@
 #nullable enable
 
 using MajMusic.Core.Models;
+using MajMusic.Core.Network;
 using MajMusic.Infrastructure.Network;
 using System.Buffers;
 using System.Diagnostics;
@@ -288,7 +289,7 @@ namespace MajMusic.Infrastructure.Downloads
         /// <summary>Builds the same opaque revision-scoped address identity for cache reads, retention checks and transfers.</summary>
         /// <param name="resource">The original source resource.</param>
         /// <returns>The opaque address alias, or null when no remote route is known.</returns>
-        private static string? GetUriKey(MediaResource resource)
+        internal static string? GetUriKey(MediaResource resource)
         {
             if (resource.RemoteUri is not { } address)
             {
@@ -408,9 +409,11 @@ namespace MajMusic.Infrastructure.Downloads
                     {
                         count = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), idle.Token).ConfigureAwait(false);
                     }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && idle.IsCancellationRequested)
+                    catch (Exception exception) when (SourceRequestTimeoutException.IsTransportTimeout(exception)
+                        || (exception is OperationCanceledException && idle.IsCancellationRequested && !cancellationToken.IsCancellationRequested))
                     {
-                        throw new TimeoutException("The media source stopped sending response bytes.");
+                        cancellationToken.ThrowIfCancellationRequested();
+                        throw new SourceRequestTimeoutException(exception);
                     }
 
                     if (count == 0)

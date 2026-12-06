@@ -14,8 +14,14 @@ namespace MajMusic.Tests
         public static async Task RunAsync()
         {
             CheckEffectTiming();
+            CheckSteppedEffectDispatch();
             CheckRecordedEffects();
+            await CheckReusableInitialVisualAsync();
             await CheckCueClockAsync();
+            await CheckIndependentVisualClockAsync();
+            await CheckDenseCueClockAsync();
+            await CheckChangingHitOffsetAsync();
+            await CheckSuspendedClockAsync();
             await CheckUnavailableWaveformAsync();
             await CheckDeferredVideoReversalAsync();
             const string source = "&title=Native\n&first=0.25\n&lv_4=8\n&lv_5=12\n&inote_4=(120){4}1,2,E\n&inote_5=(120){4}2h[4:1],3-5[8:1],A1,E\n";
@@ -86,6 +92,36 @@ namespace MajMusic.Tests
             await WaitAsync(() => frames.Any(frame => frame.Revision == 9 && frame.Position == judgement), timeout.Token);
         }
 
+        private static async Task CheckReusableInitialVisualAsync()
+        {
+            const string source = "&first=0.25\n&inote_4=(120){4}1,E\n&inote_5=(120){4}2,3,E";
+            var assets = new ChartPreviewAssets(source, "music", null, null, [new(4, "8"), new(5, "12")]);
+            static MajMusicPreviewSession Preview(ChartPreviewAssets assets) => new(assets,
+                () => throw new InvalidOperationException("Preparing a visual must not create a media backend."),
+                (_, _) => throw new InvalidOperationException("Preparing a visual must not read media."));
+
+            MajMusicPreviewSession.PreparedVisual visual;
+            await using (var original = Preview(assets))
+            {
+                visual = original.PrepareInitialVisual(default, prepareBackground: false)
+                    ?? throw new InvalidOperationException("The original visual must prepare before playback.");
+            }
+            await using var reopened = Preview(assets);
+            TestAssert.True(ReferenceEquals(reopened.PrepareInitialVisual(default, prepareBackground: false, visual), visual)
+                && ReferenceEquals(reopened.Chart, visual.Scene.Chart) && ReferenceEquals(reopened.SourceDocument, visual.Source),
+                "A new transport can use the same source, score, culling index and effect cues after the original transport has closed.");
+
+            await using var edited = Preview(assets with { ChartText = source.Replace("0.25", "1.25", StringComparison.Ordinal) });
+            var adjusted = edited.PrepareInitialVisual(default, prepareBackground: false, visual)!;
+            TestAssert.True(adjusted.Scene.Chart.Notes[0].Time == 1.25 && !ReferenceEquals(adjusted.Scene.Cues, visual.Scene.Cues),
+                "Editing a timing field must replace the chart and its cue schedule even when all the notes are unchanged.");
+
+            await using var lower = Preview(assets with { Difficulties = [new(4, "8")] });
+            var easier = lower.PrepareInitialVisual(default, prepareBackground: false, visual)!;
+            TestAssert.True(easier.Scene.Chart.Notes.Count == 1 && !ReferenceEquals(easier.Scene.Schedule, visual.Scene.Schedule),
+                "A change to the highest available difficulty must rebuild its drawing indexes.");
+        }
+
         private static async Task CheckUnavailableWaveformAsync()
         {
             var analysis = new TaskCompletionSource<int[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -153,7 +189,7 @@ namespace MajMusic.Tests
                 && cues.Contains(new NativeChartEffects.Cue(1.25, ChartPracticeEffect.HoldRiser, Stop: true))
                 && cues.Contains(new NativeChartEffects.Cue(1.25, ChartPracticeEffect.Hanabi)),
                 "A firework TOUCH HOLD starts its riser at the head and stops it at the tail.");
-            TestAssert.Equal(.4, NativeChartEffects.Gain(ChartPracticeEffect.HoldRiser,
+            TestAssert.Equal(.4, ChartEffectAudio.ChannelGain(ChartPracticeEffect.HoldRiser,
                 new ChartPracticeOptions(SlideVolume: 0, ExVolume: .4)), "Touch hold risers use the EX channel.");
             TestAssert.True(cues.Contains(new NativeChartEffects.Cue(1.75, ChartPracticeEffect.Slide)),
                 "A SLIDE sounds when its star starts moving.");
@@ -193,11 +229,11 @@ namespace MajMusic.Tests
             TestAssert.Equal(0, media.Effects.Count, "A stalled decoder must not send the last expired answer or touch out of time.");
 
             media.SetPosition(.39);
-            await WaitAsync(() => session.TryGetLivePosition(1, out var seconds) && seconds >= .39, timeout.Token);
+            await WaitAsync(() => session.TryGetLivePosition(1, out var seconds, out _) && seconds >= .39, timeout.Token);
             TestAssert.True(media.Effects.Count == 2 && media.Effects.Contains(ChartPracticeEffect.Answer)
                 && media.Effects.Contains(ChartPracticeEffect.Judge),
                 "The audio sample advancing the playfield must deliver the fresh chord once.");
-            TestAssert.True(session.TryGetLivePosition(1, out var live) && live <= .39 + .010001,
+            TestAssert.True(session.TryGetLivePosition(1, out var live, out _) && live <= .39 + .010001,
                 "Projection cannot move the playfield more than one cue tick ahead of the sampled audio.");
             media.SetPosition(.28);
             await WaitAsync(() => frames.Any(frame => frame.Position == .28), timeout.Token);
@@ -205,15 +241,119 @@ namespace MajMusic.Tests
             await WaitAsync(() => frames.Any(frame => frame.Position == .56), timeout.Token);
             TestAssert.Equal(2, media.Effects.Count, "Correcting the decoder clock must not replay an already heard chord.");
             session.SetIntent(intent with { Revision = 2, SeekRevision = 2, Position = .34, Playing = false });
-            TestAssert.True(!session.TryGetLivePosition(1, out _), "Submitting a paused seek invalidates the old live frame immediately.");
+            TestAssert.True(!session.TryGetLivePosition(1, out _, out _), "Submitting a paused seek invalidates the old live frame immediately.");
             await WaitAsync(() => frames.Any(frame => frame is { Revision: 2, Playing: false }), timeout.Token);
-            TestAssert.True(!session.TryGetLivePosition(2, out _), "A paused seek uses the exact requested position rather than a live estimate.");
+            TestAssert.True(!session.TryGetLivePosition(2, out _, out _), "A paused seek uses the exact requested position rather than a live estimate.");
             TestAssert.Equal(2, media.Effects.Count, "A paused seek must not produce hits.");
             session.SetIntent(intent with { Revision = 3, SeekRevision = 2, Position = .34 });
             await WaitAsync(() => frames.Any(frame => frame is { Revision: 3, Playing: true }), timeout.Token);
             media.SetPosition(.36);
             await WaitAsync(() => media.Effects.Count >= 4, timeout.Token);
             TestAssert.Equal(4, media.Effects.Count, "Playing again after a deliberate rewind must replay the chord.");
+        }
+
+        /// <summary>Checks independently advancing frame time without changing cue dispatch or transport validation.</summary>
+        private static async Task CheckIndependentVisualClockAsync()
+        {
+            var media = new TestMedia();
+            media.AllowOpen.TrySetResult();
+            var assets = new ChartPreviewAssets("&first=0.5\n&inote_5=(120){4}1,E", "music", null, null, [new(5, "10")]);
+            await using var session = new MajMusicPreviewSession(assets, () => media, (_, _) => throw new NotSupportedException());
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var intent = new ChartIntent(1, 1, 1, .25, true, new(), 1, false, FocusEnd: .65, Difficulty: 5);
+            session.SetIntent(intent);
+            await WaitAsync(() => session.TryGetLivePosition(1, out _, out var speed) && speed == 1, timeout.Token);
+
+            media.VisualClock = () => (.56, 1);
+            TestAssert.True(session.TryGetLivePosition(1, out var time, out var rate) && time == .56 && rate == 1 && media.Effects.IsEmpty,
+                "The platform clock advances visible notes even when the cue worker still sees its earlier position.");
+            media.VisualClock = () => (.58, 0);
+            TestAssert.True(session.TryGetLivePosition(1, out time, out rate) && time == .58 && rate == 0,
+                "The latest parked position also stays authoritative when its rate is zero.");
+            media.VisualClock = () => (.7, 1);
+            TestAssert.True(session.TryGetLivePosition(1, out time, out _) && time == .65,
+                "The playfield cannot advance beyond the current practice range.");
+
+            media.SetPosition(.51);
+            await WaitAsync(() => media.Effects.Count == 2, timeout.Token);
+            session.SetIntent(intent with { Generation = 2, Revision = 2, SeekRevision = 2, Position = .34, Playing = false });
+            TestAssert.True(!session.TryGetLivePosition(1, out _, out _) && !session.TryGetLivePosition(2, out _, out _),
+                "A new paused seek cannot reuse the active visual sample from another arrangement.");
+        }
+
+        private static void CheckSteppedEffectDispatch()
+        {
+            var media = new TestMedia();
+            NativeChartEffects.Cue[] cues =
+            [
+                new(.01, ChartPracticeEffect.Touch),
+                new(.025, ChartPracticeEffect.HoldRiser, Stop: true),
+                new(.055, ChartPracticeEffect.Answer),
+                new(.055, ChartPracticeEffect.Judge),
+                new(.075, ChartPracticeEffect.Answer),
+                new(.075, ChartPracticeEffect.Judge),
+                new(.12, ChartPracticeEffect.Answer)
+            ];
+            var intent = new ChartIntent(1, 1, 1, 0, true, new(Speed: 2), 1, false, Difficulty: 5);
+            var next = NativeChartEffects.PlayNextDue(cues, 0, .08, .5, intent, media);
+            TestAssert.Equal(4, next, "One clock tick dispatches only the first fresh judgement instant.");
+            TestAssert.True(media.Effects.SequenceEqual([ChartPracticeEffect.Answer, ChartPracticeEffect.Judge])
+                && media.StoppedEffects.SequenceEqual([ChartPracticeEffect.HoldRiser]),
+                "Stale attacks use the actual clock rate, while an expired hold stop and both fresh chord layers are preserved.");
+
+            next = NativeChartEffects.PlayNextDue(cues, next, .08, .5, intent, media);
+            TestAssert.Equal(6, next, "The next tick plays the second judgement even if the native clock reports the same sample.");
+            TestAssert.True(media.Effects.SequenceEqual([ChartPracticeEffect.Answer, ChartPracticeEffect.Judge,
+                ChartPracticeEffect.Answer, ChartPracticeEffect.Judge]), "Distinct judgements retrigger each layer in timestamp order.");
+            TestAssert.Equal(next, NativeChartEffects.PlayNextDue(cues, next, .08, .5, intent, media),
+                "An unchanged clock neither replays attacks nor dispatches a future judgement.");
+        }
+
+        private static async Task CheckDenseCueClockAsync()
+        {
+            var media = new TestMedia { ClockRate = 0 };
+            media.AllowOpen.SetResult();
+            var assets = new ChartPreviewAssets("&first=0.05\n&inote_5=(240){64}1/2,3,4,E", "music", null, null, [new(5, "10")]);
+            await using var session = new MajMusicPreviewSession(assets, () => media, (_, _) => throw new NotSupportedException());
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            session.SetIntent(new ChartIntent(1, 1, 1, 0, true, new(), 1, false, Difficulty: 5));
+            await WaitAsync(() => session.TryGetLivePosition(1, out _, out _), timeout.Token);
+
+            media.SetPosition(.085);
+            media.ClockRate = .5;
+            await WaitAsync(() => media.Effects.Count == 6, timeout.Token);
+            TestAssert.True(media.Effects.SequenceEqual([ChartPracticeEffect.Answer, ChartPracticeEffect.Judge,
+                ChartPracticeEffect.Answer, ChartPracticeEffect.Judge, ChartPracticeEffect.Answer, ChartPracticeEffect.Judge]),
+                "One advancing audio sample crossing three dense judgements must still play all three, with the chord coalesced.");
+        }
+
+        private static async Task CheckChangingHitOffsetAsync()
+        {
+            var media = new TestMedia();
+            media.AllowOpen.SetResult();
+            var assets = new ChartPreviewAssets("&first=0.5\n&inote_5=(120){4}1,2,E", "music", null, null, [new(5, "10")]);
+            await using var session = new MajMusicPreviewSession(assets, () => media, (_, _) => throw new NotSupportedException());
+            var frames = new ConcurrentQueue<ChartFrame>();
+            session.FrameReceived += frames.Enqueue;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var intent = new ChartIntent(1, 1, 1, 0, true, new(OffsetMs: 100), 1, false, Difficulty: 5);
+            session.SetIntent(intent);
+            await WaitAsync(() => frames.Any(frame => frame is { Revision: 1, Playing: true }), timeout.Token);
+
+            media.SetPosition(.415);
+            await WaitAsync(() => media.Effects.Count == 2, timeout.Token);
+            var laterHits = intent with { Revision = 2, Options = intent.Options with { OffsetMs = -100 } };
+            session.SetIntent(laterHits);
+            await WaitAsync(() => frames.Any(frame => frame.Revision == 2), timeout.Token);
+            media.SetPosition(.62);
+            await WaitAsync(() => frames.Any(frame => frame is { Revision: 2, Position: .62 }), timeout.Token);
+            TestAssert.Equal(2, media.Effects.Count, "Decreasing the live offset cannot replay the previously sounded TAP.");
+
+            session.SetIntent(laterHits with { Revision = 3, SeekRevision = 2, Position = .59 });
+            await WaitAsync(() => frames.Any(frame => frame is { Revision: 3, Position: .59 }), timeout.Token);
+            media.SetPosition(.62);
+            await WaitAsync(() => media.Effects.Count == 4, timeout.Token);
+            TestAssert.Equal(4, media.Effects.Count, "An explicit rewind can replay the TAP at its newly configured offset.");
         }
 
         private static void CheckRecordedEffects()
@@ -243,6 +383,28 @@ namespace MajMusic.Tests
                 Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(judge)), "MajView judgement sample");
         }
 
+        /// <summary>Checks that an Android-style zero rate parks both visuals and cues at a live seek.</summary>
+        private static async Task CheckSuspendedClockAsync()
+        {
+            var media = new TestMedia { ClockRate = 0 };
+            media.AllowOpen.SetResult();
+            var assets = new ChartPreviewAssets("&first=0.25\n&inote_5=(120){4}1,2,E", "music", null, null, [new(5, "10")]);
+            await using var session = new MajMusicPreviewSession(assets, () => media, (_, _) => throw new NotSupportedException());
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            session.SetIntent(new ChartIntent(1, 1, 1, .25, true, new(Speed: 2), 1, false, Difficulty: 5));
+
+            await WaitAsync(() => session.TryGetLivePosition(1, out _, out _), timeout.Token);
+            await Task.Delay(30, timeout.Token);
+            TestAssert.True(session.TryGetLivePosition(1, out var parked, out var parkedRate) && parked == .25 && parkedRate == 0 && media.Effects.IsEmpty,
+                "A started transport with a suspended native clock must not lead the music or emit its first hit.");
+
+            media.SetPosition(.255);
+            media.ClockRate = .5;
+            await WaitAsync(() => media.Effects.Count == 2 && session.TryGetLivePosition(1, out _, out var rate) && rate == .5, timeout.Token);
+            TestAssert.True(session.TryGetLivePosition(1, out var live, out var liveRate) && live >= .255 && live <= .260001 && liveRate == .5,
+                "Rendering and judgement must use the actual decoder rate after a delayed start.");
+        }
+
         private static async Task WaitAsync(Func<bool> condition, CancellationToken cancellationToken)
         {
             while (!condition())
@@ -255,6 +417,7 @@ namespace MajMusic.Tests
         {
             private int _openCount, _videoStarts;
             private double _position;
+            private double _clockRate = double.NaN;
             private volatile bool _playing;
             private volatile bool _videoActive;
             public TaskCompletionSource AllowOpen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -266,8 +429,14 @@ namespace MajMusic.Tests
             public int PlayCount { get; private set; }
             public ChartPracticeOptions? Options { get; private set; }
             public ConcurrentQueue<ChartPracticeEffect> Effects { get; } = new();
+            public ConcurrentQueue<ChartPracticeEffect> StoppedEffects { get; } = new();
             public double Duration => 8;
             public double Position => Volatile.Read(ref _position);
+            public double ClockRate { get => Volatile.Read(ref _clockRate); set => Volatile.Write(ref _clockRate, value); }
+            public (double Position, double Rate) ReadClock(double requestedRate) =>
+                (Position, Playing ? double.IsNaN(ClockRate) ? requestedRate : ClockRate : 0);
+            public Func<(double Position, double Rate)>? VisualClock { get; set; }
+            public (double Position, double Rate)? ReadVisualClock() => VisualClock?.Invoke();
             public bool Playing => _playing;
             public IImage? VideoFrame { get; private set; }
             public int[] Waveform { get; } = Enumerable.Range(0, ChartNoteTimeline.BinCount).ToArray();
@@ -329,6 +498,7 @@ namespace MajMusic.Tests
             }
 
             public void PlayEffect(ChartPracticeEffect effect, double gain) => Effects.Enqueue(effect);
+            public void StopEffect(ChartPracticeEffect effect) => StoppedEffects.Enqueue(effect);
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }

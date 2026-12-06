@@ -1,8 +1,10 @@
 #nullable enable
 
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MajMusic.Core.Models;
+using MajMusic.Core.Network;
 
 namespace MajMusic.Infrastructure.Application
 {
@@ -37,14 +39,11 @@ namespace MajMusic.Infrastructure.Application
             {
                 username = await connection.Provider.GetCurrentUsernameAsync(token).ConfigureAwait(false);
             }
-            catch (HttpRequestException exception) when (exception.StatusCode != System.Net.HttpStatusCode.Unauthorized)
+            catch (Exception exception) when (exception is SourceRequestTimeoutException or JsonException
+                or HttpRequestException { StatusCode: not HttpStatusCode.Unauthorized })
             {
                 // The successful cloud snapshot remains readable without an unverified local ownership annotation.
-                return mirrors;
-            }
-            catch (JsonException)
-            {
-                // A source that cannot identify its principal cannot authorize local/cloud identity merging.
+                token.ThrowIfCancellationRequested();
                 return mirrors;
             }
 

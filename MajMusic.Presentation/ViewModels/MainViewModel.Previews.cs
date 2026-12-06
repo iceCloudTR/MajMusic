@@ -24,7 +24,7 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets completion of the latest resident-page preparation batch.</summary>
         public Task BrowsePreloadUpdate => _browsePreloadUpdate;
 
-        /// <summary>Starts warm loading for an attached browsing surface and releases pending requests on detachment.</summary>
+        /// <summary>Starts optional warm loading while the browser is exposed and releases pending requests when it is hidden.</summary>
         /// <param name="width">The measured browser width, or zero without a viewport.</param>
         /// <param name="height">The measured browser height, or zero without a viewport.</param>
         public void SetBrowseViewportSize(double width, double height)

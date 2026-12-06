@@ -14,9 +14,49 @@ namespace MajMusic.Tests
         /// <returns>A task representing completed metadata cases.</returns>
         public static async Task RunAsync()
         {
+            await ValidateLocalReadDoesNotBlockCallerAsync();
             await ValidateCanceledOwnerRetryAsync();
             await ValidateCanceledWaiterAsync();
             await ValidateLocalResultBeforeRemoteFailureAsync();
+        }
+
+        /// <summary>Runs synchronous startup work in a local metadata provider without blocking the caller.</summary>
+        /// <returns>A task representing the isolated caller and provider check.</returns>
+        private static async Task ValidateLocalReadDoesNotBlockCallerAsync()
+        {
+            var workspace = new MetadataWorkspace();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var provider = new ControlledMetadataProvider
+            {
+                Read = (track, _, token) =>
+                {
+                    started.TrySetResult();
+                    release.Task.Wait(token);
+                    return Task.FromResult(Complete(track));
+                }
+            };
+
+            await using var view = await CreateViewAsync(workspace, provider);
+            var card = view.CardTracks.Single();
+            var invocation = Task.Run(async () =>
+            {
+                var read = view.EnsureBrowseMetadataAsync(card, CancellationToken.None);
+                returned.TrySetResult();
+                await read;
+            });
+            try
+            {
+                await Task.WhenAll(started.Task, returned.Task).WaitAsync(TimeSpan.FromSeconds(3));
+                TestAssert.True(!invocation.IsCompleted, "The caller must return while the local read is still blocked.");
+            }
+            finally
+            {
+                release.TrySetResult();
+                await invocation.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            TestAssert.Equal(TimeSpan.FromSeconds(123), card.Track.Duration, "The completed local read must still publish its metadata.");
         }
 
         /// <summary>Retries a canceled owner's metadata request for a second control that remains visible.</summary>
@@ -60,11 +100,13 @@ namespace MajMusic.Tests
         private static async Task ValidateCanceledWaiterAsync()
         {
             var workspace = new MetadataWorkspace();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var provider = new ControlledMetadataProvider
             {
                 Read = async (track, _, token) =>
                 {
+                    started.TrySetResult();
                     await release.Task.WaitAsync(token);
                     return Complete(track);
                 }
@@ -74,6 +116,7 @@ namespace MajMusic.Tests
             using var owner = new CancellationTokenSource();
             using var waiter = new CancellationTokenSource();
             var first = view.EnsureBrowseMetadataAsync(card, owner.Token);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
             var second = view.EnsureBrowseMetadataAsync(card, waiter.Token);
             waiter.Cancel();
             await second.WaitAsync(TimeSpan.FromSeconds(3));

@@ -1,10 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <OutputType>Exe</OutputType>
     </PropertyGroup>
     <ItemGroup>
         <Compile Include="../MajMusic.Android/Services/MediaSessionPublication.cs" Link="Android/MediaSessionPublication.cs" />
         <Compile Include="../MajMusic.Android/Audio/MediaPlayerSeek.cs" Link="Android/MediaPlayerSeek.cs" />
+        <Compile Include="../MajMusic.Android/Audio/AndroidChartClock.cs" Link="Android/AndroidChartClock.cs" />
+        <Compile Include="../MajMusic.Android/Preview/AndroidChartEffectMix.cs" Link="Android/AndroidChartEffectMix.cs" />
         <Compile Include="../MajMusic.Android/Preview/Yuv420FrameConverter.cs" Link="Android/Yuv420FrameConverter.cs" />
         <Compile Include="../MajMusic.Android/AndroidTypography.cs" Link="Android/AndroidTypography.cs" />
         <AvaloniaResource Include="../MajMusic.Android/Assets/Fonts/NotoSansSC-Regular.otf" Link="Assets/Fonts/NotoSansSC-Regular.otf" />

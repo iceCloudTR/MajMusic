@@ -54,8 +54,18 @@ namespace MajMusic.Infrastructure.Downloads
         /// <param name="protectedPaths">Managed objects still referenced by other library entries, including imports.</param>
         /// <param name="cancellationToken">Cancels reservation, validation waits and index publication.</param>
         /// <returns>One detached-reference flag per resource and the number of deleted physical objects.</returns>
-        public async Task<(bool[] Removed, int DeletedFiles)> RemoveResourcesAsync(IReadOnlyList<MediaResource> resources,
-            IReadOnlySet<string> protectedPaths, CancellationToken cancellationToken = default)
+        public Task<(bool[] Removed, int DeletedFiles)> RemoveResourcesAsync(IReadOnlyList<MediaResource> resources,
+            IReadOnlySet<string> protectedPaths, CancellationToken cancellationToken = default) =>
+            RemoveResourcesAsync(resources, protectedPaths, null, cancellationToken);
+
+        /// <summary>Removes selected resources and their old address aliases when no surviving entry uses them.</summary>
+        /// <param name="resources">The source-scoped resource descriptors selected for removal.</param>
+        /// <param name="protectedPaths">Managed objects still referenced by other library entries, including imports.</param>
+        /// <param name="protectedUriKeys">The current aliases of other library entries, or null to retain any unselected alias.</param>
+        /// <param name="cancellationToken">Cancels reservation, validation waits and index publication.</param>
+        /// <returns>One detached-reference flag per resource and the number of deleted physical objects.</returns>
+        internal async Task<(bool[] Removed, int DeletedFiles)> RemoveResourcesAsync(IReadOnlyList<MediaResource> resources,
+            IReadOnlySet<string> protectedPaths, IReadOnlySet<string>? protectedUriKeys, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(resources);
             ArgumentNullException.ThrowIfNull(protectedPaths);
@@ -99,30 +109,27 @@ namespace MajMusic.Infrastructure.Downloads
                                     continue;
                                 }
 
-                                removed[position] = item.UriKey is not null
+                                removed[position] = item.UriKey is not null && protectedUriKeys?.Contains(item.UriKey) != true
                                     && (item.Hash is null || candidate.GetValueOrDefault(item.UriKey)?.ContentHash == item.Hash)
                                     && candidate.Remove(item.UriKey)
                                     || item.Hash is not null && hashes.Contains(item.Hash) && File.Exists(GetObjectPath(item.Hash));
                             }
 
-                            var delete = new List<string>();
-                            foreach (var hash in hashes)
+                            var retainedAliasHashes = candidate.Where(pair => pair.Key.StartsWith("uri:", StringComparison.Ordinal)
+                                && (protectedUriKeys is null || protectedUriKeys.Contains(pair.Key)))
+                                .Select(pair => pair.Value.ContentHash).ToHashSet(StringComparer.Ordinal);
+                            var delete = hashes.Where(hash => !retainedAliasHashes.Contains(hash) && !protectedPaths.Contains(GetObjectPath(hash)))
+                                .ToHashSet(StringComparer.Ordinal);
+                            foreach (var key in candidate.Where(pair => delete.Contains(pair.Value.ContentHash)).Select(pair => pair.Key).ToArray())
                             {
-                                var path = GetObjectPath(hash);
-                                if (protectedPaths.Contains(path)
-                                    || candidate.Any(pair => pair.Key.StartsWith("uri:", StringComparison.Ordinal) && pair.Value.ContentHash == hash))
-                                {
-                                    continue;
-                                }
-
-                                candidate.Remove("sha256:" + hash);
-                                delete.Add(path);
+                                candidate.Remove(key);
                             }
 
                             await SaveIndexAsync(candidate, cancellationToken).ConfigureAwait(false);
                             var count = 0;
-                            foreach (var path in delete)
+                            foreach (var hash in delete)
                             {
+                                var path = GetObjectPath(hash);
                                 if (File.Exists(path))
                                 {
                                     File.Delete(path);

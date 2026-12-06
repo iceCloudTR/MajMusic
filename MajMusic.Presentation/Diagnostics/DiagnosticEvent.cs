@@ -210,6 +210,8 @@ namespace MajMusic.Presentation.Diagnostics
         /// <summary>A state or selection changed.</summary>
         Changed,
         /// <summary>The HTTP endpoint requested a redirect.</summary>
-        Redirected
+        Redirected,
+        /// <summary>A read is being attempted again after a transient transport failure.</summary>
+        Retrying
     }
 }

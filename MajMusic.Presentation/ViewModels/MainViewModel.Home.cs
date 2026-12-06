@@ -372,7 +372,8 @@ namespace MajMusic.Presentation.ViewModels
 
         /// <summary>Schedules one cancellable home read instead of starting a query for every keystroke.</summary>
         /// <param name="debounce">Whether to merge adjacent typing events.</param>
-        private void QueueHomeUpdate(bool debounce)
+        /// <param name="publishCachedRecommendations">Whether to refresh the visible page from the completed local feed.</param>
+        private void QueueHomeUpdate(bool debounce, bool publishCachedRecommendations = false)
         {
             _homeUpdateCancellation?.Cancel();
             if (!_homeInitialized || Volatile.Read(ref _isDisposing))
@@ -380,7 +381,7 @@ namespace MajMusic.Presentation.ViewModels
                 return;
             }
 
-            if (_residentBrowseVersion == _homeVersion && !IsSearching)
+            if (!publishCachedRecommendations && _residentBrowseVersion == _homeVersion && !IsSearching)
             {
                 _homeUpdate = IsRecommendationsMode ? EnsureHomeRecommendationsAsync() : Task.CompletedTask;
                 return;
@@ -406,8 +407,10 @@ namespace MajMusic.Presentation.ViewModels
                     }
 
                     // A fast feed response must publish after, never before, the read of its previous snapshot.
-                    var localRead = ReloadLibraryCoreAsync(cancellation.Token, manageLoading: false);
-                    var recommendations = IsRecommendationsMode ? EnsureHomeRecommendationsAsync() : Task.CompletedTask;
+                    var localRead = ReloadLibraryCoreAsync(cancellation.Token, preservePage: publishCachedRecommendations,
+                        manageLoading: false, automaticRecommendations: publishCachedRecommendations);
+                    var recommendations = IsRecommendationsMode && !publishCachedRecommendations
+                        ? EnsureHomeRecommendationsAsync() : Task.CompletedTask;
                     await localRead;
                     // A pending feed owns its own indicator; the local list no longer needs one.
                     FinishBrowseLoad(loadingOwner);

@@ -2,127 +2,92 @@
 
 using Android.Content;
 using Android.Media;
+using MajMusic.Core.Models;
 using MajMusicView;
 
 namespace MajMusic.Android.Preview;
 
-/// <summary>Mixes the bundled judgement sounds through Android's low-latency polyphonic player.</summary>
+/// <summary>Streams all Android chart effects through one bounded, low-latency audio track.</summary>
 internal sealed class AndroidChartEffects : IDisposable
 {
-    private readonly SoundPool _pool;
-    private readonly Dictionary<int, ChartPracticeEffect> _loading = new();
-    private readonly Dictionary<ChartPracticeEffect, int> _sounds = new();
-    private readonly HashSet<ChartPracticeEffect> _playFailures = new();
-    private readonly Dictionary<ChartPracticeEffect, int> _voices = new();
     private readonly Lock _gate = new();
-    private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal Task<bool> Ready => _ready.Task;
+    private readonly ManualResetEventSlim _active = new();
+    private readonly AudioTrack _track;
+    private readonly AndroidChartEffectMix _mix;
+    private readonly short[] _frames;
+    private readonly Thread _writer;
+    private int _position;
+    private bool _disposed;
 
     internal AndroidChartEffects(Context context)
     {
-        using var attributes = new AudioAttributes.Builder()!.SetUsage(AudioUsageKind.Media)!.SetContentType(AudioContentType.Sonification)!.Build()!;
-        using var builder = new SoundPool.Builder();
-        _pool = builder.SetMaxStreams(Enum.GetValues<ChartPracticeEffect>().Length)!.SetAudioAttributes(attributes)!.Build()!;
-        _pool.LoadComplete += OnLoadComplete;
-        try
-        {
-            using var path = Java.IO.File.CreateTempFile("chart-effects-", ".wav", context.CacheDir);
-            try
-            {
-                var ranges = new List<(ChartPracticeEffect Effect, long Start, long Length)>();
-                using (var bank = File.OpenWrite(path.AbsolutePath))
-                {
-                    foreach (var effect in Enum.GetValues<ChartPracticeEffect>())
-                    {
-                        using var wave = ChartEffectAudio.OpenWave(effect);
-                        ranges.Add((effect, bank.Position, wave.Length));
-                        wave.CopyTo(bank);
-                    }
-                }
+        var audio = context.GetSystemService(Context.AudioService) as AudioManager;
+        var sampleRate = ReadOutputProperty(audio, AudioManager.PropertyOutputSampleRate, 48_000);
+        var framesPerBurst = Math.Clamp(ReadOutputProperty(audio, AudioManager.PropertyOutputFramesPerBuffer, sampleRate / 250), 96, 480);
+        var targetBuffer = framesPerBurst * 3;
+        var minimumBytes = AudioTrack.GetMinBufferSize(sampleRate, ChannelOut.Mono, Encoding.Pcm16bit);
 
-                // SoundPool duplicates a read-only descriptor and asynchronously decodes each complete range.
-                using var file = new Java.IO.FileInputStream(path);
-                using var descriptor = file.FD!;
-                lock (_gate)
-                {
-                    foreach (var (effect, start, length) in ranges)
-                    {
-                        var id = _pool.Load(descriptor, start, length, 1);
-                        if (id != 0)
-                        {
-                            _loading.Add(id, effect);
-                        }
-                        else
-                        {
-                            global::Android.Util.Log.Warn("MajMusic.ChartAudio", $"SoundPool rejected {effect}.");
-                        }
-                    }
-                    CompleteBankIfReady();
-                }
-            }
-            finally
-            {
-                path.Delete();
-            }
-        }
-        catch
+        _mix = new AndroidChartEffectMix(sampleRate);
+        _frames = new short[framesPerBurst];
+        _position = _frames.Length;
+        using var attributes = new AudioAttributes.Builder()!.SetUsage(AudioUsageKind.Media)!
+            .SetContentType(AudioContentType.Sonification)!.Build()!;
+        using var format = new AudioFormat.Builder()!.SetSampleRate(sampleRate)!
+            .SetEncoding(Encoding.Pcm16bit)!.SetChannelMask(ChannelOut.Mono)!.Build()!;
+        using var builder = new AudioTrack.Builder()!.SetAudioAttributes(attributes)!.SetAudioFormat(format)!
+            .SetTransferMode(AudioTrackMode.Stream)!.SetBufferSizeInBytes(Math.Max(minimumBytes, targetBuffer * sizeof(short)))!;
+        if (OperatingSystem.IsAndroidVersionAtLeast(26))
         {
-            _pool.Release();
-            _pool.Dispose();
-            throw;
+            builder.SetPerformanceMode(AudioTrackPerformanceMode.LowLatency);
         }
+
+        _track = builder.Build() ?? throw new InvalidOperationException("Android could not open the chart effect stream.");
+        if (_track.State != AudioTrackState.Initialized)
+        {
+            _track.Dispose();
+            throw new InvalidOperationException("Android could not initialize the chart effect stream.");
+        }
+        if (OperatingSystem.IsAndroidVersionAtLeast(24))
+        {
+            _track.SetBufferSizeInFrames(targetBuffer);
+        }
+        if (OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            _track.SetStartThresholdInFrames(framesPerBurst);
+        }
+
+        _writer = new Thread(WriteAudio) { IsBackground = true, Name = "MajMusic chart effects" };
+        _writer.Start();
     }
 
-    private void OnLoadComplete(object? sender, SoundPool.LoadCompleteEventArgs e)
+    internal void Start()
     {
         lock (_gate)
         {
-            if (!_loading.Remove(e.SampleId, out var effect))
+            if (!_disposed && !_active.IsSet)
             {
-                return;
+                _track.Play();
+                _active.Set();
             }
-            if (e.Status == 0)
-            {
-                _sounds.Add(effect, e.SampleId);
-            }
-            else
-            {
-                global::Android.Util.Log.Warn("MajMusic.ChartAudio", $"SoundPool could not decode {effect} (status {e.Status}).");
-            }
-            CompleteBankIfReady();
         }
     }
 
-    private void CompleteBankIfReady()
-    {
-        if (_loading.Count == 0)
-        {
-            _ready.TrySetResult(_sounds.Count != 0);
-        }
-    }
-
-    internal bool Play(ChartPracticeEffect effect, double gain)
+    internal void Play(ChartPracticeEffect effect, double gain)
     {
         lock (_gate)
         {
-            if (!_sounds.TryGetValue(effect, out var sample)) return false;
-            // MajView restarts its AudioSource for this channel while the other sounds continue.
-            if (_voices.Remove(effect, out var previous))
+            if (!_disposed && _active.IsSet)
             {
-                _pool.Stop(previous);
+                _mix.Play(effect, gain);
             }
-            var volume = (float)Math.Clamp(gain, 0, 1);
-            var stream = _pool.Play(sample, volume, volume, 1, 0, 1);
-            if (stream == 0)
-            {
-                if (_playFailures.Add(effect))
-                {
-                    global::Android.Util.Log.Warn("MajMusic.ChartAudio", $"SoundPool refused a voice for {effect}.");
-                }
-                return false;
-            }
-            _voices.Add(effect, stream);
-            return true;
+        }
+    }
+
+    internal void ApplyMix(ChartPracticeOptions options, double gain, float ceiling)
+    {
+        lock (_gate)
+        {
+            _mix.ApplyMix(options, gain, ceiling);
         }
     }
 
@@ -130,19 +95,23 @@ internal sealed class AndroidChartEffects : IDisposable
     {
         lock (_gate)
         {
-            if (_voices.Remove(effect, out var stream)) _pool.Stop(stream);
+            _mix.Stop(effect);
         }
     }
 
-    internal void StopAll()
+    internal void Suspend()
     {
         lock (_gate)
         {
-            foreach (var stream in _voices.Values)
+            _mix.Clear();
+            _position = _frames.Length;
+            if (_disposed || !_active.IsSet)
             {
-                _pool.Stop(stream);
+                return;
             }
-            _voices.Clear();
+            _active.Reset();
+            _track.Pause();
+            _track.Flush();
         }
     }
 
@@ -150,13 +119,68 @@ internal sealed class AndroidChartEffects : IDisposable
     {
         lock (_gate)
         {
-            _loading.Clear();
-            _sounds.Clear();
-            _voices.Clear();
-            _pool.LoadComplete -= OnLoadComplete;
-            _pool.Release();
-            _pool.Dispose();
-            _ready.TrySetCanceled();
+            if (_disposed)
+            {
+                return;
+            }
+            _disposed = true;
+            // Wake the writer even when its track was suspended.
+            _active.Set();
+        }
+
+        _writer.Join();
+        _track.Release();
+        _track.Dispose();
+        _active.Dispose();
+    }
+
+    private void WriteAudio()
+    {
+        try
+        {
+            global::Android.OS.Process.SetThreadPriority(global::Android.OS.ThreadPriority.Audio);
+        }
+        catch (Java.Lang.SecurityException)
+        {
+            // A platform may keep app-owned threads at their default priority.
+        }
+        while (true)
+        {
+            _active.Wait();
+            bool waitingForSpace;
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+                if (!_active.IsSet)
+                {
+                    continue;
+                }
+                if (_position == _frames.Length)
+                {
+                    _mix.Render(_frames);
+                    _position = 0;
+                }
+
+                var written = _track.Write(_frames, _position, _frames.Length - _position, WriteMode.NonBlocking);
+                if (written < 0)
+                {
+                    global::Android.Util.Log.Warn("MajMusic.ChartAudio", $"AudioTrack write failed with status {written}.");
+                    _active.Reset();
+                    continue;
+                }
+                _position += written;
+                waitingForSpace = written == 0;
+            }
+            if (waitingForSpace)
+            {
+                Thread.Sleep(2);
+            }
         }
     }
+
+    private static int ReadOutputProperty(AudioManager? audio, string property, int fallback) =>
+        int.TryParse(audio?.GetProperty(property), out var value) && value > 0 ? value : fallback;
 }

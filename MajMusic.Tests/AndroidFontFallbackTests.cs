@@ -8,7 +8,10 @@ using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.VisualTree;
 using MajMusic.Android;
+using MajMusic.Core.Models;
 using MajMusic.Presentation.Theme;
+using MajMusic.Presentation.ViewModels;
+using MajMusic.Presentation.Views;
 using TKCode.Arc.Motion;
 using ArcSelect = TKCode.Arc.Select;
 
@@ -23,7 +26,7 @@ namespace MajMusic.Tests
         {
             await using var session = HeadlessUnitTestSession.StartNew(typeof(AndroidFontFallbackApplication));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await session.Dispatch(() =>
+            await session.Dispatch<bool>(async () =>
             {
                 const string label = "MajMusic 版本 0.4.0";
                 var defaultFamily = FontManager.Current.DefaultFontFamily;
@@ -63,8 +66,81 @@ namespace MajMusic.Tests
                     window.Close();
                 }
 
+                await VerifySongCardTypographyAsync();
                 return true;
             }, timeout.Token);
+        }
+
+        /// <summary>Checks mixed-script ink in dense cards using the exact Android typeface and display layout.</summary>
+        /// <returns>The asynchronous card-fixture verification.</returns>
+        private static async Task VerifySongCardTypographyAsync()
+        {
+            await using var cache = new CoverThumbnailCache(new LibraryExperienceTests.ExperienceWorkspace(), CancellationToken.None);
+            using var model = new SongCardViewModel(new MusicTrack
+            {
+                Id = "typography",
+                Title = "Heavy Q\n汉字底部",
+                Artist = "gypQ汉字",
+                SourceName = "底部 gypQ",
+                RemoteId = "typography",
+                Duration = TimeSpan.FromMinutes(3),
+                Audio = new MediaResource()
+            }, cache);
+            model.RestoreDownloadState(new SongDownloadState { IsAvailable = true });
+
+            var card = new SongCard { IsBrowsingActive = false, DataContext = model };
+            var window = new Window { Width = 420, Height = 300, Content = card };
+            window.Show();
+            try
+            {
+                foreach (var (layout, width, lines) in new[]
+                {
+                    (SongCardLayout.Small, 140d, 1), (SongCardLayout.Small, 180d, 2),
+                    (SongCardLayout.Compact, 200d, 1), (SongCardLayout.Compact, 244d, 2),
+                    (SongCardLayout.Loose, 280d, 2)
+                })
+                {
+                    card.CardLayout = layout;
+                    card.Width = width;
+                    card.Height = SongCardGeometry.GetHeight(width, layout);
+                    window.UpdateLayout();
+                    var metadata = card.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Classes.Contains("cardMetadata"));
+                    var title = metadata.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Classes.Contains("cardTitle"));
+                    TestAssert.Equal(lines, title.TextLayout.TextLines.Count, $"The {layout} card should use the title lines that fit above its footer.");
+                    foreach (var text in metadata.GetVisualDescendants().OfType<TextBlock>().Where(text =>
+                        text.IsEffectivelyVisible && !string.IsNullOrEmpty(text.Text)))
+                    {
+                        VerifyInkFits(text, metadata, $"{layout} card");
+                    }
+                }
+
+                var caption = new TransportCaption();
+                var captionTitle = caption.FindControl<TextBlock>("TransportCaptionTitle")!;
+                var captionArtist = caption.FindControl<TextBlock>("TransportCaptionArtist")!;
+                captionTitle.Text = "Heavy Q 汉字底部";
+                captionArtist.Text = "gypQ 汉字";
+                var player = new Grid { Height = 44, ClipToBounds = true, Children = { caption } };
+                window.Content = player;
+                window.UpdateLayout();
+                VerifyInkFits(captionTitle, player, "player caption");
+                VerifyInkFits(captionArtist, player, "player caption");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        /// <summary>Checks the shaped ink against its control and the surrounding visible text region.</summary>
+        /// <param name="text">A rendered text control carrying the fixture's label.</param>
+        /// <param name="region">The region that can clip the text.</param>
+        /// <param name="description">The UI surface named in a failure.</param>
+        private static void VerifyInkFits(TextBlock text, Control region, string description)
+        {
+            var origin = text.TranslatePoint(default, region)!.Value;
+            var ink = text.TextLayout.Height + text.TextLayout.OverhangAfter;
+            TestAssert.True(ink <= text.Bounds.Height + .5 && origin.Y + ink <= region.Bounds.Height + .5,
+                $"The {description} cuts the bottom of '{text.Text}': ink={ink}, text height={text.Bounds.Height}, y={origin.Y}, region height={region.Bounds.Height}.");
         }
 
         /// <summary>Checks the actual shaped glyphs, including Latin letters and digits.</summary>

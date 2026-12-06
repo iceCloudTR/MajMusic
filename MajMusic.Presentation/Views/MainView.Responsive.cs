@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.Diagnostics;
+using ArcPage = TKCode.Arc.Mobile.Page;
 
 namespace MajMusic.Presentation.Views
 {
@@ -20,8 +21,10 @@ namespace MajMusic.Presentation.Views
         public static readonly StyledProperty<bool> IsMobileLayoutProperty = AvaloniaProperty.Register<MainView, bool>(nameof(IsMobileLayout));
         /// <summary>Retains the desktop content and its page-local navigation while it is detached.</summary>
         private Control? _desktopContent;
-        /// <summary>Creates the mobile presentation only after a narrow viewport requests it.</summary>
+        /// <summary>Retains the touch presentation and its page-local navigation while it is detached.</summary>
         private MobileMusicView? _mobileContent;
+        private bool _useViewportAspectRatio;
+        private Thickness? _platformSafeArea;
 
         /// <summary>Gets or sets the active home, playlists, directories, accounts or settings section.</summary>
         public int SelectedSectionIndex
@@ -32,11 +35,49 @@ namespace MajMusic.Presentation.Views
         /// <summary>Gets whether the current viewport displays the touch presentation.</summary>
         public bool IsMobileLayout => GetValue(IsMobileLayoutProperty);
 
+        /// <inheritdoc />
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            if (_useViewportAspectRatio && double.IsFinite(availableSize.Width) && double.IsFinite(availableSize.Height))
+            {
+                // Keep the outgoing controls at their last viewport until they are detached.
+                UpdateResponsiveShell(availableSize);
+            }
+            return base.MeasureOverride(availableSize);
+        }
+
         /// <summary>Registers responsive layout ownership without starting a second workspace or playback service.</summary>
-        private void InitializeResponsiveShell()
+        private void InitializeResponsiveShell(bool useViewportAspectRatio)
+        {
+            _useViewportAspectRatio = useViewportAspectRatio;
+            SizeChanged += (_, e) => UpdateResponsiveShell(e.NewSize);
+            DataContextChanged += OnDesktopDetailsContextChanged;
+            DataContextChanged += (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(this) is not null)
+                {
+                    UpdateChartViewportOwner(DataContext as MainViewModel);
+                }
+            };
+            AttachedToVisualTree += OnDesktopDetailsAttached;
+            AttachedToVisualTree += (_, _) => UpdateChartViewportOwner(DataContext as MainViewModel);
+            DetachedFromVisualTree += OnDesktopDetailsDetached;
+            DetachedFromVisualTree += (_, _) => UpdateChartViewportOwner(null);
+            DetachedFromVisualTree += (_, _) => _mobileContent?.ReleaseParkedSections();
+            if (useViewportAspectRatio)
+            {
+                AttachedToVisualTree += OnResponsiveBackAttached;
+                DetachedFromVisualTree += OnResponsiveBackDetached;
+            }
+        }
+
+        private void RegisterDesktopContent()
         {
             _desktopContent = (Control)Content!;
-            SizeChanged += (_, e) => UpdateResponsiveShell(e.NewSize.Width);
+            if (_useViewportAspectRatio)
+            {
+                _desktopContent.Bind(DataContextProperty, new Binding(nameof(DataContext)) { Source = this });
+            }
             var tabs = this.FindControl<TabControl>("MainTabs")!;
             tabs.SelectionChanged += (_, args) =>
             {
@@ -91,35 +132,129 @@ namespace MajMusic.Presentation.Views
             }
         }
 
-        /// <summary>Exchanges active presentation trees so hidden account and song controls cannot duplicate user actions.</summary>
-        /// <param name="width">The current viewport width.</param>
-        private void UpdateResponsiveShell(double width)
+        /// <summary>Keeps the layout decision based on the same usable bounds as the active shell.</summary>
+        /// <param name="safeArea">The normalized insets for the current native viewport.</param>
+        internal void SetResponsiveSafeArea(Thickness safeArea)
         {
-            var mobile = width is > 0 and < 680;
-            if (mobile == IsMobileLayout || _desktopContent is null || DataContext is MainViewModel { IsChartFullscreen: true })
+            if (_platformSafeArea != safeArea)
+            {
+                _platformSafeArea = safeArea;
+                UpdateResponsiveShell(Bounds.Size);
+                ApplyResponsiveSafeArea();
+            }
+        }
+
+        private void ApplyResponsiveSafeArea()
+        {
+            if (_platformSafeArea is not { } safeArea)
+            {
+                return;
+            }
+            if (Content is MobileMusicView mobile && mobile.FindControl<ArcPage>("MobilePage") is { } page)
+            {
+                Padding = default;
+                page.UsePlatformSafeArea = false;
+                page.SafeArea = safeArea;
+            }
+            else
+            {
+                Padding = DataContext is MainViewModel { IsChartFullscreen: true } ? default : safeArea;
+            }
+        }
+
+        /// <summary>Exchanges active presentation trees so hidden account and song controls cannot duplicate user actions.</summary>
+        /// <param name="viewport">The current viewport before system insets.</param>
+        private void UpdateResponsiveShell(Size viewport)
+        {
+            var safeArea = _platformSafeArea.GetValueOrDefault();
+            var width = viewport.Width - safeArea.Left - safeArea.Right;
+            var height = viewport.Height - safeArea.Top - safeArea.Bottom;
+            if (width <= 0 || height <= 0)
             {
                 return;
             }
 
-            if (DataContext is MainViewModel { IsSongDetailsExpanded: true } owner)
+            var mobile = _useViewportAspectRatio ? width <= height : width < 680;
+            if (Content is not null && (mobile == IsMobileLayout || DataContext is MainViewModel { IsChartFullscreen: true }))
             {
-                owner.IsSongDetailsExpanded = false;
-            }
-            if (mobile)
-            {
-                this.FindControl<SharedSongCardFlight>("DesktopSongCardFlight")?.MoveTo(false);
+                if (!IsMobileLayout)
+                {
+                    UpdateDesktopViewportClasses(height);
+                }
+                return;
             }
 
-            SetValue(IsMobileLayoutProperty, mobile);
+            var owner = DataContext as MainViewModel;
+            var transfer = _useViewportAspectRatio && Content is not null && owner is not null;
+            if (Content is not null && owner is not null)
+            {
+                if (owner.IsSeeking)
+                {
+                    owner.CancelSeek();
+                }
+                if (!transfer && owner.IsSongDetailsExpanded)
+                {
+                    owner.IsSongDetailsExpanded = false;
+                }
+            }
+
+            if (owner is not null)
+            {
+                owner.IsChangingResponsiveShell = transfer;
+            }
+            try
+            {
+                MountResponsiveShell(mobile, height, owner?.IsSongDetailsExpanded == true);
+            }
+            finally
+            {
+                if (owner is not null)
+                {
+                    owner.IsChangingResponsiveShell = false;
+                }
+            }
+        }
+
+        private void MountResponsiveShell(bool mobile, double height, bool expanded)
+        {
+            if (mobile)
+            {
+                if (_desktopContent is null)
+                {
+                    InitializePortraitStyles();
+                }
+            }
+            else
+            {
+                if (_desktopContent is null)
+                {
+                    InitializeDesktopShell();
+                }
+                this.FindControl<TabControl>("MainTabs")!.SelectedIndex = SelectedSectionIndex;
+                this.FindControl<SharedSongCardFlight>("DesktopSongCardFlight")!.MoveTo(expanded);
+            }
+
             if (!mobile)
             {
-                this.FindControl<TabControl>("MainTabs")!.SelectedIndex = SelectedSectionIndex;
+                UpdateDesktopViewportClasses(height);
             }
-            Content = mobile ? GetMobileContent() : _desktopContent;
+            var touch = mobile ? GetMobileContent() : null;
+            touch?.RestoreDetailDetent(expanded);
+            SetValue(IsMobileLayoutProperty, mobile);
+            Content = touch ?? _desktopContent!;
+            ApplyResponsiveSafeArea();
             RestartDesktopPageWarmup();
             if (!mobile)
             {
                 NotifyPageViewports();
+            }
+        }
+
+        private void UpdateDesktopViewportClasses(double height)
+        {
+            if (_useViewportAspectRatio && _desktopContent is not null)
+            {
+                SetCompactDesktopChrome(height < 500);
             }
         }
 
@@ -132,6 +267,7 @@ namespace MajMusic.Presentation.Views
             }
 
             var mobile = new MobileMusicView { SelectedSectionIndex = SelectedSectionIndex };
+            mobile.Bind(DataContextProperty, new Binding(nameof(DataContext)) { Source = this });
             mobile.PropertyChanged += (_, change) =>
             {
                 if (change.Property == MobileMusicView.SelectedSectionIndexProperty)

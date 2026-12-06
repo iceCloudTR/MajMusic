@@ -181,7 +181,8 @@ namespace MajMusic.Presentation.Views
             }
             var showComments = owner?.IsSongSocialVisible == true;
             var chart = _drawerPreview || owner?.IsSongChartPreviewSelected == true;
-            var pendingChart = ShowOverview && chart && difficulties is not { Count: > 0 };
+            var pendingChart = difficulties is not { Count: > 0 } &&
+                (chart || owner is { IsSongDetailsExpanded: true, SelectedTrack: not null });
             int? selectedValue = ShowOverview && (_preferOverview || !showComments) ? -1 : showComments ? 0 : null;
             if (chart)
             {
@@ -243,13 +244,16 @@ namespace MajMusic.Presentation.Views
         private async void OnTabSelected(object? sender, SelectionChangedEventArgs args)
         {
             if (_synchronizing || _drawerPreview || !ReferenceEquals(args.Source, this) || SelectedValue is not int slot
-                || slot == PendingChartSlot
                 || _owner is not { IsSongDetailsExpanded: true } owner)
             {
                 return;
             }
             _preferOverview = slot == -1;
-            if (slot > 0)
+            if (slot == PendingChartSlot)
+            {
+                await owner.OpenDefaultMajViewAsync();
+            }
+            else if (slot > 0)
             {
                 await owner.SelectMajViewDifficultyAsync(slot);
             }

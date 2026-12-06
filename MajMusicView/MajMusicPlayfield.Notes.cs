@@ -132,7 +132,7 @@ namespace MajMusicView
             var size = DiscRadius * 2 * distance / JudgmentRadius;
             var angle = Angle(lane) + Math.PI / 2;
             var part = star && variant == SkinVariant.Normal ? SkinPart.SlideGuide : SkinPart.Guide;
-            if (DrawSkinSprite(context, part, variant, default, size, size, angle))
+            if (DrawGuideSprite(context, part, variant, size, angle))
             {
                 return;
             }
@@ -243,6 +243,13 @@ namespace MajMusicView
                 var sharedSprite = track.IsWifi ? null : _skin?.Find(SkinPart.Slide, batch.Variant);
                 var sharedSource = sharedSprite is null ? default : new Rect(sharedSprite.Size);
                 using var fade = context.PushOpacity(batch.Opacity);
+                if (sharedSprite is not null && batch.End - batch.First > 1
+                    && _skin?.FindShineTexture(sharedSprite) is { } texture)
+                {
+                    context.Custom(SpriteShineDrawing.ForRail(texture, sharedSource, track, batch.First, batch.End, batch.Brightness));
+                    continue;
+                }
+
                 for (var arrow = batch.First; arrow < batch.End; arrow++)
                 {
                     var sprite = track.IsWifi ? _skin?.Find(SkinPart.Wifi, batch.Variant, arrow) : sharedSprite;
@@ -364,8 +371,7 @@ namespace MajMusicView
             var start = clockwiseDistance < 4 ? pair.First : pair.Second;
             var length = Math.Min(clockwiseDistance, 8 - clockwiseDistance);
             var diameter = 9.8 * scale;
-            if (DrawSkinSprite(context, SkinPart.EachLine, SkinVariant.Normal, default, diameter, diameter,
-                (start - 1) * LaneAngle, index: length - 1))
+            if (DrawGuideSprite(context, SkinPart.EachLine, SkinVariant.Normal, diameter, (start - 1) * LaneAngle, length - 1))
             {
                 return;
             }

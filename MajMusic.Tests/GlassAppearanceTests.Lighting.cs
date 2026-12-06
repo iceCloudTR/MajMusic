@@ -169,7 +169,10 @@ namespace MajMusic.Tests
                 main.NavigateToSection(4);
                 Advance(600);
                 var settings = Glint(rim);
-                var picker = Visible<TKCode.Arc.Select>(main, phone ? "MobileAppearancePicker" : "AppearancePicker");
+                var pickerName = phone ? "MobileAppearancePicker" : "AppearancePicker";
+                await UntilAsync(window, () => main.GetVisualDescendants().OfType<TKCode.Arc.Select>()
+                    .Any(control => control.Name == pickerName && control.IsEffectivelyVisible), token);
+                var picker = Visible<TKCode.Arc.Select>(main, pickerName);
                 picker.IsOpen = true;
                 Pump(window);
                 var popup = picker.GetVisualDescendants().OfType<ArcPopup>().Single(p => p.IsOpen);

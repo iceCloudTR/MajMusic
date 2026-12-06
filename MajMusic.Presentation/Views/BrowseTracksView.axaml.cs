@@ -40,6 +40,7 @@ namespace MajMusic.Presentation.Views
         private bool _observing;
         private TaskCompletionSource? _transitionCompletion;
         private long _keyboardNavigationVersion;
+        private (HomeBrowseMode Mode, long Navigation, Size Viewport, Vector Offset)? _rotationScroll;
 
         /// <summary>Gets or sets the mobile browser's initial column preference.</summary>
         public bool ForceSingleColumn
@@ -61,6 +62,30 @@ namespace MajMusic.Presentation.Views
         public ListBox GetResidentList(HomeBrowseMode mode) => _lists[(int)mode];
         /// <summary>Gets completion of the latest motion between home modes.</summary>
         public Task<bool> ResidentTransitionUpdate => _strip.TransitionUpdate;
+        /// <summary>Gets whether this browser can prepare offscreen cards and placeholders.</summary>
+        internal bool IsBrowseWarmupAllowed { get; private set; } = true;
+
+        /// <summary>Suspends optional preparation while keeping the current cards and reading position.</summary>
+        /// <param name="allowed">Whether this browser is the exposed home surface.</param>
+        internal void SetBrowseWarmupAllowed(bool allowed)
+        {
+            if (IsBrowseWarmupAllowed == allowed)
+            {
+                return;
+            }
+
+            IsBrowseWarmupAllowed = allowed;
+            if (allowed)
+            {
+                RefreshBrowseViewport();
+                QueuePlaceholderWarmup();
+            }
+            else if (_observing)
+            {
+                CancelPlaceholderWarmup();
+                _browseOwner!.SetBrowseViewportSize(0, 0);
+            }
+        }
 
         /// <summary>Initializes the lists, loading presentation, and keyboard navigation.</summary>
         public BrowseTracksView()
@@ -101,17 +126,29 @@ namespace MajMusic.Presentation.Views
         {
             base.OnAttachedToVisualTree(e);
             ObserveOwner();
+            if (_rotationScroll is not null)
+            {
+                LayoutUpdated += RestoreRotationScroll;
+            }
         }
 
         /// <inheritdoc />
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
+            LayoutUpdated -= RestoreRotationScroll;
+            if (_observing && _browseOwner?.IsChangingResponsiveShell == true && _rotationScroll is null
+                && _pages[(int)_residentMode] is { } page && FindScrollViewer(ActiveList) is { Offset.Y: > 0 } scroller)
+            {
+                _rotationScroll = (_residentMode, page.NavigationVersion, scroller.Viewport, scroller.Offset);
+            }
             StopObservingOwner();
             base.OnDetachedFromVisualTree(e);
         }
 
         private void OnBrowseContextChanged(object? sender, EventArgs e)
         {
+            LayoutUpdated -= RestoreRotationScroll;
+            _rotationScroll = null;
             StopObservingOwner();
             for (var index = 0; index < _lists.Length; index++)
             {
@@ -124,6 +161,28 @@ namespace MajMusic.Presentation.Views
             if (TopLevel.GetTopLevel(this) is not null)
             {
                 ObserveOwner();
+            }
+        }
+
+        private void RestoreRotationScroll(object? sender, EventArgs e)
+        {
+            if (_rotationScroll is not { } saved || saved.Mode != _residentMode
+                || _pages[(int)_residentMode]?.NavigationVersion != saved.Navigation)
+            {
+                LayoutUpdated -= RestoreRotationScroll;
+                _rotationScroll = null;
+                return;
+            }
+
+            // The other shell can change the shared grid's density while this scroller is detached.
+            if (ActiveList.IsEffectivelyVisible && FindScrollViewer(ActiveList) is { Viewport.Height: > 0 } scroller
+                && Math.Abs(scroller.Viewport.Width - saved.Viewport.Width) < 1
+                && Math.Abs(scroller.Viewport.Height - saved.Viewport.Height) < 1
+                && scroller.Extent.Height - scroller.Viewport.Height >= saved.Offset.Y - 1)
+            {
+                LayoutUpdated -= RestoreRotationScroll;
+                _rotationScroll = null;
+                scroller.Offset = saved.Offset;
             }
         }
 
@@ -416,7 +475,10 @@ namespace MajMusic.Presentation.Views
             }
             _browseViewport = presenter.Bounds.Size;
             owner.SetBrowseViewportWidth(_browseViewport.Width);
-            owner.SetBrowseViewportSize(_browseViewport.Width, _browseViewport.Height);
+            if (IsBrowseWarmupAllowed)
+            {
+                owner.SetBrowseViewportSize(_browseViewport.Width, _browseViewport.Height);
+            }
         }
 
         /// <summary>Selects the exact song in the visible native list and reveals its virtual row in the current layout.</summary>

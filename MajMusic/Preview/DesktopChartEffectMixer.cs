@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using MajMusic.Core.Models;
 using MajMusicView;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -57,6 +58,25 @@ namespace MajMusic.Preview
                 }
                 _voices[(int)effect] = new Voice(pcm, (float)Math.Clamp(gain, 0, 1));
                 return true;
+            }
+        }
+
+        /// <summary>Updates active gains without restarting or moving the audio sample positions.</summary>
+        /// <param name="options">The current practice channel levels.</param>
+        /// <param name="gain">The player's master gain.</param>
+        internal void ApplyMix(ChartPracticeOptions options, double gain)
+        {
+            lock (_gate)
+            {
+                for (var index = 0; index < _voices.Length; index++)
+                {
+                    ref var voice = ref _voices[index];
+                    if (!voice.Pcm.IsEmpty)
+                    {
+                        var channel = ChartEffectAudio.ChannelGain((ChartPracticeEffect)index, options);
+                        voice.Gain = (float)Math.Clamp(gain * options.Effects * channel, 0, 1);
+                    }
+                }
             }
         }
 
@@ -158,7 +178,7 @@ namespace MajMusic.Preview
         private struct Voice(ReadOnlyMemory<byte> pcm, float gain)
         {
             internal readonly ReadOnlyMemory<byte> Pcm = pcm;
-            internal readonly float Gain = gain;
+            internal float Gain = gain;
             internal double Position;
         }
     }

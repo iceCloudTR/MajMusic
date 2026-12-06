@@ -19,6 +19,7 @@ namespace MajMusic.Presentation.Views
         private Border? _resizeGrip;
         private double _resizeOriginX;
         private double _resizeOriginWidth;
+        private TaskCompletionSource? _resizeUpdate;
 
         /// <summary>Creates the desktop panes without opening another player or submitting source interactions.</summary>
         public DesktopSongDetailsView()
@@ -32,6 +33,13 @@ namespace MajMusic.Presentation.Views
 
         internal void SetCompactWidth(double width) => DesktopDetailsColumns.SetCompactWidth(width);
 
+        internal (Task Center, Task Side, Task Tools, Task Difficulty, Task Reader) ChartPaneMotion =>
+            (DesktopDiscussionTransition.TransitionUpdate, DesktopComposerTransition.TransitionUpdate,
+                DesktopToolsTransition.TransitionUpdate, ChartPreviewHost.DifficultyUpdate, DesktopChartSourcePane.DifficultyUpdate);
+
+        internal Task ResizeUpdate => _resizeUpdate?.Task ?? Task.CompletedTask;
+        internal int ResizeRevision { get; private set; }
+
         /// <inheritdoc />
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
@@ -42,6 +50,7 @@ namespace MajMusic.Presentation.Views
         /// <inheritdoc />
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
+            _resizePointer?.Capture(null);
             ObserveOwner(null);
             base.OnDetachedFromVisualTree(e);
         }
@@ -145,6 +154,8 @@ namespace MajMusic.Presentation.Views
             }
             grip.Focus();
             _resizeGrip = grip;
+            ResizeRevision++;
+            _resizeUpdate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _resizePointer = e.Pointer;
             _resizeOriginX = e.GetPosition(DesktopDetailsColumns).X;
             _resizeOriginWidth = DesktopDetailsColumns.GetCardWidth(GripColumn(grip));
@@ -181,6 +192,8 @@ namespace MajMusic.Presentation.Views
                 _resizeGrip?.Classes.Remove("dragging");
                 _resizeGrip = null;
                 _resizePointer = null;
+                _resizeUpdate?.TrySetResult();
+                _resizeUpdate = null;
             }
         }
 

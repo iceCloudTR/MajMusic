@@ -22,6 +22,8 @@ namespace MajMusic.Presentation.Views
         private const int MaximumCards = 16;
         /// <summary>Retains only this row's reusable controls, including hidden spare columns.</summary>
         private readonly List<SongCard> _cards = new();
+        /// <summary>Counts the controls still displaying data from their current row.</summary>
+        private int _boundCardCount;
         /// <summary>Retains only the latest lightweight source slot, independently of its changing lazy catalog slice.</summary>
         private SongCardRow? _row;
         /// <summary>Records whether the current attached slot can notify this view.</summary>
@@ -30,6 +32,7 @@ namespace MajMusic.Presentation.Views
         private bool _synchronizingColumns;
         /// <summary>Prevents detached virtualized rows from starting media reads.</summary>
         private bool _attached;
+        private bool _rebinding;
 
         /// <summary>Keeps a null recycled row finite and prevents hidden spare controls from adding another grid row.</summary>
         static SongCardRowView()
@@ -56,6 +59,14 @@ namespace MajMusic.Presentation.Views
         {
             get => GetValue(IsBrowsingActiveProperty);
             set => SetValue(IsBrowsingActiveProperty, value);
+        }
+
+        internal void BeginRebind() => _rebinding = true;
+
+        internal void EndRebind()
+        {
+            _rebinding = false;
+            BindCurrentRow();
         }
 
         /// <inheritdoc />
@@ -181,6 +192,11 @@ namespace MajMusic.Presentation.Views
         /// <summary>Materializes only this row's bounded visible prefix and clears every spare control before reuse.</summary>
         private void BindCurrentRow()
         {
+            if (_rebinding)
+            {
+                return;
+            }
+
             var row = _row;
             var count = !_attached || !IsBrowsingActive || row is null ? 0 : Math.Min(row.Tracks.Count, Math.Clamp(Columns, 1, MaximumCards));
             while (_cards.Count < count)
@@ -197,29 +213,27 @@ namespace MajMusic.Presentation.Views
                 Children.Add(card);
             }
 
-            for (var index = 0; index < _cards.Count; index++)
+            for (var index = 0; index < count; index++)
             {
                 var card = _cards[index];
-                if (index >= count)
-                {
-                    card.IsBrowsingActive = false;
-                    card.IsVisible = false;
-                    card.DataContext = null;
-                    continue;
-                }
-
                 var next = row!.Tracks[index];
                 if (!ReferenceEquals(card.DataContext, next))
                 {
-                    // Stop the old resource owner and quick-play gesture before a new song can inherit this control.
-                    card.IsBrowsingActive = false;
-                    card.IsVisible = false;
                     card.DataContext = next;
                 }
                 card.CardLayout = CardLayout;
                 card.IsVisible = true;
                 card.IsBrowsingActive = _attached && IsBrowsingActive;
             }
+            for (var index = count; index < _boundCardCount; index++)
+            {
+                var card = _cards[index];
+                card.IsBrowsingActive = false;
+                card.IsVisible = false;
+                card.DataContext = null;
+            }
+
+            _boundCardCount = count;
             InvalidateMeasure();
         }
 

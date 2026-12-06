@@ -32,6 +32,7 @@ namespace MajMusicView
         private readonly record struct Key(SkinPart Part, SkinVariant Variant, int Index);
         private static readonly (Key Key, string File)[] Files = CreateFileMap();
         private readonly Dictionary<Key, Bitmap> _textures = new();
+        private readonly Dictionary<Key, GuideSpriteTexture> _guides = new();
         private readonly Dictionary<Bitmap, SpriteShineTexture> _shineTextures = new();
         private ChartSkinPreset Preset { get; init; }
 
@@ -84,7 +85,7 @@ namespace MajMusicView
                         throw new InvalidDataException($"无法读取皮肤图片 {file}。", exception);
                     }
                 }
-                if (skin._textures.Count == 0)
+                if (skin._textures.Count == 0 && skin._guides.Count == 0)
                 {
                     return null;
                 }
@@ -99,6 +100,12 @@ namespace MajMusicView
 
         private void LoadTexture(Key key, Stream source, bool useReferencePalette)
         {
+            if (useReferencePalette && key.Part is SkinPart.Guide or SkinPart.SlideGuide or SkinPart.EachLine)
+            {
+                _guides.Add(key, GuideSpriteTexture.Load(source));
+                return;
+            }
+
             if (useReferencePalette && key.Part == SkinPart.Wifi && key.Variant == SkinVariant.Mine)
             {
                 // The mine atlas uses a flat dark gray while keeping the selected skin's alpha shape.
@@ -114,7 +121,7 @@ namespace MajMusicView
                 return;
             }
 
-            if (!CanShine(key))
+            if (!NeedsSpriteTexture(key))
             {
                 _textures.Add(key, new Bitmap(source));
                 return;
@@ -127,15 +134,22 @@ namespace MajMusicView
             _textures.Add(key, bitmap);
             if (SKImage.FromEncodedData(encoded.GetBuffer().AsSpan(0, checked((int)encoded.Length))) is { } image)
             {
+                if (useReferencePalette && image.ToRasterImage(ensurePixelData: true) is { } raster && !ReferenceEquals(raster, image))
+                {
+                    // Loaded on the skin worker. Keep PNG decoding off the render thread when a variant first appears.
+                    image.Dispose();
+                    image = raster;
+                }
                 _shineTextures.Add(bitmap, new SpriteShineTexture(bitmap, image));
             }
         }
 
-        private static bool CanShine(Key key) =>
+        private static bool NeedsSpriteTexture(Key key) =>
             (key.Part == SkinPart.Hold && key.Variant != SkinVariant.Mine)
+            || key.Part == SkinPart.Slide
             || (key.Part == SkinPart.Wifi && key.Variant == SkinVariant.Mine)
             || ((key.Variant is SkinVariant.Break or SkinVariant.BreakMine)
-                && key.Part is SkinPart.Tap or SkinPart.Star or SkinPart.DoubleStar or SkinPart.Slide or SkinPart.Wifi);
+                && key.Part is SkinPart.Tap or SkinPart.Star or SkinPart.DoubleStar or SkinPart.Wifi);
 
         /// <summary>Calculates ring sprite bounds from the skin pixels and the note's current scale.</summary>
         /// <param name="part">The ring note family used to calibrate paired layers.</param>
@@ -152,6 +166,9 @@ namespace MajMusicView
         }
 
         internal SpriteShineTexture? FindShineTexture(Bitmap sprite) => _shineTextures.GetValueOrDefault(sprite);
+
+        internal GuideSpriteTexture? FindGuide(SkinPart part, SkinVariant variant, int index = 0) =>
+            _guides.GetValueOrDefault(new Key(part, variant, index)) ?? _guides.GetValueOrDefault(new Key(part, SkinVariant.Normal, index));
 
         internal Bitmap? FindEx(SkinPart part, ExTint tint) => Find(part, SkinVariant.Ex, (int)tint);
 
@@ -216,6 +233,11 @@ namespace MajMusicView
         /// <inheritdoc />
         public void Dispose()
         {
+            foreach (var guide in _guides.Values)
+            {
+                guide.Dispose();
+            }
+            _guides.Clear();
             foreach (var bitmap in _textures.Values)
             {
                 if (_shineTextures.TryGetValue(bitmap, out var texture))

@@ -1,9 +1,11 @@
 #nullable enable
 
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
 using MajMusic.Presentation.Theme;
@@ -20,7 +22,7 @@ namespace MajMusic.Tests
         internal static async Task RunMobileChartDrawerAsync()
         {
             await using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessFullMotionTestApplication));
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await ui.Dispatch<bool>(async () =>
             {
                 await CheckOtherSongDrawerAsync(false, timeout.Token);
@@ -80,7 +82,7 @@ namespace MajMusic.Tests
                 Layout(window);
                 var sheet = mobile.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!;
                 var glass = mobile.FindControl<PlaybackGlass>("MobileMiniPlayer")!;
-                var slot = Find(mobile, "MobilePlayerSlot");
+                var playerSlot = (DrawerPlayerSlot)Find(mobile, "MobilePlayerSlot");
                 var surface = Find(sheet, "PART_Surface");
                 var grabber = Find(mobile, "MobilePlayerGrabber");
                 var caption = (TextBlock)Find(glass, "TransportCaptionTitle");
@@ -102,7 +104,11 @@ namespace MajMusic.Tests
                         TestAssert.True(Math.Abs(slider.Value - (shown == audio ? 3 : 0)) < .25,
                             $"The held drawer must show the destination song's cursor before release: {shown.Title}, {slider.Value:F2}s.");
                     }
-                    TestAssert.True(surface.Opacity == 1 && BoundsIn(glass, window) == BoundsIn(slot, window),
+                    var reservation = BoundsIn(playerSlot, window);
+                    var player = BoundsIn(glass, window);
+                    var pixel = 1 / window.RenderScaling;
+                    TestAssert.True(surface.Opacity == 1 && Math.Abs(player.Top - reservation.Top + playerSlot.UnreservedReveal) <= pixel
+                        && Math.Abs(player.Bottom - reservation.Bottom) <= pixel && player.Width == reservation.Width,
                         "The inspected chart and the audio transport must keep separate card surfaces throughout their handoff.");
                     var edge = BoundsIn(surface, window);
                     var mark = BoundsIn(grabber, window);
@@ -121,11 +127,16 @@ namespace MajMusic.Tests
                         Layout(window);
                     }
                 }
-                NativeChartSurface? visibleOnDrag = null;
+                var details = mobile.FindControl<SongDetailsView>("MobileSongDetails")!;
+                var previewSlot = details.FindControl<ChartPreviewSlot>("ChartPreviewHost")!;
+                TestAssert.True(previewSlot.Child is TextBlock, "A compact drawer must provision a lightweight placeholder only.");
                 async Task DragAsync(bool towardFull, bool reverse)
                 {
                     var start = BoundsIn(handle, window).Center;
                     var direction = towardFull ? -1 : 1;
+                    var openCount = workspace.Media.OpenCount;
+                    var requestCount = workspace.PreviewRequests;
+                    var preparationCount = workspace.PreviewPreparations;
                     using var finger = window.TouchBegin(start, RawInputModifiers.None);
                     void Move(double amount)
                     {
@@ -137,34 +148,35 @@ namespace MajMusic.Tests
                         (towardFull ? pending || playback.Snapshot.State == PlaybackState.Paused : !workspace.Media.Playing));
                     if (towardFull)
                     {
-                        var slot = (Decorator)Find(sheet, "PreviewSurface");
-                        await WaitForAsync(() => slot.Child is NativeChartSurface { Session.Chart.Notes.Count: 2 });
-                        visibleOnDrag = (NativeChartSurface)slot.Child!;
-                        await WaitForAsync(() => workspace.Media.Options?.Skin == ChartSkinPreset.Dx);
-                        TestAssert.True(ReferenceEquals(visibleOnDrag.Session, owner.DrawerPreviewSession)
-                            && owner.DrawerPreviewPosition == 0 && workspace.Media.PlayCount == 0,
-                            "The first upward movement reveals the real highest-difficulty chart at B's own cursor without playing it.");
+                        TestAssert.True(FindPreviewSurface(previewSlot)?.Child is null && owner.DrawerPreviewSession is null
+                            && workspace.PreviewRequests == requestCount && workspace.PreviewPreparations == preparationCount
+                            && workspace.Media.OpenCount == openCount,
+                            "The first upward movement reveals a placeholder without scheduling the chart or opening audio.");
                     }
                     Move(travel * (towardFull ? .6 : .13));
                     var firstOpacity = timing.Opacity;
                     var firstHeight = timing.Bounds.Height;
+                    var workspaceView = Find(sheet, "ChartWorkspace");
+                    var firstChartHeight = workspaceView.Bounds.Height;
+                    var firstFooterReservation = playerSlot.Bounds.Height;
+                    var firstSheetHeight = sheet.Bounds.Height;
+                    var firstBodyHeight = Find(sheet, "PART_Body").Bounds.Height;
                     Move(travel * (towardFull ? .75 : .25));
-                    if (towardFull)
-                    {
-                        while (line.Document is null && line.IsEffectivelyVisible)
-                        {
-                            await Task.Delay(5, token);
-                            Layout(window);
-                        }
-                    }
                     TestAssert.True(sheet.ExpansionProgress is > .5 and < 1 && timing.Opacity is > 0 and < 1
-                        && timing.Bounds.Height > 0 && line.IsEffectivelyVisible && line.Document?.Text == cached.Text
-                        && ((SongPreviewTabs)Find(sheet, "SongPreviewSegments")).SelectedValue is 5
+                        && timing.Bounds.Height > 0 && line.IsEffectivelyVisible
+                        && (line.Document is null ? towardFull : line.Document.Text == cached.Text)
+                        && ((SongPreviewTabs)Find(sheet, "SongPreviewSegments")).SelectedValue is int selectedSlot && selectedSlot > 0
                         && (towardFull ? timing.Opacity > firstOpacity && timing.Bounds.Height > firstHeight
                             : timing.Opacity < firstOpacity && timing.Bounds.Height < firstHeight)
-                        && ((Decorator)Find(sheet, "PreviewSurface")).Child is NativeChartSurface
-                        && Find(sheet, "ChartWorkspace").IsEffectivelyVisible,
+                        && (towardFull ? FindPreviewSurface(previewSlot)?.Child is null
+                            : FindPreviewSurface(previewSlot)?.Child is NativeChartSurface)
+                        && workspaceView.IsEffectivelyVisible,
                         $"The chart and its one-line timing must follow the held drawer in either direction: progress {sheet.ExpansionProgress:F2}, timing {timing.Opacity:F2}/{timing.Bounds.Height}, visible {line.IsEffectivelyVisible}.");
+                    TestAssert.True(Math.Abs(firstChartHeight - workspaceView.Bounds.Height) <= 1 / window.RenderScaling,
+                        $"The chart must keep its layout size while its viewport moves: {firstChartHeight:F1} to {workspaceView.Bounds.Height:F1}.");
+                    TestAssert.True(playerSlot.UnreservedReveal > 0 && playerSlot.Bounds.Height == firstFooterReservation
+                        && sheet.Bounds.Height == firstSheetHeight && Find(sheet, "PART_Body").Bounds.Height == firstBodyHeight,
+                        $"Revealing rows must not resize the footer or body during a drag: reveal {playerSlot.UnreservedReveal}, footer {firstFooterReservation}->{playerSlot.Bounds.Height}, sheet {firstSheetHeight}->{sheet.Bounds.Height}, body {firstBodyHeight}->{Find(sheet, "PART_Body").Bounds.Height}.");
                     CheckOwner(towardFull ? audio : chart, chart);
                     if (towardFull && !pending)
                     {
@@ -178,6 +190,14 @@ namespace MajMusic.Tests
                         TestAssert.True(sheet.ExpansionProgress > 0 &&
                             Math.Abs(BoundsIn(handle, window).Center.Y - start.Y - nearCompact) <= 1,
                             "The last part of a full-to-compact pull must continue following the finger as the footer shrinks.");
+                    }
+                    if (towardFull && !reverse)
+                    {
+                        Move(travel * 1.1);
+                        TestAssert.True(sheet.ExpansionProgress == 1 && sheet.IsDragging
+                            && playerSlot.Bounds.Height == firstFooterReservation && sheet.Bounds.Height == firstSheetHeight
+                            && Math.Abs(firstChartHeight - workspaceView.Bounds.Height) <= 1 / window.RenderScaling,
+                            "Holding the drawer at the top must keep the reserved geometry stable until release.");
                     }
                     var distance = reverse ? 0 : (towardFull ? travel * .8 : travel);
                     Move(distance);
@@ -203,9 +223,10 @@ namespace MajMusic.Tests
                     }
                 }
                 CheckOwner(audio, audio);
-                // Keep the host blocked past the first input frame to catch transient cover-only playfields.
+                // A held gesture must remain cheap even after lasting longer than the eventual load delay.
                 var beforeLoad = workspace.PreviewRequests;
-                var cancellations = workspace.CancelledRequests;
+                var beforePrepare = workspace.PreviewPreparations;
+                var beforeCachedRead = workspace.CachedSourceReads;
                 var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 workspace.AssetsReady = gate.Task;
                 var origin = BoundsIn(handle, window).Center;
@@ -213,17 +234,18 @@ namespace MajMusic.Tests
                 {
                     window.TouchMove(contact, origin - new Vector(0, 12), RawInputModifiers.None);
                     Layout(window);
-                    await WaitForAsync(() => workspace.PreviewRequests > beforeLoad
-                        && (pending || playback.Snapshot.State == PlaybackState.Paused));
+                    await WaitForAsync(() => pending || playback.Snapshot.State == PlaybackState.Paused);
+                    await Task.Delay(550, token);
                     TestAssert.True(sheet.ExpansionProgress is > 0 and < .1
-                        && ((Decorator)Find(sheet, "PreviewSurface")).Child is null
+                        && FindPreviewSurface(previewSlot)?.Child is null
+                        && workspace.PreviewRequests == beforeLoad && workspace.PreviewPreparations == beforePrepare
+                        && workspace.CachedSourceReads == beforeCachedRead
                         && owner.TransportTrack?.Id == audio.Id && (pending || playback.Snapshot.State == PlaybackState.Paused),
-                        "A short upward drag must start the actual preview and leave the chart area clear until it is ready.");
+                        "A short held drag must show only the placeholder and leave the original playback paused.");
                     window.TouchMove(contact, origin, RawInputModifiers.None);
                     window.TouchEnd(contact, origin, RawInputModifiers.None);
                 }
                 await sheet.SheetUpdate.WaitAsync(token);
-                await WaitForAsync(() => workspace.CancelledRequests > cancellations);
                 if (!pending)
                 {
                     await WaitForAsync(() => playback.Snapshot.State == PlaybackState.Playing);
@@ -232,17 +254,18 @@ namespace MajMusic.Tests
                 await DragAsync(true, true);
                 CheckOwner(audio, audio);
                 TestAssert.True(!sheet.IsExpanded && owner.DrawerPreviewSession is null
+                    && workspace.PreviewRequests == beforeLoad
                     && (pending || playback.Snapshot.State == PlaybackState.Playing),
-                    "Returning the finger to compact must leave the music transport untouched.");
+                    "Returning the finger to compact must discard the pending preview and retain the music transport.");
                 beforeLoad = workspace.PreviewRequests;
                 await DragAsync(true, false);
-                await WaitForAsync(() => owner.CanSeek && owner.NativeChartPreview?.Chart is not null);
+                TestAssert.Equal(beforeLoad, workspace.PreviewRequests, "The committed drawer still shows its placeholder during the load delay.");
+                await WaitForAsync(() => owner.CanSeek && owner.NativeChartPreview?.Chart is not null && line.Document is not null);
                 CheckOwner(chart, chart);
                 TestAssert.True(sheet.IsExpanded && owner.SelectedMajViewDifficulty == 5
-                    && ReferenceEquals(((Decorator)Find(sheet, "PreviewSurface")).Child, visibleOnDrag)
-                    && ReferenceEquals(visibleOnDrag?.Session, owner.NativeChartPreview)
-                    && workspace.PreviewRequests == beforeLoad + 1 && line.Document is not null,
-                    "Committing must retain the visible native chart and its source without a second asset request.");
+                    && ((Decorator)Find(sheet, "PreviewSurface")).Child is NativeChartSurface loaded
+                    && ReferenceEquals(loaded.Session, owner.NativeChartPreview) && workspace.PreviewRequests == beforeLoad + 1,
+                    "The expanded drawer must replace the placeholder with one preview and keep its transport.");
                 var toggle = Find(mobile, "MobilePlayPauseButton");
                 Tap(window, toggle);
                 while (!workspace.Media.Playing)
@@ -262,12 +285,12 @@ namespace MajMusic.Tests
                 TestAssert.True(playback.Snapshot.Track?.Id == audio.Id && playback.Snapshot.State != before
                     && Math.Abs(playback.Snapshot.Position.TotalSeconds - 3) < .25,
                     "The returned play/pause control must operate the original song at its retained position.");
-                // Inspecting A itself stages the sound clock A is already using, not the other chart's start.
+                // Inspecting A itself uses its existing sound clock when the preview finally opens.
                 owner.SelectedTrack = audio;
                 Layout(window);
                 if (pending)
                 {
-                    // A fast pull from the closed player can commit before its network request finishes.
+                    // A fast pull from the closed player animates before it begins its network request.
                     sheet.IsOpen = false;
                     await sheet.SheetUpdate.WaitAsync(token);
                     Layout(window);
@@ -279,45 +302,44 @@ namespace MajMusic.Tests
                     {
                         window.TouchMove(contact, origin - new Vector(0, 10), RawInputModifiers.None);
                         Layout(window);
-                        await WaitForAsync(() => workspace.PreviewRequests > beforeLoad);
-                        TestAssert.True(!owner.IsSongDetailsExpanded && playback.Snapshot.State == PlaybackState.Paused,
-                            "The mini-player grip must begin loading and pause the original song during the pull.");
+                        await WaitForAsync(() => playback.Snapshot.State == PlaybackState.Paused);
+                        TestAssert.True(!owner.IsSongDetailsExpanded && workspace.PreviewRequests == beforeLoad,
+                            "The mini-player grip must pause the original song during the pull without loading its chart.");
                         var destination = new Point(origin.X, window.ClientSize.Height * .4);
                         window.TouchMove(contact, destination, RawInputModifiers.None);
                         window.TouchEnd(contact, destination, RawInputModifiers.None);
                     }
                     await sheet.SheetUpdate.WaitAsync(token);
+                    TestAssert.Equal(beforeLoad, workspace.PreviewRequests, "A direct pull also waits after settling.");
                     release.SetResult();
                     await WaitForAsync(() => owner.CanSeek && owner.NativeChartPreview?.Chart is not null);
                     TestAssert.True(sheet.IsExpanded && workspace.PreviewRequests == beforeLoad + 1
                         && Math.Abs(owner.PositionSeconds - 3) < .25,
-                        "Finishing a direct pull must adopt the ongoing load at A's live cursor.");
+                        "Finishing a direct pull must load once at A's retained cursor.");
                     return;
                 }
                 beforeLoad = workspace.PreviewRequests;
                 origin = BoundsIn(handle, window).Center;
-                NativeChartSurface sameSong;
                 using (var contact = window.TouchBegin(origin, RawInputModifiers.None))
                 {
                     var playCount = workspace.Media.PlayCount;
+                    var openCount = workspace.Media.OpenCount;
                     var towardTop = new Vector(0, sheet.PanelOffset * .8);
                     window.TouchMove(contact, origin - new Vector(0, 12), RawInputModifiers.None);
                     Layout(window);
-                    var preview = (Decorator)Find(sheet, "PreviewSurface");
-                    await WaitForAsync(() => preview.Child is NativeChartSurface { Session.Chart: not null }
-                        && Math.Abs(workspace.Media.Position - 3) < .25);
-                    sameSong = (NativeChartSurface)preview.Child!;
-                    TestAssert.True(Math.Abs(owner.DrawerPreviewPosition - 3) < .25
+                    await WaitForAsync(() => playback.Snapshot.State == PlaybackState.Paused);
+                    TestAssert.True(FindPreviewSurface(previewSlot)?.Child is null && workspace.PreviewRequests == beforeLoad
+                        && workspace.Media.OpenCount == openCount
                         && workspace.Media.PlayCount == playCount && playback.Snapshot.State == PlaybackState.Paused,
-                        "Staging this song must seek its paused chart to the same clock as the paused music.");
+                        "The same-song pull must pause music and postpone its chart and decoder.");
                     window.TouchMove(contact, origin - towardTop, RawInputModifiers.None);
                     window.TouchEnd(contact, origin - towardTop, RawInputModifiers.None);
                 }
                 await sheet.SheetUpdate.WaitAsync(token);
-                await WaitForAsync(() => owner.CanSeek && owner.IsSongChartPreviewSelected);
-                TestAssert.True(ReferenceEquals(((Decorator)Find(sheet, "PreviewSurface")).Child, sameSong)
+                await WaitForAsync(() => owner.CanSeek && owner.IsSongChartPreviewSelected && Math.Abs(workspace.Media.Position - 3) < .25);
+                TestAssert.True(((Decorator)Find(sheet, "PreviewSurface")).Child is NativeChartSurface sameSong
                     && ReferenceEquals(owner.NativeChartPreview, sameSong.Session) && workspace.PreviewRequests == beforeLoad + 1,
-                    "Expanding the current song keeps the preloaded native surface and session.");
+                    "Expanding the current song loads one preview at the original cursor.");
             }
             finally
             {
@@ -334,30 +356,55 @@ namespace MajMusic.Tests
             await using var owner = new MainViewModel(workspace, playback);
             await owner.InitializeAsync().WaitAsync(token);
             owner.SelectedTrack = workspace.Library[0];
-            var mobile = new MobileMusicView { DataContext = owner };
-            var window = new Window { Width = 390, Height = 844, Content = mobile };
+            var main = new MainView(useViewportAspectRatio: true) { DataContext = owner };
+            var window = new Window { Width = 390, Height = 844, Content = main };
             ArcMotion.SetLevel(window, ArcMotionLevel.Off);
             try
             {
                 window.Show();
+                Layout(window);
+                var mobile = main.GetVisualDescendants().OfType<MobileMusicView>().Single();
                 mobile.OpenTrackDetails();
                 Layout(window);
                 var sheet = mobile.FindControl<InterruptibleSongSheet>("MobileTrackSheet")!;
+                var previewSlot = mobile.FindControl<SongDetailsView>("MobileSongDetails")!.FindControl<ChartPreviewSlot>("ChartPreviewHost")!;
                 var handle = Find(sheet, "PART_Handle");
                 var compact = BoundsIn(handle, window).Center;
                 var travel = sheet.PanelOffset;
-                var upper = compact - new Vector(0, travel);
+                var upper = compact - new Vector(0, travel * .8);
+                var clock = new ManualFrameClock();
+                using var frames = clock.Install();
+                ArcMotion.SetLevel(window, ArcMotionLevel.Full);
+                void Advance(int milliseconds)
+                {
+                    clock.Advance(TimeSpan.FromMilliseconds(milliseconds), TimeSpan.FromMilliseconds(5));
+                    Layout(window);
+                }
                 using (var finger = window.TouchBegin(compact, RawInputModifiers.None))
                 {
                     window.TouchMove(finger, upper, RawInputModifiers.None);
-                    Layout(window);
-                    await WaitAsync(() => owner.DrawerPreviewSession?.Chart is not null);
+                    Advance(16);
+                    await Task.Delay(550, token);
                     TestAssert.True(sheet.IsDragging && !sheet.IsFullyExpanded && workspace.EagerVideoRequests == 0
-                        && workspace.VideoRequests == 0 && workspace.Media.VideoStarts == 0,
-                        "Pulling all the way up without releasing must stage only the score and soundtrack.");
+                        && workspace.PreviewRequests == 0 && workspace.PreviewPreparations == 0
+                        && previewSlot.Child is TextBlock { IsEffectivelyVisible: true }
+                        && workspace.VideoRequests == 0 && workspace.Media.VideoStarts == 0 && workspace.Media.OpenCount == 0,
+                        "Holding the drawer just short of fully expanded must leave the score, PV and audio unopened.");
                     window.TouchEnd(finger, upper, RawInputModifiers.None);
                 }
+                Advance(50);
+                await Task.Delay(550, token);
+                TestAssert.True(!sheet.IsFullyExpanded && previewSlot.Child is TextBlock { IsEffectivelyVisible: true }
+                    && workspace.PreviewRequests == 0 && workspace.PreviewPreparations == 0,
+                    "A released drawer still waits while its expansion animation is in progress.");
+                Advance(300);
                 await sheet.SheetUpdate.WaitAsync(token);
+                var settledAt = Stopwatch.GetTimestamp();
+                TestAssert.True(workspace.PreviewRequests == 0 && workspace.PreviewPreparations == 0,
+                    "The fully expanded drawer must display its placeholder before opening the chart.");
+                await WaitAsync(() => workspace.PreviewRequests > 0 || workspace.PreviewPreparations > 0);
+                TestAssert.True(Stopwatch.GetElapsedTime(settledAt) >= TimeSpan.FromMilliseconds(450),
+                    "Preview preparation must wait approximately 500 ms after the sheet settles.");
                 await WaitAsync(() => workspace.Media.VideoStarts == 1 && workspace.Media.VideoActive && owner.NativeChartPreview is not null);
                 TestAssert.True(sheet.IsFullyExpanded && workspace.VideoRequests == 1 && workspace.EagerVideoRequests == 0,
                     "The settled expanded drawer may load one PV without reopening the preview soundtrack.");
@@ -367,7 +414,7 @@ namespace MajMusic.Tests
                 {
                     var half = full + new Vector(0, travel / 3);
                     window.TouchMove(finger, half, RawInputModifiers.None);
-                    Layout(window);
+                    Advance(16);
                     await WaitAsync(() => !workspace.Media.VideoActive);
                     TestAssert.True(sheet.IsDragging && !sheet.IsFullyExpanded && workspace.VideoRequests == 1,
                         "Dragging down must freeze video production without starting another load.");
@@ -375,6 +422,7 @@ namespace MajMusic.Tests
                     window.TouchMove(finger, lower, RawInputModifiers.None);
                     window.TouchEnd(finger, lower, RawInputModifiers.None);
                 }
+                Advance(300);
                 await sheet.SheetUpdate.WaitAsync(token);
                 Layout(window);
                 var caption = (TextBlock)Find(mobile, "TransportCaptionTitle");
@@ -397,5 +445,8 @@ namespace MajMusic.Tests
                 }
             }
         }
+
+        private static Decorator? FindPreviewSurface(ChartPreviewSlot slot) =>
+            (slot.Child as ChartPreviewPane)?.FindControl<Decorator>("PreviewSurface");
     }
 }

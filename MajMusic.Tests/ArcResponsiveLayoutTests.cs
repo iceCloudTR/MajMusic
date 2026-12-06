@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -69,7 +70,8 @@ namespace MajMusic.Tests
                     }
 
                     await ValidateShellOwnershipAsync(window, view, model, workspace, transport, timeout.Token);
-                    await ValidateMobilePageReuseAsync(window, model);
+                    await ValidateViewportAspectRatioAsync(window, model, timeout.Token);
+                    await ValidateMobilePageReuseAsync(window, model, timeout.Token);
                     TestAssert.True(!workspace.IsOnline && transport.Requests == 0, "Rendering and touch controls must retain offline permission without remote calls.");
                 }
                 finally
@@ -201,6 +203,10 @@ namespace MajMusic.Tests
             await WaitAsync(() => !model.IsBusy && model.Playlists.Single(list => list.Id == "phone-practice").TrackIds.Contains(selectedId), token);
             Tap(window, like);
             await WaitAsync(() => !model.IsBusy && model.IsSelectedFavorite != likedBefore, token);
+            Layout(window);
+            var notice = Find<TextBlock>(navbar, "MobileHeaderStatus");
+            TestAssert.True(notice.IsEffectivelyVisible && notice.Text == "我喜欢已更新",
+                "The touch header must display the operation notice after a favorite changes.");
             Tap(window, play);
             await model.TransportUpdate.WaitAsync(token);
             await WaitAsync(() => model.IsPlaying, token);
@@ -388,50 +394,238 @@ namespace MajMusic.Tests
             TestAssert.Equal(0, transport.Requests, "Repeated shell transitions must not authenticate or synchronize implicitly.");
         }
 
-        /// <summary>Exercises all five pages in the mobile-only entry point, including revisits and workspace retirement.</summary>
-        private static async Task ValidateMobilePageReuseAsync(Window window, MainViewModel model)
+        /// <summary>Checks the phone and tablet layout policy with real shells and a single music workspace.</summary>
+        private static async Task ValidateViewportAspectRatioAsync(Window window, MainViewModel model, CancellationToken token)
+        {
+            model.ShowLibraryModeCommand.Execute(null);
+            await model.HomeUpdate.WaitAsync(token);
+            var selectedSong = model.CardTracks[0].Track;
+            model.SelectedTrack = selectedSong;
+            var shell = new MainView(useViewportAspectRatio: true) { DataContext = model };
+            window.Width = 640;
+            window.Height = 320;
+            window.Content = shell;
+            Layout(window);
+            TestAssert.True(!shell.IsMobileLayout && Find<Border>(shell, "LibraryListPanel").Bounds.Height >= 100,
+                "A short phone in landscape must keep the desktop library and reserve usable scrolling space.");
+            var brand = Find<Control>(shell, "DesktopBrand");
+            var navigation = Find<Control>(shell, "DesktopTopNavigation");
+            TestAssert.True(navigation.Bounds.Left >= brand.Bounds.Right && navigation.Bounds.Height > 0
+                && navigation.Bounds.Right <= Find<Grid>(shell, "DesktopHeader").Bounds.Width + 1,
+                "Landscape navigation must stay between the wordmark and the right edge of its header.");
+            var player = Find<Control>(shell, "PlaybackBar");
+            var pageBounds = Find<TabControl>(shell, "MainTabs").Bounds;
+            TestAssert.True(player.Bounds.Height <= 80 && (model.HasPlaybackHint || player.Bounds.Top - pageBounds.Bottom <= 8),
+                "A short landscape phone must keep empty status space out of the desktop playback area.");
+            foreach (var name in new[] { "PlaybackBar", "TransportButton", "PlaybackTimeline" })
+            {
+                var control = Find<Control>(shell, name);
+                var origin = control.TranslatePoint(default, window)!.Value;
+                TestAssert.True(control.IsEffectivelyVisible && control.Bounds.Width > 0 && control.Bounds.Height > 0
+                    && origin.X >= -1 && origin.Y >= -1 && origin.X + control.Bounds.Width <= window.ClientSize.Width + 1
+                    && origin.Y + control.Bounds.Height <= window.ClientSize.Height + 1,
+                    $"The desktop {name} must stay visible inside a 640×320 landscape viewport.");
+            }
+
+            shell.NavigateToSection(2);
+            Layout(window);
+            TestAssert.True(Find<ListBox>(shell, "DirectoryList").Bounds.Height > 25,
+                "The desktop directory editor must leave useful room for the list on a short phone.");
+            var back = new RoutedEventArgs(TopLevel.BackRequestedEvent);
+            window.RaiseEvent(back);
+            Layout(window);
+            TestAssert.True(back.Handled && shell.SelectedSectionIndex == 0,
+                "Back in the mobile host's landscape shell must return to Home from the directory page.");
+
+            const int section = 3;
+            shell.NavigateToSection(section);
+
+            Control? desktop = null;
+            Control? mobile = null;
+            foreach (var (width, height, touch) in new[]
+            {
+                (640, 360, false), (360, 640, true),
+                (850, 380, false), (380, 850, true),
+                (1200, 900, false), (920, 1160, true),
+                (920, 860, false), (920, 920, true),
+                (640, 360, false)
+            })
+            {
+                window.Width = width;
+                window.Height = height;
+                Layout(window);
+                var dimensions = $"{width}×{height}";
+                TestAssert.Equal(touch, shell.IsMobileLayout, $"The {dimensions} viewport must select its shell by aspect ratio.");
+                TestAssert.Equal(section, shell.SelectedSectionIndex, $"Rotation to {dimensions} must keep the current section.");
+                TestAssert.True(ReferenceEquals(model, shell.DataContext) && model.SelectedTrack?.Id == selectedSong.Id,
+                    $"Rotation to {dimensions} must keep the workspace and selected song.");
+                if (touch)
+                {
+                    var attached = shell.GetVisualDescendants().OfType<MobileMusicView>().Single();
+                    mobile ??= attached;
+                    TestAssert.True(ReferenceEquals(mobile, attached) && ReferenceEquals(model, attached.DataContext)
+                        && attached.SelectedSectionIndex == section && attached.IsEffectivelyVisible,
+                        $"The {dimensions} touch shell must restore its active section on the shared workspace.");
+                }
+                else
+                {
+                    var tabs = Find<TabControl>(shell, "MainTabs");
+                    desktop ??= tabs;
+                    TestAssert.True(ReferenceEquals(desktop, tabs) && ReferenceEquals(model, tabs.DataContext)
+                        && tabs.SelectedIndex == section && tabs.IsEffectivelyVisible,
+                        $"The {dimensions} desktop shell must restore its active section on the shared workspace.");
+                }
+            }
+
+            window.Width = 710;
+            window.Height = 700;
+            var sideInsets = new Thickness(28, 0, 12, 0);
+            shell.SetResponsiveSafeArea(sideInsets);
+            Layout(window);
+            var page = Find<ArcPage>(shell, "MobilePage");
+            TestAssert.True(shell.IsMobileLayout && shell.Padding == default && page.SafeArea == sideInsets,
+                "When side insets make the usable viewport portrait, only the mobile page owns the insets.");
+
+            var topAndBottomInsets = new Thickness(4, 10, 4, 10);
+            shell.SetResponsiveSafeArea(topAndBottomInsets);
+            Layout(window);
+            TestAssert.True(!shell.IsMobileLayout && shell.Padding == topAndBottomInsets
+                && ReferenceEquals(desktop, Find<TabControl>(shell, "MainTabs")),
+                "A native inset change can restore the same desktop shell even when the window size stays fixed.");
+
+            var portraitStart = new MainView(useViewportAspectRatio: true) { DataContext = model };
+            window.Width = 390;
+            window.Height = 844;
+            window.Content = portraitStart;
+            Layout(window);
+            model.BeginSearchCommand.Execute(null);
+            const string query = "Local";
+            model.SearchText = query;
+            await model.HomeUpdate.WaitAsync(token);
+            TestAssert.True(portraitStart.IsMobileLayout && model.IsSearching,
+                "The rotation fixture must begin in portrait with an active search.");
+            window.Width = 844;
+            window.Height = 390;
+            Layout(window);
+            TestAssert.True(!portraitStart.IsMobileLayout && model.IsSearchExpanded && model.SearchText == query
+                && model.IsSearching,
+                $"The first landscape mount must keep the active portrait search and typed query. Touch={portraitStart.IsMobileLayout}, expanded={model.IsSearchExpanded}, query='{model.SearchText}'.");
+            window.Width = 390;
+            window.Height = 844;
+            Layout(window);
+            TestAssert.True(portraitStart.IsMobileLayout && model.IsSearching && model.SearchText == query,
+                "Returning to portrait must keep the search field expanded and retain its query.");
+            model.CancelSearchCommand.Execute(null);
+            await model.HomeUpdate.WaitAsync(token);
+        }
+
+        /// <summary>Exercises all five pages when the app starts in portrait, including revisits and workspace retirement.</summary>
+        private static async Task ValidateMobilePageReuseAsync(Window window, MainViewModel model, CancellationToken token)
         {
             model.ShowLibraryModeCommand.Execute(null);
             await model.HomeUpdate;
             window.Width = 390;
             window.Height = 844;
-            var shell = new MainView(mobileOnly: true) { DataContext = model };
+            var shell = new MainView(useViewportAspectRatio: true) { DataContext = model };
             window.Content = shell;
             Layout(window);
             var mobile = (MobileMusicView)shell.Content!;
-            var host = Find<MusicSurfaceHost>(mobile, "MobileSectionHost");
-            TestAssert.True(shell.IsMobileLayout && host.CaptureCount == 0, "Cold mobile launch must paint home without transitioning from a blank page.");
-            var library = Find<BrowseTracksView>(mobile, "MobileSongBrowser").ActiveList;
+            var host = Find<MobileSectionDeck>(mobile, "MobileSectionHost");
+            TestAssert.True(shell.IsMobileLayout && host.TransitionProgress == 1, "Cold mobile launch must paint home without transitioning from a blank page.");
+            var browser = Find<BrowseTracksView>(mobile, "MobileSongBrowser");
+            var library = browser.ActiveList;
+            TestAssert.True(browser.IsBrowseWarmupAllowed, "The exposed home page must prepare resident cards.");
+            var detaches = 0;
+            library.DetachedFromVisualTree += (_, _) => detaches++;
             library.ScrollIntoView(library.Items.Count / 2);
             Layout(window);
             var scroller = library.GetVisualDescendants().OfType<ScrollViewer>().First();
             var scrollOffset = scroller.Offset.Y;
             TestAssert.True(scrollOffset > 0, "The library fixture must start away from the first row.");
+            await WaitAsync(() => host.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "MobilePlaylistsList"), token);
+            var preparedPlaylist = Find<ListBox>(host, "MobilePlaylistsList");
+            TestAssert.True(!preparedPlaylist.IsEffectivelyVisible,
+                "Idle preparation must keep the next page outside the visible surface and preserve the selected tab.");
             var pages = new Control[5];
             for (var index = 0; index < pages.Length; index++)
             {
                 shell.NavigateToSection(index);
                 Layout(window);
-                pages[index] = (Control)host.Content!;
+                pages[index] = host.ActivePage!;
                 TestAssert.True(mobile.SelectedSectionIndex == index && pages[index].IsVisible && pages[index].Bounds.Width > 0,
                     "Each touch destination must have an arranged, visible page.");
+                TestAssert.Equal(index == 0, browser.IsBrowseWarmupAllowed, "Only the exposed home page can prepare offscreen cards.");
             }
             TestAssert.Equal(pages.Length, pages.Distinct().Count(), "Each section must own a distinct page.");
+            TestAssert.True(ReferenceEquals(preparedPlaylist, Find<ListBox>(pages[1], "MobilePlaylistsList")),
+                "The first visit must use the page that was prepared while idle.");
             for (var index = pages.Length - 2; index >= 0; index--)
             {
                 shell.NavigateToSection(index);
                 Layout(window);
-                TestAssert.True(ReferenceEquals(host.Content, pages[index]), "Revisiting a mobile section must reuse its original controls.");
+                TestAssert.True(ReferenceEquals(host.ActivePage, pages[index]), "Revisiting a mobile section must reuse its original controls.");
             }
+            await host.TransitionUpdate.WaitAsync(token);
+            await WaitAsync(() => browser.IsBrowseWarmupAllowed, token);
             TestAssert.True(Math.Abs(scroller.Offset.Y - scrollOffset) < 1,
                 $"Returning to the touch library must keep its reading position ({scrollOffset} to {scroller.Offset.Y}).");
+            TestAssert.Equal(0, detaches, "Mobile section changes must keep prepared home cards mounted.");
+
+            foreach (var (width, height) in new[] { (844, 390), (390, 844), (844, 390), (390, 844) })
+            {
+                window.Width = width;
+                window.Height = height;
+                Layout(window);
+            }
+            TestAssert.True(ReferenceEquals(shell.Content, mobile) && ReferenceEquals(host.ActivePage, pages[0])
+                && ReferenceEquals(library, browser.ActiveList), "Rapid tablet rotation must reuse the prepared portrait library.");
+            TestAssert.True(Math.Abs(scroller.Offset.Y - scrollOffset) < 1,
+                $"Returning to the previous portrait size must preserve its scroll position ({scrollOffset} to {scroller.Offset.Y}).");
+
+            window.Width = 844;
+            window.Height = 390;
+            Layout(window);
+            var landscapeLibrary = Find<BrowseTracksView>(shell, "SongBrowser").ActiveList;
+            landscapeLibrary.ScrollIntoView(landscapeLibrary.Items.Count / 2);
+            Layout(window);
+            var landscapeScroller = landscapeLibrary.GetVisualDescendants().OfType<ScrollViewer>().First();
+            var landscapeOffset = landscapeScroller.Offset.Y;
+            TestAssert.True(landscapeOffset > 0, "The landscape fixture must start away from the first row.");
+            window.Width = 390;
+            window.Height = 844;
+            Layout(window);
+            window.Width = 844;
+            window.Height = 390;
+            Layout(window);
+            TestAssert.True(Math.Abs(landscapeScroller.Offset.Y - landscapeOffset) < 1,
+                $"Returning to the previous landscape size must preserve its scroll position ({landscapeOffset} to {landscapeScroller.Offset.Y}).");
+            window.Width = 390;
+            window.Height = 844;
+            Layout(window);
+            var rotationDetaches = detaches;
+
+            model.SelectedTrack = model.CardTracks[0].Track;
+            var sheet = Find<InterruptibleSongSheet>(mobile, "MobileTrackSheet");
+            sheet.IsOpen = true;
+            await sheet.SheetUpdate.WaitAsync(token);
+            TestAssert.True(browser.IsBrowseWarmupAllowed, "The compact drawer leaves the browser exposed.");
+            sheet.IsExpanded = true;
+            await sheet.SheetUpdate.WaitAsync(token);
+            TestAssert.True(!browser.IsBrowseWarmupAllowed && sheet.ShowsExpandedContent,
+                "The expanded drawer must suspend optional browser preparation.");
+            sheet.IsExpanded = false;
+            await sheet.SheetUpdate.WaitAsync(token);
+            await WaitAsync(() => browser.IsBrowseWarmupAllowed, token);
+            sheet.IsOpen = false;
+            TestAssert.Equal(rotationDetaches, detaches, "Opening and collapsing the drawer must retain the already mounted library.");
+
             shell.DataContext = null;
             Layout(window);
-            TestAssert.True(host.Content is null && pages.All(page => page.DataContext is null),
+            TestAssert.True(host.ActivePage is null && pages.All(page => page.DataContext is null),
                 "A retired workspace must be released by every cached touch page.");
             shell.DataContext = model;
             Layout(window);
-            TestAssert.True(host.Content is Control home && !ReferenceEquals(home, pages[0]) && ReferenceEquals(home.DataContext, model),
+            TestAssert.True(host.ActivePage is Control home && !ReferenceEquals(home, pages[0]) && ReferenceEquals(home.DataContext, model),
                 "A replacement workspace must get its own home controls.");
         }
 

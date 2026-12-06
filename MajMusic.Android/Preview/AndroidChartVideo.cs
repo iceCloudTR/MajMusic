@@ -14,6 +14,7 @@ namespace MajMusic.Android.Preview;
 /// <summary>Decodes only the PV's video track and composites it under the notes in the same Avalonia visual.</summary>
 internal sealed class AndroidChartVideo : IAsyncDisposable
 {
+    private const int FrameIntervalMs = 33;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _updated = new(0, 1);
     private readonly Yuv420FrameConverter _converter = new();
@@ -90,16 +91,10 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
             finally { image.Close(); }
         }
         Action<MediaCodec, int, MediaCodec.BufferInfo> consume = ReadFrame;
-        Action publish = () =>
-        {
-            if (active())
-            {
-                PublishFrame();
-            }
-        };
         while (active())
         {
             token.ThrowIfCancellationRequested();
+            var frameStarted = Stopwatch.GetTimestamp();
             var target = Math.Min((long)(Math.Max(0, clock()) * 1_000_000),
                 Math.Max(0, decoder.DurationUs - 2 * decoder.HalfFrameUs));
             var seekBack = target < previousTarget && (!playing() || previousTarget - target > 30_000);
@@ -113,16 +108,30 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
             desired = Math.Max(0, target - decoder.HalfFrameUs);
             while (active() && !decoder.Ended && lastDecoded < desired)
                 decoder.Read(consume, token);
-            if (changed)
+            if (changed && active())
             {
-                await Dispatcher.UIThread.InvokeAsync(publish, DispatcherPriority.Render, token);
+                if (Frame is { } current && current.PixelSize == _size)
+                {
+                    CopyPixels(current);
+                }
+                else
+                {
+                    await PublishReplacementAsync(token).ConfigureAwait(false);
+                }
+                // The chart surface coalesces these notifications before invalidating on the UI thread.
+                if (!token.IsCancellationRequested && active())
+                {
+                    FrameChanged?.Invoke(this, EventArgs.Empty);
+                }
             }
             if (decoder.Ended && Frame is null && active())
             {
                 throw new InvalidDataException("背景视频没有可显示的画面。");
             }
             var advancing = playing() && !decoder.Ended && target < decoder.DurationUs - 2 * decoder.HalfFrameUs;
-            if (!await _updated.WaitAsync(advancing ? 33 : 5_000, token).ConfigureAwait(false) && !advancing) return;
+            // Keep the video period inclusive of decoding and bitmap updates.
+            var delay = advancing ? Math.Max(0, FrameIntervalMs - (int)Stopwatch.GetElapsedTime(frameStarted).TotalMilliseconds) : 5_000;
+            if (!await _updated.WaitAsync(delay, token).ConfigureAwait(false) && !advancing) return;
         }
     }
 
@@ -159,14 +168,32 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
             plane.RowStride, plane.PixelStride);
     }
 
-    private unsafe void PublishFrame()
+    /// <summary>Installs a fully prepared bitmap on the UI thread when its dimensions change.</summary>
+    /// <param name="token">Cancels publishing when the preview closes.</param>
+    private async Task PublishReplacementAsync(CancellationToken token)
     {
-        if (_frame?.PixelSize != _size)
+        var next = new WriteableBitmap(_size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+        try
         {
-            var next = new WriteableBitmap(_size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
-            Interlocked.Exchange(ref _frame, next)?.Dispose();
+            CopyPixels(next);
+            await Dispatcher.UIThread.InvokeAsync(() => Interlocked.Exchange(ref _frame, next)?.Dispose(),
+                DispatcherPriority.Render, token);
         }
-        using (var target = _frame!.Lock())
+        finally
+        {
+            if (!ReferenceEquals(Frame, next))
+            {
+                next.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Copies the converted frame without scheduling pixel work on the UI thread.</summary>
+    /// <param name="frame">The bitmap that owns the destination buffer.</param>
+    private unsafe void CopyPixels(WriteableBitmap frame)
+    {
+        // The Skia framebuffer lock also synchronizes drawing and snapshots with this worker write.
+        using (var target = frame.Lock())
         fixed (int* source = _pixels)
         {
             var bytes = _size.Width * sizeof(int);
@@ -183,7 +210,6 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
                 }
             }
         }
-        FrameChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public async ValueTask DisposeAsync()

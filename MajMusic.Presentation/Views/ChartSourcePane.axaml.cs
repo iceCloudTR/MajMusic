@@ -21,6 +21,9 @@ namespace MajMusic.Presentation.Views
     /// <summary>Displays and edits the complete maidata document next to MajView.</summary>
     public partial class ChartSourcePane : UserControl
     {
+        internal Task DifficultyUpdate => IsEffectivelyVisible
+            ? ReaderDifficultyMotion.TransitionUpdate : Task.CompletedTask;
+
         private readonly ChartSourceColorizer _colorizer = new();
         private readonly ChartSourceCursor _cursor = new();
         private TextEditor? _editor;

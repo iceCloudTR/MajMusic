@@ -29,6 +29,18 @@ namespace MajMusicView
             return true;
         }
 
+        private bool DrawGuideSprite(DrawingContext context, SkinPart part, SkinVariant variant, double size, double rotation, int index = 0)
+        {
+            if (_skin?.FindGuide(part, variant, index) is not { } guide)
+            {
+                return DrawSkinSprite(context, part, variant, default, size, size, rotation, index);
+            }
+
+            using var transform = context.PushTransform(Matrix.CreateRotation(rotation));
+            context.Custom(guide.Draw(new Rect(-size / 2, -size / 2, size, size), rotation));
+            return true;
+        }
+
         private void DrawRingSprite(DrawingContext context, SkinPart part, Bitmap sprite, Point center, double scale,
             double rotation, double brightness = 1)
         {
@@ -74,7 +86,7 @@ namespace MajMusicView
             var slices = new SpriteSlices(new Rect(sprite.Size),
                 new Rect(-pose.Width / 2, -pose.Length / 2, pose.Width, pose.Length),
                 sprite.Size.Height * (cap / 200), cap / 100 * pose.Scale);
-            if (brightness > SpriteShineDrawing.MinimumShine && _skin?.FindShineTexture(sprite) is { } texture)
+            if (_skin?.FindShineTexture(sprite) is { } texture)
             {
                 context.Custom(SpriteShineDrawing.ForSlices(texture, slices, brightness));
                 return;

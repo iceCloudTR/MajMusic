@@ -359,6 +359,7 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     MajMusic.Core.Network.LoginRejectedException login => login.UserMessage,
                     MajMusic.Core.Network.BrowserVerificationRequiredException => "接入点需要浏览器验证",
+                    MajMusic.Core.Network.SourceRequestTimeoutException => "接入点响应超时，请重试",
                     HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } => "请重新登录",
                     HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden } => "接入点拒绝访问",
                     _ => "操作未完成"

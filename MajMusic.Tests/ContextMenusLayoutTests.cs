@@ -145,9 +145,36 @@ namespace MajMusic.Tests
                 Pump(window);
                 menu = MusicContextMenus.GetOpenMenu(card)!;
                 var add = Row(menu, "加入歌单");
+                TestAssert.True(add.Items.Count == 0 && add.Command is not null,
+                    "A long destination list must not construct submenu controls when the song menu opens.");
                 Tap(add);
+                await WaitAsync(window, () => window.GetVisualDescendants().OfType<ListBox>().Any(item => item.Name == "PlaylistDestinationList"), token);
+                var chooser = window.GetVisualDescendants().OfType<ListBox>().Single(item => item.Name == "PlaylistDestinationList");
+                var realized = chooser.GetVisualDescendants().OfType<ListBoxItem>().Count();
+                TestAssert.True(chooser.Items.Count > 60 && realized is > 0 and < 20,
+                    $"The chooser must offer all playlist rows while attaching only its viewport. Items={chooser.Items.Count}, attached={realized}, size={chooser.Bounds.Size}.");
+                var chooserScroll = chooser.GetVisualDescendants().OfType<ScrollViewer>().Single(item => ReferenceEquals(item.TemplatedParent, chooser));
+                var chooserPoint = chooser.TranslatePoint(new Point(chooser.Bounds.Width / 2, chooser.Bounds.Height / 2), window)!.Value;
+                window.MouseWheel(chooserPoint, new Vector(0, -12), RawInputModifiers.None);
                 Pump(window);
-                Tap(add.Items.OfType<MenuEntry>().Single(item => item.Header?.ToString()?.Contains("Playlist 000", StringComparison.Ordinal) == true));
+                TestAssert.True(chooserScroll.Offset.Y > 0 && chooser.GetVisualDescendants().OfType<ListBoxItem>().Count() < 20,
+                    "Wheel scrolling must realize new destinations without mounting offscreen rows.");
+                chooser.ScrollIntoView(0);
+                Pump(window);
+                chooser.ContainerFromIndex(0)!.Focus(NavigationMethod.Tab);
+                window.KeyPress(Key.End, RawInputModifiers.None, PhysicalKey.End, null);
+                Pump(window);
+                TestAssert.True(chooser.Items[^1] is MusicPlaylist last && Equals(chooser.SelectedItem, last)
+                    && chooser.ContainerFromItem(last) is not null,
+                    $"A keyboard jump must realize and select an offscreen destination. Selected={chooser.SelectedIndex}.");
+                window.KeyTextInput("F");
+                Pump(window);
+                TestAssert.True(chooser.SelectedItem is MusicPlaylist { IsFavorite: true },
+                    "Name type-ahead must remain available in the virtualized chooser.");
+                var insertion = model.Playlists.Single(item => item.Id == "menu-list-000");
+                chooser.ScrollIntoView(insertion);
+                Pump(window);
+                Tap(chooser.ContainerFromItem(insertion)!);
                 await WaitAsync(window, () => model.IsIdle && model.Playlists.Single(item => item.Id == "menu-list-000").TrackIds.Contains(tracks[1].Id), token);
                 RightClick(card);
                 Pump(window);
@@ -280,6 +307,28 @@ namespace MajMusic.Tests
                 await WaitAsync(window, () => model.IsIdle && archives.SharedPath is not null, token);
                 TestAssert.Equal(tracks[0].Id, await RecordingArchiveDestination.ReadAudioAsync(archives.SharedPath!, token),
                     "Sharing must hand off the exact long-pressed song and retain the ZIP for deferred reads.");
+
+                MusicContextMenus.OpenSongPlaylists(phoneCard, model, tracks[0]);
+                await WaitAsync(window, () => window.GetVisualDescendants().OfType<ListBox>().Any(item => item.Name == "PlaylistDestinationList"), token);
+                var touchChooser = window.GetVisualDescendants().OfType<ListBox>().Single(item => item.Name == "PlaylistDestinationList");
+                var touchScroll = touchChooser.GetVisualDescendants().OfType<ScrollViewer>().Single(item => ReferenceEquals(item.TemplatedParent, touchChooser));
+                var dragStart = touchChooser.TranslatePoint(new Point(touchChooser.Bounds.Width / 2, touchChooser.Bounds.Height * .8), window)!.Value;
+                using (var drag = window.TouchBegin(dragStart, RawInputModifiers.None))
+                {
+                    for (var step = 1; step <= 5; step++)
+                    {
+                        window.TouchMove(drag, dragStart - new Vector(0, step * 28), RawInputModifiers.None);
+                        Pump(window);
+                        await Task.Delay(10, token);
+                    }
+                    window.TouchEnd(drag, dragStart - new Vector(0, 140), RawInputModifiers.None);
+                }
+                TestAssert.True(touchScroll.Offset.Y > 0 && touchChooser.IsEffectivelyVisible
+                    && touchChooser.GetVisualDescendants().OfType<ListBoxItem>().Count() < 20,
+                    "Dragging destinations on the phone must scroll the virtual rows without choosing one.");
+                Tap(touchChooser.FindAncestorOfType<DialogSurface>()!.CloseButton!);
+                await WaitAsync(window, () => TopLevel.GetTopLevel(touchChooser) is null, token);
+
                 var retainedZip = archives.SharedPath!;
                 var dismissed = new RecordingArchiveDestination(archives.StagingRoot) { DismissSave = true };
                 await model.ExportTrackFromMenuAsync(tracks[1], dismissed, share: false);

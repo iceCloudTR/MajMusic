@@ -65,6 +65,7 @@ namespace MajMusic.Presentation.ViewModels
                     }
                     else
                     {
+                        _ = ReleaseDrawerVideoAsync();
                         CancelPreparedNativePreview();
                         if (IsChartSourceEditing)
                         {
@@ -72,7 +73,8 @@ namespace MajMusic.Presentation.ViewModels
                             EndChartSourceEdit();
                         }
                         IsSongChartPreviewSelected = false;
-                        _majViewLookupCancellation?.Cancel();
+                        ResetChartLoadDelay();
+                        CancelDifficultyLookup();
                         CancelSongSocialRequests();
                         NotifySongSocialBindings();
                     }
@@ -106,6 +108,8 @@ namespace MajMusic.Presentation.ViewModels
                 CancelSeek();
                 if (value && SelectedTrack is { } track)
                 {
+                    ResetChartLoadDelay();
+                    CancelDifficultyLookup();
                     PrimeChartClock(track);
                 }
                 SetField(ref _isSongChartPreviewSelected, value);
@@ -581,13 +585,20 @@ namespace MajMusic.Presentation.ViewModels
             var existing = SongComments.ToDictionary(item => item.Id, StringComparer.Ordinal);
             var rows = new List<SongCommentItemViewModel>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var canVote = CanLikeSong;
+            var canCompose = CanComposeSongComment;
             foreach (var comment in _songCommentThreads)
             {
                 Append(comment, 0);
             }
             for (var index = 0; index < rows.Count; index++)
             {
-                if (index < SongComments.Count && ReferenceEquals(SongComments[index], rows[index]))
+                if (index == SongComments.Count)
+                {
+                    SongComments.Add(rows[index]);
+                    continue;
+                }
+                if (ReferenceEquals(SongComments[index], rows[index]))
                 {
                     continue;
                 }
@@ -618,11 +629,11 @@ namespace MajMusic.Presentation.ViewModels
                 }
                 if (existing.TryGetValue(comment.Id, out var row) && row.Depth == depth)
                 {
-                    row.ApplyComment(comment);
+                    row.ApplyComment(comment, canVote, canCompose);
                 }
                 else
                 {
-                    row = new SongCommentItemViewModel(this, comment, depth);
+                    row = new SongCommentItemViewModel(this, comment, depth, canVote, canCompose);
                 }
                 rows.Add(row);
                 foreach (var reply in comment.Replies)
@@ -647,9 +658,11 @@ namespace MajMusic.Presentation.ViewModels
             {
                 command?.NotifyCanExecuteChanged();
             }
+            var canVote = CanLikeSong;
+            var canCompose = CanComposeSongComment;
             foreach (var comment in SongComments)
             {
-                comment.RefreshAvailability();
+                comment.RefreshAvailability(canVote, canCompose);
             }
         }
 
@@ -663,6 +676,7 @@ namespace MajMusic.Presentation.ViewModels
                 return;
             }
             _songSocialStatus = exception is BrowserVerificationRequiredException ? "接入点需要浏览器验证"
+                : exception is TimeoutException ? "评论请求超时，点击刷新重试"
                 : exception is HttpRequestException request ? request.StatusCode switch
             {
                 System.Net.HttpStatusCode.Unauthorized => "请登录后重试",

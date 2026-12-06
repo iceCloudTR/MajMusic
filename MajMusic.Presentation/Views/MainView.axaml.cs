@@ -19,6 +19,7 @@ namespace MajMusic.Presentation.Views
     public partial class MainView : UserControl
     {
         private GlassLighting? _glassLighting;
+        private StyleInclude? _portraitStartupStyles;
 
         /// <summary>Gets or sets a platform-specific directory grant resolver; null uses the standard storage-provider bookmark flow.</summary>
         public Func<IStorageFolder, Task<string>>? DirectoryReferenceResolver { get; set; }
@@ -28,8 +29,9 @@ namespace MajMusic.Presentation.Views
         {
         }
 
-        /// <summary>Constructs only the touch shell on platforms that never display the desktop layout.</summary>
-        internal MainView(bool mobileOnly)
+        /// <summary>Creates a shell using the host's responsive layout policy.</summary>
+        /// <param name="useViewportAspectRatio">Uses the desktop shell for landscape and the touch shell for portrait or square viewports.</param>
+        public MainView(bool useViewportAspectRatio)
         {
             AttachedToVisualTree += (_, _) => _glassLighting = new GlassLighting(this);
             DetachedFromVisualTree += (_, _) =>
@@ -38,17 +40,35 @@ namespace MajMusic.Presentation.Views
                 _glassLighting = null;
             };
             InitializeTimelineFrames();
-            if (mobileOnly)
+            InitializeResponsiveShell(useViewportAspectRatio);
+            if (useViewportAspectRatio)
             {
-                var sharedStyles = new Uri("avares://MajMusic.Presentation/Styles/MusicStyles.axaml");
-                Styles.Add(new StyleInclude(sharedStyles) { Source = sharedStyles });
-                this[!BackgroundProperty] = new DynamicResourceExtension("MusicCanvasBrush");
+                // The first measured viewport determines which shell to construct.
                 SetValue(IsMobileLayoutProperty, true);
-                Content = GetMobileContent();
-                return;
+            }
+            else
+            {
+                InitializeDesktopShell();
+            }
+        }
+
+        private void InitializePortraitStyles()
+        {
+            var sharedStyles = new Uri("avares://MajMusic.Presentation/Styles/MusicStyles.axaml");
+            _portraitStartupStyles = new StyleInclude(sharedStyles) { Source = sharedStyles };
+            Styles.Add(_portraitStartupStyles);
+            this[!BackgroundProperty] = new DynamicResourceExtension("MusicCanvasBrush");
+        }
+
+        private void InitializeDesktopShell()
+        {
+            InitializeComponent();
+            if (_portraitStartupStyles is { } styles)
+            {
+                Styles.Remove(styles);
+                _portraitStartupStyles = null;
             }
 
-            InitializeComponent();
             var timeline = this.FindControl<TKCode.Arc.Slider>("PlaybackTimeline")!;
             timeline.AddHandler(PointerPressedEvent, OnTimelinePointerPressed, RoutingStrategies.Tunnel, true);
             timeline.AddHandler(PointerReleasedEvent, OnTimelinePointerReleased, RoutingStrategies.Bubble, true);
@@ -57,7 +77,7 @@ namespace MajMusic.Presentation.Views
             timeline.LostFocus += OnTimelineLostFocus;
             SelectPopupSurfaceSizing.Attach(this.FindControl<TKCode.Arc.Select>("HomePlaylistPicker")!, 300d);
             DataContextChanged += OnViewDataContextChanged;
-            InitializeResponsiveShell();
+            RegisterDesktopContent();
             InitializeDesktopSongDetails();
             InitializeDesktopPageWarmup();
         }

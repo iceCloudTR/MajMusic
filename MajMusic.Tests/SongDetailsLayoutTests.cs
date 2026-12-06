@@ -81,6 +81,11 @@ namespace MajMusic.Tests
                         "The ordinary details action must sit below the song information and playlist controls instead of covering artwork.");
                     Tap(window, expand);
                     await flight.MoveUpdate.WaitAsync(timeout.Token);
+                    while (model.SelectedMajViewDifficulty == 0 || playback.Snapshot.State != PlaybackState.Paused)
+                    {
+                        await Task.Delay(5, timeout.Token);
+                        Layout(window);
+                    }
                     TestAssert.True(model.IsSongChartPreviewSelected && model.SelectedMajViewDifficulty == 7,
                         "Opening desktop details must select the highest playable slot.");
                     TapTab(window, Find(main, "DesktopExpandedSongDetails"), "DesktopSongPreviewTabs", 0);
@@ -230,6 +235,11 @@ namespace MajMusic.Tests
                     }
                     await sheet.SheetUpdate.WaitAsync(timeout.Token);
                     await model.SongSocialUpdate.WaitAsync(timeout.Token);
+                    while (model.SelectedMajViewDifficulty == 0)
+                    {
+                        await Task.Delay(5, timeout.Token);
+                        Layout(window);
+                    }
                     Layout(window);
                     TestAssert.True(sheet.IsExpanded && model.IsSongDetailsExpanded && VisiblePanelHeight(panel, sheet) > compactHeight + 120,
                         "An upward drag on the mobile summary must reveal the lower panes with meaningful space for their content.");
@@ -357,9 +367,15 @@ namespace MajMusic.Tests
             ChartPreviewPane.CreateChartSurface = _ => renderer;
             try
             {
+                await model.EnsureMajViewDifficultiesAsync().WaitAsync(token);
+                Layout(window);
                 AssertDifficultyLabels(desktop, "DesktopSongPreviewTabs");
                 TapTab(window, desktop, "DesktopSongPreviewTabs", 2);
-                Layout(window);
+                while (model.MajViewAddress is null || session.Intent?.Difficulty != 2)
+                {
+                    await Task.Delay(5, token);
+                    Layout(window);
+                }
                 var host = (Decorator)Find(desktop, "PreviewSurface");
                 TestAssert.True(ReferenceEquals(host.Child, renderer), "The normal difficulty tab must mount the tested renderer.");
                 var original = (window.WindowState, window.ClientSize, window.Position);
@@ -523,6 +539,7 @@ namespace MajMusic.Tests
                 TestAssert.Equal("展开歌曲详情", Avalonia.Automation.AutomationProperties.GetName(entry), "The compact card must expose the named song details entry.");
                 Tap(window, entry);
                 await sheet.SheetUpdate.WaitAsync(token);
+                await model.EnsureMajViewDifficultiesAsync().WaitAsync(token);
                 Layout(window);
                 await model.SelectMajViewDifficultyAsync(2).WaitAsync(token);
                 Layout(window);

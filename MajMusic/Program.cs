@@ -21,7 +21,7 @@ namespace MajMusic
         /// <returns>The configured application builder.</returns>
         public static AppBuilder BuildAvaloniaApp()
         {
-            return AppBuilder.Configure<App>()
+            var builder = AppBuilder.Configure<App>()
                 .UsePlatformDetect()
 #if DEBUG
                 .WithDeveloperTools()
@@ -29,6 +29,23 @@ namespace MajMusic
                 .WithInterFont()
                 .UseMajMusicArc()
                 .LogToTrace();
+
+            if (OperatingSystem.IsWindows())
+            {
+                // The opaque desktop window can use the low-latency DXGI swap chain where available.
+                builder.With(new Win32PlatformOptions
+                {
+                    CompositionMode =
+                    [
+                        Win32CompositionMode.LowLatencyDxgiSwapChain,
+                        Win32CompositionMode.WinUIComposition,
+                        Win32CompositionMode.DirectComposition,
+                        Win32CompositionMode.RedirectionSurface
+                    ]
+                });
+            }
+
+            return builder;
         }
     }
 }

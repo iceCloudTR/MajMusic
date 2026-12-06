@@ -17,6 +17,8 @@ namespace MajMusic.Android.Audio
         private readonly Context _context;
         private readonly Func<CancellationToken, Task<bool>> _acquireFocus;
         private readonly Action _releaseFocus;
+        /// <summary>Tracks native presentation time for chart playback on the audio looper.</summary>
+        private readonly AndroidChartClock? _chartClock;
         private float _playbackRate = 1;
         /// <summary>Serializes media commands and cancellation cleanup.</summary>
         private readonly SemaphoreSlim _commands = new(1, 1);
@@ -56,12 +58,14 @@ namespace MajMusic.Android.Audio
         {
         }
 
-        internal AndroidMediaPlayerBackend(Context context, Func<CancellationToken, Task<bool>> acquireFocus, Action releaseFocus)
+        internal AndroidMediaPlayerBackend(Context context, Func<CancellationToken, Task<bool>> acquireFocus, Action releaseFocus,
+            bool useChartClock = false)
         {
             ArgumentNullException.ThrowIfNull(context);
             _context = context.ApplicationContext ?? context;
             _acquireFocus = acquireFocus;
             _releaseFocus = releaseFocus;
+            _chartClock = useChartClock ? new AndroidChartClock(TimeProvider.System) : null;
             _thread = new HandlerThread("MajMusic audio");
             _thread.Start();
             _handler = new Handler(_thread.Looper!);
@@ -76,6 +80,8 @@ namespace MajMusic.Android.Audio
         public PlaybackSnapshot Snapshot => Volatile.Read(ref _snapshot);
         /// <inheritdoc />
         public AudioOutputPreferences Preferences => Volatile.Read(ref _preferences);
+        /// <summary>Gets one observation of the soundtrack clock used by chart drawing and judgement scheduling.</summary>
+        internal (double Position, double Rate) ChartClock => _chartClock?.Read() ?? (Snapshot.Position.TotalSeconds, 0);
         /// <inheritdoc />
         public string? OutputDeviceNotice => Volatile.Read(ref _outputNotice);
         /// <inheritdoc />
@@ -402,7 +408,7 @@ namespace MajMusic.Android.Audio
         {
             try
             {
-                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+                using var timer = new PeriodicTimer(_chartClock is null ? TimeSpan.FromMilliseconds(250) : AndroidChartClock.SampleInterval);
                 while (await timer.WaitForNextTickAsync(_lifetime.Token).ConfigureAwait(false))
                 {
                     if (Snapshot.State == PlaybackState.Playing)
@@ -411,7 +417,14 @@ namespace MajMusic.Android.Audio
                         {
                             if (_prepared && Snapshot.State == PlaybackState.Playing)
                             {
-                                Publish(Snapshot with { Position = ReadPosition() });
+                                if (_chartClock is { } chartClock)
+                                {
+                                    UpdateChartClock(chartClock);
+                                }
+                                else
+                                {
+                                    Publish(Snapshot with { Position = ReadPosition() });
+                                }
                             }
                         }, _lifetime.Token).ConfigureAwait(false);
                     }
@@ -420,6 +433,25 @@ namespace MajMusic.Android.Audio
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
             {
                 // Shutdown owns cancellation and waits for this loop before releasing the looper.
+            }
+        }
+
+        /// <summary>Relates Android's media timestamp to the local monotonic clock on the audio looper.</summary>
+        /// <param name="clock">The chart clock that receives the observation.</param>
+        private void UpdateChartClock(AndroidChartClock clock)
+        {
+            using var timestamp = _player!.Timestamp;
+            if (timestamp is { AnchorMediaTimeUs: >= 0 })
+            {
+                var anchor = OperatingSystem.IsAndroidVersionAtLeast(29)
+                    ? timestamp.AnchorSystemNanoTime
+                    : timestamp.AnchorSytemNanoTime;
+                var age = (Java.Lang.JavaSystem.NanoTime() - anchor) / 1_000_000_000d;
+                clock.Observe(timestamp.AnchorMediaTimeUs / 1_000_000d, timestamp.MediaClockRate, age);
+            }
+            else
+            {
+                clock.Observe(ReadPosition().TotalSeconds, _playbackRate, 0);
             }
         }
 
@@ -467,6 +499,10 @@ namespace MajMusic.Android.Audio
                 if (_prepared && _player!.IsPlaying)
                 {
                     ApplyPlaybackRate();
+                    if (_chartClock is { } chartClock)
+                    {
+                        UpdateChartClock(chartClock);
+                    }
                 }
             }, ct), token);
 
@@ -497,6 +533,7 @@ namespace MajMusic.Android.Audio
         /// <param name="snapshot">The authoritative media state.</param>
         private void Publish(PlaybackSnapshot snapshot)
         {
+            _chartClock?.Reset(snapshot.Position.TotalSeconds);
             Volatile.Write(ref _snapshot, snapshot);
             if (StateChanged is { } changed)
             {

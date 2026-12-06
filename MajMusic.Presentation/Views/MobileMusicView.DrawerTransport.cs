@@ -11,12 +11,14 @@ namespace MajMusic.Presentation.Views
         private int _drawerDragVersion;
         private DrawerAudioPause? _drawerAudioPause;
         private MajMusicPreviewSession? _drawerPausedChart;
+        private bool _resumeChartLoadAfterDrag;
 
         private void ResetDrawerAudio()
         {
             _drawerDragVersion++;
             _drawerAudioPause = null;
             _drawerPausedChart = null;
+            _resumeChartLoadAfterDrag = false;
         }
 
         private void OnDrawerDragStarted()
@@ -24,6 +26,7 @@ namespace MajMusic.Presentation.Views
             _drawerDragVersion++;
             if (_owner is { } owner)
             {
+                _resumeChartLoadAfterDrag |= owner.InterruptUnopenedChart();
                 PauseDrawerAudio(owner);
             }
         }
@@ -43,6 +46,14 @@ namespace MajMusic.Presentation.Views
 
         private async void OnDrawerSettling()
         {
+            if (_resumeChartLoadAfterDrag)
+            {
+                _resumeChartLoadAfterDrag = false;
+                if (MobileTrackSheet.IsOpen && MobileTrackSheet.IsExpanded && _owner is { } owner)
+                {
+                    _ = owner.OpenDefaultMajViewAsync();
+                }
+            }
             if (_drawerAudioPause is null && _drawerPausedChart is null)
             {
                 return;

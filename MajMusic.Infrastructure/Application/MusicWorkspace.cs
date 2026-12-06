@@ -466,7 +466,7 @@ namespace MajMusic.Infrastructure.Application
         public async Task ClearCacheAsync(CancellationToken cancellationToken = default)
         {
             var tracks = (await _library.SearchAsync(null, cancellationToken).ConfigureAwait(false))
-                .Where(track => RequiresManagedMedia(track) && (track.Audio.LocalPath is not null || track.Cover?.LocalPath is not null
+                .Where(track => track.RemoteId is not null && (track.Audio.LocalPath is not null || track.Cover?.LocalPath is not null
                     || track.Chart?.LocalPath is not null || track.Video?.LocalPath is not null)).ToArray();
             await RemoveTrackMediaBatchAsync(tracks, cancellationToken).ConfigureAwait(false);
         }

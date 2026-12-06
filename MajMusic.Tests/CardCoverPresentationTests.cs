@@ -1,11 +1,14 @@
 #nullable enable
 
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.VisualTree;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
 using MajMusic.Presentation.ViewModels;
+using MajMusic.Presentation.Views;
 using SkiaSharp;
 
 namespace MajMusic.Tests
@@ -30,9 +33,11 @@ namespace MajMusic.Tests
                     var unsupported = Path.Combine(root, "unsupported.bin");
                     await File.WriteAllTextAsync(unsupported, "Unsupported image fixture");
                     await ValidateSharedAndStableAsync(portrait);
+                    await ValidateScrollingCoverDeferralAsync(portrait);
                     await ValidateMissingCoverRetryAsync(portrait, unsupported);
                     await ValidateConcurrencyAsync(landscape);
                     await ValidateDetachedCancellationAsync(portrait);
+                    await ValidateRevealedCardAsync(portrait, timeout.Token);
                     await ValidateEvictionAsync(portrait);
                     await ValidateShutdownAsync(portrait);
                     return true;
@@ -50,6 +55,36 @@ namespace MajMusic.Tests
                     Directory.Delete(resolved, true);
                 }
             }, timeout.Token);
+        }
+
+        /// <summary>Checks that rapidly passed cards do no cold work and stationary cards can still load.</summary>
+        private static async Task ValidateScrollingCoverDeferralAsync(string path)
+        {
+            var workspace = new CoverWorkspace { Resolve = (_, _) => Task.FromResult<string?>(path) };
+            workspace.Inner.Library.AddRange([
+                Track("scroll-warm", path, "shared"),
+                Track("scroll-cached", path, "shared"),
+                Track("scroll-cold", path, "cold")
+            ]);
+            await using var view = await CreateViewAsync(workspace);
+            var warm = view.CardTracks.Single(card => card.Track.Id == "scroll-warm");
+            var cached = view.CardTracks.Single(card => card.Track.Id == "scroll-cached");
+            var cold = view.CardTracks.Single(card => card.Track.Id == "scroll-cold");
+            await warm.ActivateAsync();
+            cached.ActivateCached();
+            cold.ActivateCached();
+            TestAssert.True(warm.Cover is not null && ReferenceEquals(warm.Cover, cached.Cover) && cold.Cover is null
+                && workspace.CoverRequests == 1, "A moving viewport must use ready artwork and leave cold rows as placeholders.");
+            cold.Deactivate();
+            await cold.LoadDeferredResourcesAsync();
+            TestAssert.Equal(1, workspace.CoverRequests, "A scrolled-out placeholder must not start deferred work.");
+            cold.ActivateCached();
+            await cold.LoadDeferredResourcesAsync();
+            TestAssert.True(cold.Cover is not null && workspace.CoverRequests == 2,
+                "The cold row that remains in the viewport must load as soon as its deferred work resumes.");
+            cached.Deactivate();
+            cold.Deactivate();
+            warm.Deactivate();
         }
 
         /// <summary>Shares one image across visible cards and keeps it while audio metadata and selection change.</summary>
@@ -230,6 +265,42 @@ namespace MajMusic.Tests
             TestAssert.True(card.Cover is not null && workspace.CoverRequests == 2, "A canceled viewport request must be retryable on reattachment.");
         }
 
+        /// <summary>Activates an attached card as its ancestor becomes visible and the viewport lays out.</summary>
+        /// <param name="path">The generated local artwork.</param>
+        /// <param name="cancellationToken">A timeout for the artwork load.</param>
+        /// <returns>A task representing the visibility and artwork checks.</returns>
+        private static async Task ValidateRevealedCardAsync(string path, CancellationToken cancellationToken)
+        {
+            var workspace = new CoverWorkspace();
+            await using var cache = new CoverThumbnailCache(workspace, cancellationToken);
+            using var model = new SongCardViewModel(Track("revealed", path, "revealed"), cache);
+            var card = new SongCard { DataContext = model };
+            var ancestor = new Border { Child = card, IsVisible = false };
+            var window = new Window { Content = ancestor, Width = 420, Height = 280 };
+            try
+            {
+                window.Show();
+                TestAssert.True(card.IsAttachedToVisualTree() && model.Cover is null && workspace.CoverRequests == 0,
+                    "An attached card must leave artwork deferred while its ancestor is hidden.");
+
+                ancestor.IsVisible = true;
+                window.UpdateLayout();
+                await model.ResourceCompletion.WaitAsync(cancellationToken);
+                var cover = model.Cover;
+                TestAssert.True(cover is not null && workspace.CoverRequests == 1,
+                    "Revealing the ancestor must activate the existing artwork before a scroll can occur.");
+
+                ancestor.IsVisible = false;
+                ancestor.IsVisible = true;
+                TestAssert.True(ReferenceEquals(cover, model.Cover) && workspace.CoverRequests == 1,
+                    "Temporary ancestor visibility changes must preserve an already active artwork lease.");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
         /// <summary>Evicts old unused thumbnails while keeping an actively displayed bitmap alive.</summary>
         /// <param name="path">The generated shared image bytes.</param>
         /// <returns>A task representing bounded retention and active pinning.</returns>
@@ -259,6 +330,7 @@ namespace MajMusic.Tests
         /// <returns>A task representing asynchronous shutdown ownership.</returns>
         private static async Task ValidateShutdownAsync(string path)
         {
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var workspace = new CoverWorkspace
@@ -266,6 +338,7 @@ namespace MajMusic.Tests
                 Resolve = async (_, token) =>
                 {
                     using var registration = token.Register(() => canceled.TrySetResult());
+                    started.TrySetResult();
                     await release.Task;
                     return path;
                 }
@@ -273,10 +346,17 @@ namespace MajMusic.Tests
             workspace.Inner.Library.Add(Track("shutdown", path, "shutdown"));
             var view = await CreateViewAsync(workspace);
             var loading = view.CardTracks.Single().ActivateAsync();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
             var closing = view.DisposeAsync().AsTask();
-            await canceled.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            TestAssert.True(!closing.IsCompleted, "Closing the view must wait for thumbnail media access that has not returned.");
-            release.TrySetResult();
+            try
+            {
+                await canceled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                TestAssert.True(!closing.IsCompleted, "Closing the view must wait for thumbnail media access that has not returned.");
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
             await Task.WhenAll(closing, loading).WaitAsync(TimeSpan.FromSeconds(3));
             TestAssert.Equal(0, view.CardTracks.Count, "A closed view must release its card and bitmap ownership.");
         }

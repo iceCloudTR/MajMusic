@@ -36,6 +36,10 @@ namespace MajMusic.Presentation.ViewModels
                 if (SetField(ref _showPreviewVideo, value))
                 {
                     UpdateDrawerVideo();
+                    if (!value)
+                    {
+                        _ = ReleaseDrawerVideoAsync();
+                    }
                 }
             }
         }
@@ -109,10 +113,22 @@ namespace MajMusic.Presentation.ViewModels
                 RecordDiagnostic(DiagnosticArea.Chart, DiagnosticAction.ChangeDifficulty, DiagnosticResult.Succeeded, value: number);
             }
             CanRetryMajView = false;
-            if (_majViewSession is not null)
+            if (_majViewSession is { } current)
             {
-                PublishMajViewAddress();
-                return Task.CompletedTask;
+                ResetChartLoadDelay();
+                return RunTrackedAsync(async () =>
+                {
+                    try
+                    {
+                        await WaitForChartLoadAsync();
+                        if (ReferenceEquals(current, _majViewSession) && IsSongChartPreviewSelected &&
+                            SelectedMajViewDifficulty == number && !_isDisposing)
+                        {
+                            PublishMajViewAddress();
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                });
             }
             return OpenMajViewAsync();
         }
@@ -122,6 +138,7 @@ namespace MajMusic.Presentation.ViewModels
             var original = SelectedTrack;
             IsSongChartPreviewSelected = true;
             IsSongDetailsExpanded = true;
+            var revision = _chartLoadRevision;
             return RunTrackedAsync(async () =>
             {
                 if (SelectedMajViewDifficulty > 0)
@@ -132,7 +149,7 @@ namespace MajMusic.Presentation.ViewModels
                 CanRetryMajView = false;
                 MajViewStatus = "正在读取难度";
                 await EnsureMajViewDifficultiesAsync();
-                if (!IsSongDetailsExpanded || !IsSongChartPreviewSelected || !SamePreviewTrack(original, SelectedTrack)
+                if (revision != _chartLoadRevision || !IsSongDetailsExpanded || !IsSongChartPreviewSelected || !SamePreviewTrack(original, SelectedTrack)
                     || SelectedMajViewDifficulty != 0 || _majViewLookupCancellation is not null || _isDisposing)
                 {
                     return;
@@ -160,7 +177,6 @@ namespace MajMusic.Presentation.ViewModels
             {
                 return _majViewLookup;
             }
-            StartPreparedNativePreview(track);
             var lookup = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _majViewLookupCancellation = lookup;
             var startedAt = Stopwatch.GetTimestamp();
@@ -173,6 +189,19 @@ namespace MajMusic.Presentation.ViewModels
                     int? count = null;
                     try
                     {
+                        await WaitForChartLoadAsync(lookup.Token);
+                        lookup.Token.ThrowIfCancellationRequested();
+                        if (IsSongChartPreviewSelected)
+                        {
+                            if (_drawerVideoAllowed is not null)
+                            {
+                                BeginDrawerPreview();
+                            }
+                            else
+                            {
+                                StartPreparedNativePreview(track);
+                            }
+                        }
                         var drawer = _nativePreparation is { ForDrawer: true } preparation
                             ? await preparation.Loading.WaitAsync(lookup.Token) : null;
                         var levels = drawer?.Assets?.Difficulties ?? await source.GetChartPreviewDifficultiesAsync(track, lookup.Token);
@@ -228,6 +257,9 @@ namespace MajMusic.Presentation.ViewModels
                 IMajViewPreviewSession? session = null;
                 try
                 {
+                    MajViewStatus = "正在准备谱面";
+                    await WaitForChartLoadAsync(opening.Token);
+                    opening.Token.ThrowIfCancellationRequested();
                     MajViewStatus = "正在加载谱面";
                     if (_playback.Snapshot.State is PlaybackState.Playing or PlaybackState.Loading)
                     {
@@ -236,11 +268,12 @@ namespace MajMusic.Presentation.ViewModels
                     opening.Token.ThrowIfCancellationRequested();
                     await _returnToMusic;
                     opening.Token.ThrowIfCancellationRequested();
+                    var deferVideo = DeferDrawerVideo;
                     session = starter is not null && _workspace is IChartDraftWorkspace drafts
                         ? await drafts.CreateDraftMajViewPreviewAsync(starter, starter.ChartText, opening.Token)
                         : await TakePreparedNativePreviewAsync(opening.Token)
                             ?? await host.CreateMajViewPreviewAsync(track!, IncludeVideoInInitialPreview, opening.Token);
-                    if (starter is null && session is global::MajMusicView.MajMusicPreviewSession native && DeferDrawerVideo)
+                    if (starter is null && session is global::MajMusicView.MajMusicPreviewSession native && (deferVideo || DeferDrawerVideo))
                     {
                         EnableDeferredVideo(native, track);
                     }
@@ -277,8 +310,12 @@ namespace MajMusic.Presentation.ViewModels
                     if (!opening.IsCancellationRequested)
                     {
                         Diagnostics?.RecordFailure(exception);
-                        MajViewStatus = exception is IOException or InvalidOperationException or NotSupportedException
-                            ? exception.Message : "谱面预览加载失败";
+                        MajViewStatus = exception switch
+                        {
+                            TimeoutException => "谱面或音轨下载超时，请重试",
+                            IOException or InvalidOperationException or NotSupportedException => exception.Message,
+                            _ => "谱面预览加载失败"
+                        };
                         CanRetryMajView = true;
                     }
                 }
@@ -372,13 +409,23 @@ namespace MajMusic.Presentation.ViewModels
 
         private void ResetMajViewTrack(MusicTrack? previous)
         {
+            _drawerInitialVisual = null;
+            _drawerSourceRead?.Cancel();
+            _drawerSourceRead = null;
+            _drawerSourceTrack = null;
+            if (DrawerChartSource is not null)
+            {
+                DrawerChartSource = null;
+                OnPropertyChanged(nameof(DrawerChartSource));
+            }
+            _ = ReleaseDrawerVideoAsync();
             ParkChartSourceEdit(previous);
             EndChartSourceEdit();
             _originalChartSource = null;
             _displayedChartSourceText = null;
             ChartSourceDocument = null;
             ChartSourceStatus = string.Empty;
-            _majViewLookupCancellation?.Cancel();
+            CancelDifficultyLookup();
             _majViewDifficultiesRead = false;
             MajViewDifficulties = [];
             CloseMajView();
@@ -390,7 +437,11 @@ namespace MajMusic.Presentation.ViewModels
 
         private void CancelMajView()
         {
+            ResetChartLoadDelay();
+            CancelDifficultyLookup();
+            _drawerSourceRead?.Cancel();
             CancelPreparedNativePreview();
+            _ = ReleaseDrawerVideoAsync();
             _chartSourceVersion++;
             _chartSourceEditWork?.Cancel();
             _previewDraftRevision = 0;

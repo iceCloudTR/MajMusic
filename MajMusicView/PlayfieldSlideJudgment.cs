@@ -1,13 +1,15 @@
 #nullable enable
 
+using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace MajMusicView
 {
     /// <summary>Draws the autoplay slide-success ribbon independently of the selected note skin.</summary>
-    internal static class PlayfieldSlideJudgment
+    internal static partial class PlayfieldSlideJudgment
     {
         private const double WorldUnit = .01;
         private static readonly RenderOptions ComposedOpacity = new() { RequiresFullOpacityHandling = true };
@@ -23,57 +25,95 @@ namespace MajMusicView
         private static readonly IPen PerfectWeight = Outline(PerfectInk, 1.4);
         private static readonly IPen ThinPerfectWeight = Outline(PerfectInk, .6);
         private static readonly Typeface DisplayFace = new("Arial Black, DejaVu Sans", weight: FontWeight.Black);
-        private static readonly Ribbon Straight = CreateRibbon(
-            "M 3,3 L 352,3 L 375,41 L 353,78 L 3,78 Z", new Point(189.5, 54), new Point(3, 0), new Point(114, 0),
-            new Point(305, 36.5), new Point(290, 90), 0);
-        private static readonly Ribbon Arc = CreateRibbon(
-            "M 20,53 A 498,498 0 0 1 355,40 L 364,81 L 334,109 A 445,445 0 0 0 46,119 Z",
-            new Point(205, 70), new Point(18, 53), new Point(56, 38),
-            new Point(279.5, 58.5), new Point(276, 110), Math.PI / 18);
-        private static readonly Ribbon Wifi = CreateRibbon(
-            "M 4,124 A 514,514 0 0 1 664,124 L 621,184 A 442,442 0 0 0 47,184 Z",
-            new Point(334, 94), new Point(4, 0), new Point(664, 0),
-            new Point(334, 40), new Point(334, 92), 0, fadeBothEnds: true);
-        private static readonly Geometry Just = CreateWord("JUST", 93, 24);
-        private static readonly Geometry Perfect = CreateWord("PERFECT", 118, 17);
-        private static readonly Geometry WideJust = CreateWord("JUST", 101, 28);
-        private static readonly Geometry ArcPerfect = CreateWord("PERFECT", 112, 18);
-        private static readonly Geometry WifiPerfect = CreateWord("PERFECT", 124, 19);
-        private static readonly Geometry WifiDownJust = CreateWord("JUST", 101, 25.5, -475);
-        private static readonly Geometry WifiDownPerfect = CreateWord("PERFECT", 130, 18, -430);
+        private static readonly Lazy<Artwork> Art = new(LazyThreadSafetyMode.PublicationOnly);
+        private static int _preparationQueued;
 
-        internal static void Draw(DrawingContext context, SlideResultPose pose, double opacity)
+        /// <summary>Prepares the shared ribbon outlines during the first preview without holding up its transport.</summary>
+        internal static void QueuePreparation()
         {
-            var ribbon = pose.Kind switch
+            if (Application.Current is null || Interlocked.Exchange(ref _preparationQueued, 1) != 0)
             {
-                SlideResultKind.Arc => Arc,
-                SlideResultKind.Wifi => Wifi,
-                _ => Straight
-            };
+                return;
+            }
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    _ = Art.Value;
+                    if (OperatingSystem.IsAndroid())
+                    {
+                        Dispatcher.UIThread.Post(() => _ = PreparePicturesAsync(), DispatcherPriority.Background);
+                    }
+                }
+                catch (Exception error)
+                {
+                    // The renderer can still prepare the shapes on first use if a backend requires its thread.
+                    Trace.TraceWarning("Slide judgment preparation: {0}", error.GetType().Name);
+                }
+            });
+        }
+
+        internal static void Draw(DrawingContext context, SlideResultPose pose, double opacity, bool reuseOpaqueBitmap)
+        {
+            var art = Art.Value;
+            var ribbon = GetRibbon(art, pose.Kind);
+            var reflection = GetReflection(ribbon, pose);
+            using var transform = context.PushTransform(Matrix.CreateScale(WorldUnit, WorldUnit)
+                * Matrix.CreateRotation(pose.Rotation) * Matrix.CreateTranslation(pose.Center.X, pose.Center.Y));
+            if (opacity >= 1)
+            {
+                // Reuse the same device-pixel artwork before and during the fade.
+                if (!reuseOpaqueBitmap ||
+                    !TryDrawCachedRibbon(context, pose, ribbon.FadeBounds.TransformToAABB(reflection), opacity))
+                {
+                    DrawVectors(context, art, ribbon, pose, reflection);
+                }
+                return;
+            }
+
+            // The ribbon and its lettering form one image and share the same fade.
+            var fadeBounds = ribbon.FadeBounds.TransformToAABB(reflection);
+            using var bounds = context.PushClip(fadeBounds);
+            if (TryDrawCachedRibbon(context, pose, fadeBounds, opacity))
+            {
+                return;
+            }
+
+            using var composition = context.PushRenderOptions(ComposedOpacity);
+            using var fade = context.PushOpacity(opacity);
+            DrawVectors(context, art, ribbon, pose, reflection);
+        }
+
+        private static Ribbon GetRibbon(Artwork art, SlideResultKind kind) => kind switch
+        {
+            SlideResultKind.Arc => art.Arc,
+            SlideResultKind.Wifi => art.Wifi,
+            _ => art.Straight
+        };
+
+        private static Matrix GetReflection(Ribbon ribbon, SlideResultPose pose)
+        {
             // Mirror the ribbon without mirroring the lettering.
             var reflectX = !pose.Right && pose.Kind != SlideResultKind.Wifi ? -1d : 1d;
             var reflectY = !pose.Right && pose.Kind == SlideResultKind.Wifi ? -1d : 1d;
-            var reflection = Matrix.CreateTranslation(-ribbon.Center.X, -ribbon.Center.Y)
-                * Matrix.CreateScale(reflectX, reflectY);
-            using var transform = context.PushTransform(Matrix.CreateScale(WorldUnit, WorldUnit)
-                * Matrix.CreateRotation(pose.Rotation) * Matrix.CreateTranslation(pose.Center.X, pose.Center.Y));
-            // MajView fades a single sprite. Composite the ribbon and its lettering before applying opacity.
-            var fading = opacity < 1;
-            using var bounds = fading ? context.PushClip(ribbon.FadeBounds.TransformToAABB(reflection)) : default;
-            using var composition = fading ? context.PushRenderOptions(ComposedOpacity) : default;
-            using var fade = fading ? context.PushOpacity(opacity) : default;
+            return Matrix.CreateTranslation(-ribbon.Center.X, -ribbon.Center.Y) * Matrix.CreateScale(reflectX, reflectY);
+        }
+
+        private static void DrawVectors(DrawingContext context, Artwork art, Ribbon ribbon, SlideResultPose pose,
+            Matrix reflection)
+        {
             using (context.PushTransform(reflection))
             {
                 context.DrawGeometry(ribbon.Fill, ribbon.Edge, ribbon.Shape);
             }
             var (just, perfect, titleOffset, captionOffset, strongerCaptionRim) = pose.Kind switch
             {
-                SlideResultKind.Arc => (WideJust, ArcPerfect, pose.Right ? default : new Vector(5, 0), default, false),
-                SlideResultKind.Wifi when pose.Right => (WideJust, WifiPerfect, default, default, false),
-                SlideResultKind.Wifi => (WifiDownJust, WifiDownPerfect, new Vector(-.5, -4.5), new Vector(0, -2), true),
-                _ => (Just, Perfect, new Vector(pose.Right ? 0 : 1, .5), new Vector(1, .5), true)
+                SlideResultKind.Arc => (art.WideJust, art.ArcPerfect, pose.Right ? default : new Vector(5, 0), default, false),
+                SlideResultKind.Wifi when pose.Right => (art.WideJust, art.WifiPerfect, default, default, false),
+                SlideResultKind.Wifi => (art.WifiDownJust, art.WifiDownPerfect, new Vector(-.5, -4.5), new Vector(0, -2), true),
+                _ => (art.Just, art.Perfect, new Vector(pose.Right ? 0 : 1, .5), new Vector(1, .5), true)
             };
-            var angle = ribbon.Angle * reflectX;
+            var angle = ribbon.Angle * reflection.M11;
             DrawWord(context, just, ribbon.Just.Transform(reflection) + titleOffset, angle, JustWeight, JustOutline, JustShadow, 4);
             DrawWord(context, perfect, ribbon.Perfect.Transform(reflection) + captionOffset, angle,
                 strongerCaptionRim ? ThinPerfectWeight : PerfectWeight,
@@ -176,5 +216,27 @@ namespace MajMusicView
 
         private sealed record Ribbon(Geometry Shape, Rect FadeBounds, Point Center, Point Just, Point Perfect,
             double Angle, IBrush Fill, IPen Edge);
+
+        private sealed class Artwork
+        {
+            internal Ribbon Straight { get; } = CreateRibbon(
+                "M 3,3 L 352,3 L 375,41 L 353,78 L 3,78 Z", new Point(189.5, 54), new Point(3, 0), new Point(114, 0),
+                new Point(305, 36.5), new Point(290, 90), 0);
+            internal Ribbon Arc { get; } = CreateRibbon(
+                "M 20,53 A 498,498 0 0 1 355,40 L 364,81 L 334,109 A 445,445 0 0 0 46,119 Z",
+                new Point(205, 70), new Point(18, 53), new Point(56, 38),
+                new Point(279.5, 58.5), new Point(276, 110), Math.PI / 18);
+            internal Ribbon Wifi { get; } = CreateRibbon(
+                "M 4,124 A 514,514 0 0 1 664,124 L 621,184 A 442,442 0 0 0 47,184 Z",
+                new Point(334, 94), new Point(4, 0), new Point(664, 0),
+                new Point(334, 40), new Point(334, 92), 0, fadeBothEnds: true);
+            internal Geometry Just { get; } = CreateWord("JUST", 93, 24);
+            internal Geometry Perfect { get; } = CreateWord("PERFECT", 118, 17);
+            internal Geometry WideJust { get; } = CreateWord("JUST", 101, 28);
+            internal Geometry ArcPerfect { get; } = CreateWord("PERFECT", 112, 18);
+            internal Geometry WifiPerfect { get; } = CreateWord("PERFECT", 124, 19);
+            internal Geometry WifiDownJust { get; } = CreateWord("JUST", 101, 25.5, -475);
+            internal Geometry WifiDownPerfect { get; } = CreateWord("PERFECT", 130, 18, -430);
+        }
     }
 }

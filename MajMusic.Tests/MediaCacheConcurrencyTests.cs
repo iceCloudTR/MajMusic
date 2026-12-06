@@ -3,6 +3,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using MajMusic.Core.Models;
+using MajMusic.Core.Network;
 using MajMusic.Infrastructure.Downloads;
 using MajMusic.Infrastructure.Network;
 
@@ -24,6 +25,7 @@ namespace MajMusic.Tests
                 await IdenticalContentPinAsync(Path.Combine(root, "identical"));
                 await CancellationAndRetryAsync(Path.Combine(root, "cancel"));
                 await BodyIdleTimeoutAsync(Path.Combine(root, "idle"));
+                await NativeBodyTimeoutAndRetryAsync(Path.Combine(root, "native-timeout"));
                 await ContinuousBodyAsync(Path.Combine(root, "continuous"));
             }
             finally
@@ -240,7 +242,7 @@ namespace MajMusic.Tests
             try
             {
                 await body.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(2));
-                await TestAssert.ThrowsAsync<TimeoutException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+                await TestAssert.ThrowsAsync<SourceRequestTimeoutException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
                 TestAssert.True(pending.IsCompleted, "The response-body deadline, rather than the test's outer deadline, must stop the request.");
                 TestAssert.True(!Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any(),
                     "A stalled response must leave neither a partial body nor a completed object.");
@@ -250,6 +252,48 @@ namespace MajMusic.Tests
                 lifetime.Cancel();
                 body.Release.TrySetResult();
                 await ObserveAsync(pending);
+            }
+        }
+
+        /// <summary>Checks a native deadline after partial progress clears the temporary body and releases waiting reads.</summary>
+        /// <param name="root">The isolated cache directory.</param>
+        /// <returns>A task representing the deadline and retry checks.</returns>
+        private static async Task NativeBodyTimeoutAndRetryAsync(string root)
+        {
+            using var policy = new NetworkAccessPolicy();
+            policy.SetEnabled(true);
+            var bytes = "partial-response"u8.ToArray();
+            using var body = new GatedBodyStream(bytes, prefix: 4, failure: new IOException("The Java body read timed out.",
+                new Java.Net.SocketTimeoutException()));
+            using var stalledTransport = new RoutingTransport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) });
+            using var succeedingTransport = new RoutingTransport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+            using var stalledClient = new HttpClient(stalledTransport);
+            using var succeedingClient = new HttpClient(succeedingTransport);
+            using var cache = new MediaCache(root, stalledClient, policy);
+            using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var resource = Resource("native-body-idle");
+            var progress = new ProgressSink();
+            var first = cache.GetAsync(resource, cancellationToken: lifetime.Token, progress: progress);
+            Task<string>? retry = null;
+            try
+            {
+                await body.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                TestAssert.True(progress.Snapshots.Last() is { ReceivedBytes: 4, IsCompleted: false },
+                    "The native socket must fail after partial progress, not while waiting for response headers.");
+                retry = cache.GetAsync(resource, cancellationToken: lifetime.Token, downloadClient: succeedingClient);
+                body.Release.TrySetResult();
+                await TestAssert.ThrowsAsync<SourceRequestTimeoutException>(() => first.WaitAsync(TimeSpan.FromSeconds(2)));
+                var path = await retry.WaitAsync(TimeSpan.FromSeconds(2));
+                TestAssert.True((await File.ReadAllBytesAsync(path, lifetime.Token)).SequenceEqual(bytes),
+                    "A queued retry must download and publish a new, complete body.");
+                TestAssert.True(!Directory.EnumerateFiles(Path.Combine(root, "partial")).Any(),
+                    "The native timeout must discard partial bytes before the queued retry completes.");
+            }
+            finally
+            {
+                lifetime.Cancel();
+                body.Release.TrySetResult();
+                await ObserveAsync(first, retry ?? Task.CompletedTask);
             }
         }
 
@@ -359,16 +403,20 @@ namespace MajMusic.Tests
             private readonly byte[] _bytes;
             /// <summary>Stores the optional prefix emitted before the pause.</summary>
             private readonly int _prefix;
+            /// <summary>Supplies a transport failure after the paused read is released.</summary>
+            private readonly Exception? _failure;
             /// <summary>Stores the next response byte.</summary>
             private int _position;
 
             /// <summary>Creates a response with a controllable body-read boundary.</summary>
             /// <param name="bytes">The response payload.</param>
             /// <param name="prefix">Bytes to emit after a measurable interval before pausing.</param>
-            public GatedBodyStream(byte[] bytes, int prefix = 0)
+            /// <param name="failure">The optional response-read failure after the pause.</param>
+            public GatedBodyStream(byte[] bytes, int prefix = 0, Exception? failure = null)
             {
                 _bytes = bytes;
                 _prefix = prefix;
+                _failure = failure;
             }
 
             /// <summary>Signals that the response body is waiting for more bytes.</summary>
@@ -405,6 +453,10 @@ namespace MajMusic.Tests
 
                 Blocked.TrySetResult();
                 await Release.Task.WaitAsync(cancellationToken);
+                if (_failure is not null)
+                {
+                    throw _failure;
+                }
                 var count = Math.Min(buffer.Length, _bytes.Length - _position);
                 _bytes.AsMemory(_position, count).CopyTo(buffer);
                 _position += count;

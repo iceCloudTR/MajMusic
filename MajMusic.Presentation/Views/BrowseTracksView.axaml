@@ -16,7 +16,7 @@
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
             <Setter Property="ItemsPanel">
                 <ItemsPanelTemplate>
-                    <views:SongRowsPanel />
+                    <views:ResidentSongRowsPanel />
                 </ItemsPanelTemplate>
             </Setter>
         </Style>

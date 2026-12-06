@@ -12,10 +12,11 @@ namespace MajMusic.Presentation.Theme
         public static readonly StyledProperty<double> ProgressProperty =
             AvaloniaProperty.Register<DrawerReveal, double>(nameof(Progress));
 
-        static DrawerReveal()
-        {
-            AffectsMeasure<DrawerReveal>(ProgressProperty);
-        }
+        private double _naturalHeight;
+        private double _measuredHeight;
+
+        /// <summary>Gets the height still to reveal when the drawer settles.</summary>
+        internal double RemainingHeight => IsVisible && Child?.IsVisible == true ? _naturalHeight - _measuredHeight : 0;
 
         /// <summary>Clips the content to its revealed height.</summary>
         public DrawerReveal()
@@ -38,15 +39,33 @@ namespace MajMusic.Presentation.Theme
             if (change.Property == ProgressProperty)
             {
                 Opacity = Math.Clamp(Progress, 0, 1);
+                if (_measuredHeight != RevealedHeight())
+                {
+                    InvalidateMeasure();
+                }
             }
         }
 
         /// <inheritdoc />
         protected override Size MeasureOverride(Size availableSize)
         {
-            if (Child is not { } child) return default;
+            if (Child is not { } child)
+            {
+                _naturalHeight = _measuredHeight = 0;
+                return default;
+            }
             child.Measure(new Size(availableSize.Width, double.PositiveInfinity));
-            return new Size(child.DesiredSize.Width, child.DesiredSize.Height * Progress);
+            _naturalHeight = child.DesiredSize.Height;
+            _measuredHeight = RevealedHeight();
+            return new Size(child.DesiredSize.Width, _measuredHeight);
+        }
+
+        /// <summary>Uses the same physical-pixel precision as the arranged footer.</summary>
+        private double RevealedHeight()
+        {
+            var height = _naturalHeight * Math.Clamp(Progress, 0, 1);
+            var scale = UseLayoutRounding ? (VisualRoot as TopLevel)?.RenderScaling ?? 1 : 0;
+            return scale > 0 ? Math.Round(height * scale) / scale : height;
         }
 
         /// <inheritdoc />

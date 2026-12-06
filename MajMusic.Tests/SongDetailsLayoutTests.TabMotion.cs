@@ -96,15 +96,16 @@ namespace MajMusic.Tests
                 }
                 var comments = ReadDisc();
                 TapTab(window, details, tabs, 5);
+                TestAssert.True(Difference(comments, ReadDisc()) <= 2, "The first chart-entry frame must still paint the preceding comments.");
+                Advance(95);
+                CheckMoving(1);
+                Advance(300);
                 while (workspace.Preview?.Chart is null || !owner.CanSeek)
                 {
                     await Task.Delay(5, token);
                     Layout(window);
                 }
-                TestAssert.True(Difference(comments, ReadDisc()) <= 2, "The first chart-entry frame must still paint the preceding comments.");
-                Advance(95);
-                CheckMoving(1);
-                Advance(300);
+                Advance(175);
                 var chart = ReadDisc();
                 TestAssert.True(Difference(chart, SKColors.Fuchsia) < 4, "The settled frame must contain the fixture's playfield pixels.");
                 TestAssert.True(BoundsIn(tab, window) == tabBounds, "Revealing chart tools must keep the difficulty tabs in place.");

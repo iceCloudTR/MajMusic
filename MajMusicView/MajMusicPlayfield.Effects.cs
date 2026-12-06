@@ -2,7 +2,9 @@
 
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using MajMusic.Core.Models;
 using static MajMusicView.PlayfieldCoordinates;
 
@@ -102,11 +104,13 @@ namespace MajMusicView
                     DrawRingImpact(context, lane, active);
                 }
             }
+            // Leave at least two physical pixels between the painted trail and the crop edge.
+            var pixelDiameter = Math.Min(Bounds.Width, Bounds.Height) * ((VisualRoot as TopLevel)?.RenderScaling ?? 1);
             for (var lane = 1; lane <= impacts.Length; lane++)
             {
                 if (impacts[lane - 1] is { } active)
                 {
-                    DrawRingJudgmentTrail(context, lane, active);
+                    DrawRingJudgmentTrail(context, lane, active, pixelDiameter >= 180);
                 }
             }
         }
@@ -162,7 +166,8 @@ namespace MajMusicView
             if (double.IsFinite(fireworkTime))
             {
                 var visualTime = _liveFrame ? Stopwatch.GetElapsedTime(_visualClockStart).TotalSeconds : _seconds;
-                DrawFirework(context, fireworkPoint, EffectAge(fireworkTime), visualTime);
+                var pixelDiameter = Math.Min(Bounds.Width, Bounds.Height) * ((VisualRoot as TopLevel)?.RenderScaling ?? 1);
+                DrawFirework(context, fireworkPoint, EffectAge(fireworkTime), visualTime, pixelDiameter);
             }
         }
 
@@ -186,7 +191,25 @@ namespace MajMusicView
                 DrawFlashShape(context, FlashSpark, track.Judgment, .51, 0, WarmFlash, FlashEdge);
                 return;
             }
-            PlayfieldSlideJudgment.Draw(context, pose, opacity);
+            PlayfieldSlideJudgment.Draw(context, pose, opacity, opacity >= 1 && CanReuseOpaqueRibbon());
+        }
+
+        private bool CanReuseOpaqueRibbon()
+        {
+            if (!OperatingSystem.IsAndroid() || !_liveFrame || _paused || _fraction != 1)
+            {
+                return false;
+            }
+
+            // Flattened artwork can blend differently from separate vectors during a drawer fade.
+            for (Visual? visual = this; visual is not null; visual = visual.GetVisualParent())
+            {
+                if (visual.Opacity < 1)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static void DrawFlashShape(DrawingContext context, StreamGeometry geometry, Point origin, double size,

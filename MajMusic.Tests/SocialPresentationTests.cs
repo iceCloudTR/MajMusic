@@ -22,8 +22,29 @@ namespace MajMusic.Tests
             await ValidateCapturedComposerAsync(timeout.Token);
             await ValidateDraftRefreshAsync(timeout.Token);
             await ValidateFailedComposerAsync(timeout.Token);
+            await ValidateCommentTimeoutAsync(timeout.Token);
             await ValidateCommentPaginationAsync(timeout.Token);
             await ValidateLocalSourceBoundaryAsync(timeout.Token);
+        }
+
+        /// <summary>Verifies that a comment timeout releases the panel and that refresh can recover.</summary>
+        /// <param name="token">Cancels a stalled presentation test.</param>
+        private static async Task ValidateCommentTimeoutAsync(CancellationToken token)
+        {
+            var workspace = new SocialWorkspace();
+            await using var model = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
+            await PrepareAsync(model, token);
+            workspace.CommentsOverride = (_, _, _, _) => Task.FromException<TrackCommentPage>(new TimeoutException());
+            model.SelectedTrack = workspace.Library[0];
+            model.IsSongDetailsExpanded = true;
+            await model.SongSocialUpdate.WaitAsync(token);
+            TestAssert.True(!model.IsSongSocialLoading && model.SongSocialStatus == "评论请求超时，点击刷新重试",
+                "A timeout leaves a visible failure message and ends the loading state.");
+
+            workspace.CommentsOverride = null;
+            await TestAssert.ExecuteAsync(model.RefreshSongSocialCommand).WaitAsync(token);
+            TestAssert.True(model.SongSocialStatus.Length == 0 && model.SongComments.Count > 0,
+                "A successful refresh after a timeout restores the discussion.");
         }
 
         /// <summary>Discards an old chart's comments while the newly inspected chart and playing queue remain independent.</summary>

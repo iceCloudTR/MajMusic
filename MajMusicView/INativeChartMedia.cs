@@ -14,7 +14,16 @@ namespace MajMusicView
         /// <summary>Gets the current position of the platform audio clock.</summary>
         double Position { get; }
 
-        /// <summary>Gets whether the audio clock is moving.</summary>
+        /// <summary>Gets one coherent sample for drawing and scheduling chart events.</summary>
+        /// <param name="requestedRate">The active practice rate for platforms without a separate clock rate.</param>
+        /// <returns>The source position and the current playback clock rate, which can be zero during an audio transition.</returns>
+        (double Position, double Rate) ReadClock(double requestedRate) => (Position, Playing ? requestedRate : 0);
+
+        /// <summary>Reads the latest projected audio clock without using native thread-affine media objects.</summary>
+        /// <returns>The current position and rate from a thread-safe clock, or null when frames use the worker sample.</returns>
+        (double Position, double Rate)? ReadVisualClock() => null;
+
+        /// <summary>Gets whether the transport is in its playing state.</summary>
         bool Playing { get; }
 
         /// <summary>Gets the current composited video frame, when a PV is available.</summary>

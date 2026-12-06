@@ -66,6 +66,7 @@ namespace MajMusic.Tests
                     await ValidateRevealsAsync(window, view, model, output, timeout.Token);
                     await ValidateDirectoryPagesAsync(window, view, model, timeout.Token);
                     await ValidateResponsiveInterruptionAsync(window, view, output, timeout.Token);
+                    await ValidateColdMobileNavigationAsync(window, model, timeout.Token);
                 }
                 finally
                 {
@@ -504,15 +505,15 @@ namespace MajMusic.Tests
             window.Height = 844;
             Pump(window);
             var mobile = view.GetVisualDescendants().OfType<MobileMusicView>().Single();
-            var host = mobile.FindControl<MusicSurfaceHost>("MobileSectionHost")!;
+            var host = mobile.FindControl<MobileSectionDeck>("MobileSectionHost")!;
             view.NavigateToSection(4);
-            var changing = await SampleAsync(window, () => ReadSlideProgress(host), 110, token,
+            var changing = await SampleAsync(window, () => host.TransitionProgress, 110, token,
                 () => SaveFrame(window, Path.Combine(output, "ui-arc-motion-mobile-page-middle.png")));
-            await SampleAsync(window, () => ReadSlideProgress(host), 340, token);
+            await SampleAsync(window, () => host.TransitionProgress, 340, token);
             TestAssert.True(changing.Any(value => value > 0 && value < 0.99) && Math.Abs(host.TransitionProgress - 1) < 0.001,
                 "Actual mobile page replacement must render intermediate whole-surface Arc frames and settle fully visible.");
             view.NavigateToSection(0);
-            await SampleAsync(window, () => ReadSlideProgress(host), 420, token);
+            await SampleAsync(window, () => host.TransitionProgress, 420, token);
             var mobileSearch = mobile.GetVisualDescendants().OfType<SearchRevealPanel>().Single(control => control.Name == "MobileSearchReveal");
             var searchHost = (Border)mobileSearch.Children[1];
             var browser = mobile.GetVisualDescendants().OfType<BrowseTracksView>().Single(control => control.Name == "MobileSongBrowser");
@@ -560,12 +561,50 @@ namespace MajMusic.Tests
                 && tools.TransitionProgress == 1 && footer.TransitionProgress == 1 && BoundsIn(browser, window) == expectedBrowser,
                 "Changing phone browse modes animates their tools and reserves the same browser viewport.");
             view.NavigateToSection(2);
-            await SampleAsync(window, () => ReadSlideProgress(host), 25, token);
+            await SampleAsync(window, () => host.TransitionProgress, 25, token);
             window.Width = 1100;
             window.Height = 760;
             await SampleAsync(window, () => ReadSlideProgress(page), 420, token);
             TestAssert.True(!view.IsMobileLayout && view.SelectedSectionIndex == 2 && Math.Abs(page.TransitionProgress - 1) < 0.001
                 && Math.Abs(host.TransitionProgress - 1) < 0.001, "Resizing away during page motion must cancel detached animations without leaving a detached snapshot.");
+        }
+
+        /// <summary>Exercises immediate motion and a superseded cold destination before idle preparation.</summary>
+        private static async Task ValidateColdMobileNavigationAsync(Window window, MainViewModel model, CancellationToken token)
+        {
+            window.Width = 390;
+            window.Height = 844;
+            var shell = new MainView(useViewportAspectRatio: true) { DataContext = model };
+            window.Content = shell;
+            Pump(window);
+            var host = shell.GetVisualDescendants().OfType<MobileSectionDeck>().Single();
+            var home = host.ActivePage;
+
+            shell.NavigateToSection(2);
+            Dispatcher.UIThread.RunJobs();
+            var directories = host.ActivePage!;
+            TestAssert.True(!ReferenceEquals(home, directories) && !host.TransitionUpdate.IsCompleted
+                && !host.IsPrepared(directories) && !directories.IsVisible,
+                "A first tap must move a reserved pane before preparing its controls.");
+
+            shell.NavigateToSection(3);
+            Dispatcher.UIThread.RunJobs();
+            var accounts = host.ActivePage!;
+            TestAssert.True(!ReferenceEquals(directories, accounts) && !host.IsPrepared(accounts),
+                "Retargeting an unready page must immediately give the latest selection its own pane.");
+            while (!host.IsPrepared(accounts))
+            {
+                Pump(window);
+                await Task.Delay(5, token);
+            }
+            TestAssert.True(ReferenceEquals(accounts, host.ActivePage) && accounts.IsEffectivelyVisible
+                && !directories.IsVisible && !host.IsPrepared(directories),
+                "Only the latest request may reveal a cold destination during navigation.");
+
+            shell.NavigateToSection(0);
+            Dispatcher.UIThread.RunJobs();
+            TestAssert.True(ReferenceEquals(home, host.ActivePage) && home!.IsEffectivelyVisible,
+                "Returning to an existing page must use its prepared controls immediately.");
         }
 
         /// <summary>Advances real frames while a home update waits for its target's entry animation.</summary>

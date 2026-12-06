@@ -3,6 +3,7 @@
 using Avalonia;
 using Avalonia.Android;
 using MajMusic.Presentation.Theme;
+using global::Android.App;
 using global::Android.Runtime;
 
 namespace MajMusic.Android
@@ -11,6 +12,9 @@ namespace MajMusic.Android
     [global::Android.App.Application]
     public sealed class AndroidApplication : AvaloniaAndroidApplication<MobileApplication>
     {
+        /// <summary>Fits the chart skin and visible covers in the GPU cache on devices with sufficient memory.</summary>
+        private const long ChartGpuCacheBytes = 64L * 1024 * 1024;
+
         /// <summary>Creates the Android application wrapper from its Java peer.</summary>
         /// <param name="javaReference">The native Java application handle.</param>
         /// <param name="transfer">The ownership of the native handle.</param>
@@ -23,7 +27,12 @@ namespace MajMusic.Android
         /// <returns>The configured application builder.</returns>
         protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
         {
-            return AndroidTypography.Configure(base.CustomizeAppBuilder(builder)).UseMajMusicArc();
+            var configured = AndroidTypography.Configure(base.CustomizeAppBuilder(builder));
+            if (GetSystemService(ActivityService) is ActivityManager { IsLowRamDevice: false })
+            {
+                configured = configured.With(new SkiaOptions { MaxGpuResourceSizeBytes = ChartGpuCacheBytes });
+            }
+            return configured.UseMajMusicArc();
         }
     }
 }

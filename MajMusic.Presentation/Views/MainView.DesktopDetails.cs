@@ -58,9 +58,6 @@ namespace MajMusic.Presentation.Views
             var destination = details.FindControl<ContentControl>("DesktopSongSummarySlot")!;
             this.FindControl<SharedSongCardFlight>("DesktopSongCardFlight")!.Configure(source, destination, _desktopSongCard);
             library.SizeChanged += (_, args) => details.SetCompactWidth(DesktopLibraryGrid.GetCompactInspectorWidth(args.NewSize.Width));
-            DataContextChanged += OnDesktopDetailsContextChanged;
-            AttachedToVisualTree += OnDesktopDetailsAttached;
-            DetachedFromVisualTree += OnDesktopDetailsDetached;
             _desktopSongCard.SizeChanged += OnDesktopSongCardSizeChanged;
         }
 
@@ -117,11 +114,14 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The changed detail state.</param>
         private void OnDesktopDetailsStateChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(MainViewModel.IsSongDetailsExpanded) && _desktopDetailsOwner?.IsSongDetailsExpanded == false
-                && Bounds.Width > 0 && IsMobileLayout != (Bounds.Width < 680))
+            if (e.PropertyName == nameof(MainViewModel.IsChartFullscreen))
             {
-                // Fullscreen rotation keeps its host. Reconcile the shell after leaving details.
-                Dispatcher.UIThread.Post(() => UpdateResponsiveShell(Bounds.Width), DispatcherPriority.Loaded);
+                ApplyResponsiveSafeArea();
+                if (_desktopDetailsOwner?.IsChartFullscreen == false)
+                {
+                    // Keep the live practice surface through rotation and reconcile after fullscreen ends.
+                    Dispatcher.UIThread.Post(() => UpdateResponsiveShell(Bounds.Size), DispatcherPriority.Loaded);
+                }
             }
             if (e.PropertyName == nameof(MainViewModel.IsSongDetailsExpanded) && !IsMobileLayout)
             {

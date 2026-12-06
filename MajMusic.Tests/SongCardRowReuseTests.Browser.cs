@@ -1,7 +1,12 @@
 #nullable enable
 
 using System.Collections.Specialized;
+using System.Collections.ObjectModel;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
@@ -71,9 +76,9 @@ namespace MajMusic.Tests
                     && BrowserCards(view.GetVisualDescendants().OfType<BrowseTracksView>().Single()).Any(card => ((SongCardViewModel)card.DataContext!).Cover is not null),
                     "The first real playlist must realize its local artwork before recording control references.");
                 var browser = view.GetVisualDescendants().OfType<BrowseTracksView>().Single();
-                var list = browser.ActiveList;
+                var list = (BrowseCardListBox)browser.ActiveList;
                 var original = new HashSet<SongCard>(BrowserCards(browser), ReferenceEqualityComparer.Instance);
-                TestAssert.True(original.Count > 0 && list.GetVisualDescendants().OfType<VirtualizingStackPanel>().Any(),
+                TestAssert.True(original.Count > 0 && list.GetVisualDescendants().OfType<ResidentSongRowsPanel>().Any(),
                     "The fixture must use actual realized song controls under the native virtualizing panel.");
                 model.BrowseRows.CollectionChanged += observeReset;
                 await model.OpenPlaylistFromMenuAsync(model.Playlists.Single(item => item.Id == "row-browser-playlist-1"));
@@ -85,6 +90,11 @@ namespace MajMusic.Tests
                     $"A real catalog change must update stable row slots without a native Reset: resets={resets}, original={original.Count}, replacement={replacement.Count}, reused={replacement.Count(original.Contains)}.");
                 TestAssert.True(replacement.All(card => int.Parse(((SongCardViewModel)card.DataContext!).Track.Id[12..]) >= 50),
                     "Every reused visible card must own the replacement playlist rather than its previous row.");
+                await ValidateFirstTouchScrollAsync(window, list);
+                ValidateResidentScroll(window, list);
+                await ValidateRapidTouchSkipAsync(window, list);
+                ValidateRapidScrollbarSkip(window, list);
+                ValidateResidentCollectionChanges(window, list);
 
                 list.Focus();
                 window.KeyPressQwerty(PhysicalKey.End, RawInputModifiers.None);
@@ -92,6 +102,8 @@ namespace MajMusic.Tests
                 Pump(window);
                 TestAssert.Equal("row-browser-099", model.SelectedBrowseTrack?.Id,
                     "End navigation must still select the last song after row-container recycling.");
+                TestAssert.True(list.ContainerFromIndex(list.Items.Count - 1) is { } last && ReferenceEquals(last.DataContext, list.Items[^1]),
+                    "End navigation must bring the corresponding final row into the real viewport.");
                 var looseColumns = model.BrowseColumns;
                 model.SelectedCardLayout = SongCardLayout.Small;
                 Pump(window);
@@ -137,6 +149,208 @@ namespace MajMusic.Tests
             {
                 model.BrowseRows.CollectionChanged -= observeReset;
                 window.Close();
+            }
+        }
+
+        private static async Task ValidateFirstTouchScrollAsync(Window window, BrowseCardListBox list)
+        {
+            var scroll = list.GetVisualDescendants().OfType<ScrollViewer>()
+                .First(viewer => ReferenceEquals(viewer.TemplatedParent, list));
+            var presenter = scroll.GetVisualDescendants().OfType<ScrollContentPresenter>().First();
+            var probe = new SongCard();
+            bool ProbeDeferral()
+            {
+                var deferred = list.TryDeferCard(probe);
+                list.CancelDeferredCard(probe);
+                return deferred;
+            }
+
+            await UntilAsync(window, () => !ProbeDeferral(), "The list must start from an idle viewport.");
+            var previous = presenter.Offset.Y;
+            presenter.RaiseEvent(new ScrollGestureEventArgs(ScrollGestureEventArgs.GetNextFreeId(), new Vector(0, 2)));
+            TestAssert.True(presenter.Offset.Y > previous && ProbeDeferral(),
+                "The first small vertical touch step must defer optional card work before viewport layout.");
+            Pump(window);
+            TestAssert.True(list.ContainerFromIndex(0) is { } first && ReferenceEquals(first.DataContext, list.Items[0]),
+                "A slow touch step must still display the actual row.");
+            scroll.Offset = default;
+            Pump(window);
+        }
+
+        private static async Task ValidateRapidTouchSkipAsync(Window window, BrowseCardListBox list)
+        {
+            var panel = list.GetVisualDescendants().OfType<ResidentSongRowsPanel>().Single();
+            var scroll = list.GetVisualDescendants().OfType<ScrollViewer>()
+                .First(viewer => ReferenceEquals(viewer.TemplatedParent, list));
+            var presenter = scroll.GetVisualDescendants().OfType<ScrollContentPresenter>().First();
+            var rowHeight = list.ContainerFromIndex(0)!.DesiredSize.Height;
+            var destination = scroll.Viewport.Height + 3 * rowHeight;
+            presenter.RaiseEvent(new ScrollGestureEventArgs(ScrollGestureEventArgs.GetNextFreeId(), new Vector(0, destination)));
+            Pump(window);
+            var index = (int)Math.Floor(scroll.Offset.Y / rowHeight);
+            TestAssert.True(index >= 3 && list.ContainerFromIndex(index) is null
+                && panel.Children.Any(control => !control.IsHitTestVisible && control.Bounds.Height > rowHeight),
+                "A fast touch jump must keep moving using the placeholder layer before rebinding its destination chart.");
+            await UntilAsync(window, () => list.ContainerFromIndex(index) is { } row && ReferenceEquals(row.DataContext, list.Items[index]),
+                "After the touch goes idle, its destination must hydrate with the real song and restore container lookup.");
+            var returnId = ScrollGestureEventArgs.GetNextFreeId();
+            presenter.RaiseEvent(new ScrollGestureEventArgs(returnId, new Vector(0, -destination)));
+            Pump(window);
+            presenter.RaiseEvent(new ScrollGestureEndedEventArgs(returnId));
+            Pump(window);
+            TestAssert.True(scroll.Offset.Y == 0 && list.ContainerFromIndex(0) is { } first && ReferenceEquals(first.DataContext, list.Items[0]),
+                "Ending the same gesture must immediately restore real rows at its final offset.");
+        }
+
+        /// <summary>Scrubbing the thumb renders the new viewport before binding its final song rows.</summary>
+        private static void ValidateRapidScrollbarSkip(Window window, ListBox list)
+        {
+            var panel = list.GetVisualDescendants().OfType<ResidentSongRowsPanel>().Single();
+            var scroll = list.GetVisualDescendants().OfType<ScrollViewer>().First(viewer => ReferenceEquals(viewer.TemplatedParent, list));
+            var thumb = scroll.GetVisualDescendants().OfType<Thumb>()
+                .First(control => control.TemplatedParent is ScrollBar { Orientation: Avalonia.Layout.Orientation.Vertical } && control.IsEffectivelyVisible);
+            var scrollbar = (ScrollBar)thumb.TemplatedParent!;
+            var start = thumb.TranslatePoint(new Point(thumb.Bounds.Width / 2, thumb.Bounds.Height / 2), window)!.Value;
+            var destination = start + new Vector(0, scrollbar.Bounds.Height * .6);
+            var rowHeight = list.ContainerFromIndex(0)!.DesiredSize.Height;
+            window.MouseMove(start);
+            window.MouseDown(start, MouseButton.Left);
+            try
+            {
+                window.MouseMove(destination, RawInputModifiers.LeftMouseButton);
+                Pump(window);
+                var index = (int)Math.Floor(scroll.Offset.Y / rowHeight);
+                TestAssert.True(index > 3 && list.ContainerFromIndex(index) is null,
+                    "A rapid thumb drag must move to its destination without synchronously reformatting every traversed row.");
+                TestAssert.True(panel.Children.Any(control => !control.IsHitTestVisible && control.Bounds.Height > rowHeight),
+                    "The rapid-drag placeholder layer must fill the visible viewport while real rows are pending.");
+                window.MouseUp(destination, MouseButton.Left);
+                Pump(window);
+                TestAssert.True(list.ContainerFromIndex(index) is { } realized && ReferenceEquals(realized.DataContext, list.Items[index]),
+                    "Releasing the thumb must hydrate the actual destination chart and update its selection mapping.");
+            }
+            finally
+            {
+                if (list is BrowseCardListBox { IsScrollbarDragging: true })
+                {
+                    window.MouseUp(destination, MouseButton.Left);
+                }
+                scroll.Offset = default;
+                Pump(window);
+            }
+        }
+
+        /// <summary>Verifies that long jumps rebind a bounded set of rows without detaching their styled trees.</summary>
+        private static void ValidateResidentScroll(Window window, ListBox list)
+        {
+            var panel = list.GetVisualDescendants().OfType<ResidentSongRowsPanel>().Single();
+            var scroll = list.GetVisualDescendants().OfType<ScrollViewer>().First(viewer => ReferenceEquals(viewer.TemplatedParent, list));
+            var initialRows = panel.Children.ToArray();
+            var rowHeight = initialRows[0].DesiredSize.Height;
+            var detached = 0;
+            EventHandler<VisualTreeAttachmentEventArgs> onDetach = (_, _) => detached++;
+            var originalCards = list.GetVisualDescendants().OfType<SongCard>()
+                .Where(card => card.IsVisible && card.DataContext is SongCardViewModel).ToArray();
+            var intermediateClears = new HashSet<SongCard>();
+            EventHandler onCardContext = (sender, _) =>
+            {
+                if (sender is SongCard { DataContext: null } card)
+                {
+                    intermediateClears.Add(card);
+                }
+            };
+            foreach (var card in originalCards)
+            {
+                card.DataContextChanged += onCardContext;
+            }
+            foreach (var row in initialRows)
+            {
+                row.DetachedFromVisualTree += onDetach;
+            }
+            try
+            {
+                var maximum = scroll.Extent.Height - scroll.Viewport.Height;
+                TestAssert.True(maximum > scroll.Viewport.Height && rowHeight > 0,
+                    "The scroll fixture must cover nonoverlapping ranges of real song rows.");
+                foreach (var fraction in new[] { .75, .2, .9, .0 })
+                {
+                    scroll.Offset = new Vector(0, maximum * fraction);
+                    Pump(window);
+                    var realized = list.GetRealizedContainers().ToArray();
+                    TestAssert.True(realized.Length > 0 && realized.All(container =>
+                        list.IndexFromContainer(container) is var index && index >= 0 && ReferenceEquals(container.DataContext, list.Items[index])),
+                        "A viewport jump must display containers bound to the current indexed rows.");
+                    TestAssert.True(realized.Any(container => list.IndexFromContainer(container) == (int)Math.Floor(scroll.Offset.Y / rowHeight)),
+                        "A viewport jump must realize its first visible row.");
+                    TestAssert.True(panel.Children.Count <= Math.Ceiling(scroll.Viewport.Height / rowHeight) + 2,
+                        "The attached pool must stay bounded by the viewport as scrolling visits disjoint ranges.");
+                    TestAssert.True(!intermediateClears.Any(card => card.IsVisible && card.DataContext is SongCardViewModel),
+                        "Immediately reused card controls must swap straight to their next song without a null binding.");
+                    intermediateClears.Clear();
+                }
+                TestAssert.Equal(0, detached, "The original styled rows must stay attached through repeated physical scrolling.");
+
+                var focused = list.ContainerFromIndex(0)!;
+                TestAssert.True(focused.Focus(), "The fixture's first native list item must accept keyboard focus.");
+                scroll.Offset = new Vector(0, maximum * .8);
+                Pump(window);
+                TestAssert.True(focused.IsKeyboardFocusWithin && list.IndexFromContainer(focused) == 0,
+                    "Scrolling a focused row out of view must keep its identity until focus moves.");
+                list.Focus();
+                scroll.Offset = default;
+                Pump(window);
+            }
+            finally
+            {
+                foreach (var card in originalCards)
+                {
+                    card.DataContextChanged -= onCardContext;
+                }
+                foreach (var row in initialRows)
+                {
+                    row.DetachedFromVisualTree -= onDetach;
+                }
+            }
+        }
+
+        /// <summary>Checks collection index changes and retirement of an entire resident panel.</summary>
+        private static void ValidateResidentCollectionChanges(Window window, ListBox list)
+        {
+            var originalSource = list.ItemsSource;
+            var originalPanel = list.ItemsPanel;
+            var rows = new ObservableCollection<object?>(list.Items);
+            try
+            {
+                list.ItemsSource = rows;
+                Pump(window);
+                var retained = list.ContainerFromIndex(1)!;
+                var row = (SongCardRow)rows[1]!;
+                list.SelectedItem = row;
+                rows.Insert(0, new SongCardRow(row.Tracks, row.Columns));
+                Pump(window);
+                TestAssert.True(ReferenceEquals(retained, list.ContainerFromIndex(2)) && ReferenceEquals(list.SelectedItem, row),
+                    "An insert before a visible selected song row must update its index without replacing the container or selection.");
+                retained.Focus();
+                rows.Move(2, 0);
+                Pump(window);
+                TestAssert.True(ReferenceEquals(retained, list.ContainerFromIndex(0)) && ReferenceEquals(retained.DataContext, row),
+                    $"Moving an attached row must carry its existing container to the destination index, found {list.IndexFromContainer(retained)}.");
+                list.SelectedItem = row;
+                rows.RemoveAt(0);
+                Pump(window);
+                TestAssert.True(!ReferenceEquals(list.SelectedItem, row), "Removing a row must clear any selection it owned.");
+
+                var retired = ((ResidentSongRowsPanel)list.ItemsPanelRoot!).Children.ToArray();
+                list.ItemsPanel = new FuncTemplate<Panel?>(() => new ResidentSongRowsPanel());
+                Pump(window);
+                TestAssert.True(retired.All(container => container.Parent is null && !container.IsAttachedToVisualTree()),
+                    "Replacing the panel must release both the visual and logical parent of each retired pooled row.");
+            }
+            finally
+            {
+                list.ItemsPanel = originalPanel;
+                list.ItemsSource = originalSource;
+                Pump(window);
             }
         }
 

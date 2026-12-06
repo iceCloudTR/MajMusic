@@ -4,6 +4,7 @@ using System.Net;
 using System.Text.Json;
 using MajMusic.Core.Abstractions;
 using MajMusic.Core.Models;
+using MajMusic.Core.Network;
 using MajMusic.Infrastructure.Network;
 
 namespace MajMusic.Infrastructure.Application
@@ -132,12 +133,8 @@ namespace MajMusic.Infrastructure.Application
             {
                 return await provider.GetCurrentUsernameAsync(token).ConfigureAwait(false);
             }
-            catch (HttpRequestException exception) when (exception.StatusCode != HttpStatusCode.Unauthorized)
-            {
-                token.ThrowIfCancellationRequested();
-                return null;
-            }
-            catch (JsonException)
+            catch (Exception exception) when (exception is SourceRequestTimeoutException or JsonException
+                or HttpRequestException { StatusCode: not HttpStatusCode.Unauthorized })
             {
                 token.ThrowIfCancellationRequested();
                 return null;

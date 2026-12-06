@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
@@ -7,7 +8,9 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Rendering;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.Theme;
 using TKCode.Arc.Motion;
@@ -15,13 +18,17 @@ using TKCode.Arc.Motion;
 namespace MajMusic.Presentation.Views
 {
     /// <summary>Displays Simai source as a fixed-focus, playback-synchronized list.</summary>
-    public class ChartSourceReader : Control
+    public class ChartSourceReader : Control, ICustomHitTest
     {
         internal const double LineHeight = 44;
 
         private const double Inset = 14;
         private const double NoteFadeSeconds = .5;
         private const int MaximumNotePulses = 48;
+        private const int PreparedLookAhead = 3;
+        private const int RetainedRows = 48;
+        private const int RetainedChunks = 192;
+        private const int ChunksPerFrame = 4;
         private static readonly MotionSpec NoteFadeClock = MotionSpec.Tween(TimeSpan.FromSeconds(NoteFadeSeconds), new LinearEasing());
         private static readonly IBrush LightFocus = new ImmutableSolidColorBrush(Color.Parse("#12615CCC"));
         private static readonly IBrush DarkFocus = new ImmutableSolidColorBrush(Color.Parse("#1AACA2FF"));
@@ -43,7 +50,7 @@ namespace MajMusic.Presentation.Views
         private SimaiSourceNote? _lastPulsedNote;
         private int? _activeLine;
         private SimaiSourceNote? _activeNote;
-        private SimaiSourceNote? _pressedNote;
+        private NoteHit? _pressedHit;
         private int _difficulty;
         private double _verticalTarget;
         private double _horizontalTarget;
@@ -53,6 +60,9 @@ namespace MajMusic.Presentation.Views
         private bool _following = true;
         private bool _hasPosition;
         private bool _dark = true;
+        private bool _layoutWarmupQueued;
+        private int _layoutGeneration;
+        private (int First, int Last)? _lastWarmupBand;
         private IPointer? _pointer;
         private int _dragLine;
         private Point _dragOrigin;
@@ -87,6 +97,7 @@ namespace MajMusic.Presentation.Views
             if (_difficulty != difficulty)
             {
                 _difficulty = difficulty;
+                _pressedHit = null;
                 if (IsSingleLine)
                 {
                     // A new difficulty occupies another source block. Position its first line directly.
@@ -114,6 +125,7 @@ namespace MajMusic.Presentation.Views
             }
             ClearLayouts();
             Document = document;
+            _pressedHit = null;
             _activeLine = null;
             _activeNote = null;
             ResetNoteHighlights();
@@ -272,6 +284,7 @@ namespace MajMusic.Presentation.Views
             _noteClock = null;
             _verticalMotion = _horizontalMotion = null;
             _animatedLine = -1;
+            _pressedHit = null;
             ClearLayouts();
             base.OnDetachedFromVisualTree(e);
         }
@@ -291,6 +304,10 @@ namespace MajMusic.Presentation.Views
         }
 
         /// <inheritdoc />
+        bool ICustomHitTest.HitTest(Point point) => LastLine >= 0 && TextWidth > 0
+            && (!IsSingleLine || _activeLine is not null) && new Rect(Bounds.Size).Contains(point);
+
+        /// <inheritdoc />
         public override void Render(DrawingContext context)
         {
             base.Render(context);
@@ -299,11 +316,10 @@ namespace MajMusic.Presentation.Views
             {
                 return;
             }
-            context.DrawRectangle(Brushes.Transparent, null, viewport);
             var middle = viewport.Height / 2;
-            var halfRows = middle / RowPitch;
-            var first = Math.Max(0, (int)Math.Floor(CenteredLine - halfRows - 0.5));
-            var last = Math.Min(LastLine, (int)Math.Ceiling(CenteredLine + halfRows + 0.5));
+            var (first, last) = GetVisibleRows();
+            var warmup = _lastWarmupBand != (first, last);
+            var animateNotes = AnimateScroll;
 
             if (_following && _activeLine is not null)
             {
@@ -325,11 +341,108 @@ namespace MajMusic.Presentation.Views
                     continue;
                 }
                 using var fade = context.PushOpacity(opacity);
-                DrawLine(context, index, y, active);
+                var line = GetLine(index);
+                var offset = GetLineHorizontalOffset(index);
+                warmup |= line.NeedsPreparation(offset + TextWidth);
+                if (line.Width > offset || line.IsComplete)
+                {
+                    DrawLine(context, index, y, active, animateNotes, line, offset);
+                }
+                else
+                {
+                    var width = Math.Min(TextWidth * .65, Document!.Lines[index].Text.Length * 6.0);
+                    context.DrawRectangle(_dark ? DarkScroll : LightScroll, null,
+                        new Rect(Inset, y - 4, width, 8), 4, 4);
+                }
+            }
+            if (warmup)
+            {
+                QueueLayoutWarmup();
+            }
+        }
+
+        private (int First, int Last) GetVisibleRows()
+        {
+            var halfRows = Bounds.Height / (2 * RowPitch);
+            return (Math.Max(0, (int)Math.Floor(CenteredLine - halfRows - .5)),
+                Math.Min(LastLine, (int)Math.Ceiling(CenteredLine + halfRows + .5)));
+        }
+
+        private void QueueLayoutWarmup()
+        {
+            if (_layoutWarmupQueued || TopLevel.GetTopLevel(this) is not { } topLevel)
+            {
+                return;
+            }
+            _layoutWarmupQueued = true;
+            var generation = _layoutGeneration;
+            topLevel.RequestAnimationFrame(_ => Dispatcher.UIThread.Post(() => WarmLayouts(generation), DispatcherPriority.Background));
+        }
+
+        private void WarmLayouts(int generation)
+        {
+            if (generation != _layoutGeneration)
+            {
+                return;
+            }
+            _layoutWarmupQueued = false;
+            if (!IsEffectivelyVisible || TextWidth <= 0 || Bounds.Height <= 0 || LastLine < 0 || IsSingleLine && _activeLine is null)
+            {
+                return;
+            }
+
+            var (first, last) = GetVisibleRows();
+            _lastWarmupBand = (first, last);
+            var ready = true;
+            var chunks = 0;
+            var started = Stopwatch.GetTimestamp();
+            var center = Math.Clamp((int)Math.Round(CenteredLine), first, last);
+            for (var distance = 0; ready && distance <= Math.Max(center - first, last - center); distance++)
+            {
+                ready = (center - distance < first || WarmRow(center - distance))
+                    && (distance == 0 || center + distance > last || WarmRow(center + distance));
+            }
+            for (var extra = 1; ready && extra <= PreparedLookAhead && !IsSingleLine; extra++)
+            {
+                ready = (first - extra < 0 || WarmRow(first - extra)) && (last + extra > LastLine || WarmRow(last + extra));
+            }
+            TrimLayouts(first, last);
+            if (chunks != 0)
+            {
+                InvalidateVisual();
+            }
+            if (!ready)
+            {
+                QueueLayoutWarmup();
+            }
+
+            bool WarmRow(int index)
+            {
+                var line = GetLine(index);
+                var right = GetLineHorizontalOffset(index) + TextWidth;
+                while (line.NeedsPreparation(right))
+                {
+                    // Shape only a small prefix per frame, even if the file contains one enormous physical line.
+                    if (chunks >= ChunksPerFrame || (chunks != 0 && Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 1.5))
+                    {
+                        return false;
+                    }
+                    line.PrepareNextChunk();
+                    chunks++;
+                }
+                return true;
+            }
+        }
+
+        private void TrimLayouts(int first, int last)
+        {
+            if (_lines.Count <= last - first + 1 + RetainedRows && _lines.Values.Sum(line => line.PreparedChunkCount) <= RetainedChunks)
+            {
+                return;
             }
             foreach (var (index, line) in _lines)
             {
-                if ((index < first - 1 || index > last + 1) && index != _activeLine)
+                if (index != _activeLine && (index < first - PreparedLookAhead || index > last + PreparedLookAhead))
                 {
                     line.Dispose();
                     _lines.Remove(index);
@@ -344,17 +457,21 @@ namespace MajMusic.Presentation.Views
             context.DrawRectangle(_dark ? DarkAccent : LightAccent, null, new Rect(4, y - 7, 2, 14), 1, 1);
         }
 
-        private void DrawLine(DrawingContext context, int index, double y, bool active)
+        private void DrawLine(DrawingContext context, int index, double y, bool active, bool animateNotes,
+            ChartSourceReaderLine line, double offset)
         {
-            var line = GetLine(index);
             var clipped = new Rect(Inset, y - RowPitch / 2, TextWidth, RowPitch);
-            var overflow = Math.Max(0, line.Width - clipped.Width);
-            var offset = Math.Min(GetLineHorizontalOffset(index), overflow);
+            var estimatedWidth = line.EstimatedWidth;
+            var overflow = Math.Max(0, estimatedWidth - clipped.Width);
+            if (line.IsComplete)
+            {
+                offset = Math.Min(offset, overflow);
+            }
             var origin = new Point(Inset - offset, y - line.Height / 2);
             var marksClip = new Rect(clipped.X - 3, clipped.Y, clipped.Width + 6, clipped.Height);
             using (context.PushClip(marksClip))
             {
-                if (AnimateScroll)
+                if (animateNotes)
                 {
                     var now = _noteClock?.Value ?? 0;
                     foreach (var pulse in _notePulses)
@@ -384,8 +501,8 @@ namespace MajMusic.Presentation.Views
 
             if (overflow > 0 && (_hoveredLine == index || (_panAxis == PanAxis.Horizontal && _dragLine == index)))
             {
-                var width = Math.Clamp(clipped.Width * clipped.Width / line.Width, Math.Min(16, clipped.Width), clipped.Width);
-                var x = Inset + (clipped.Width - width) * offset / overflow;
+                var width = Math.Clamp(clipped.Width * clipped.Width / estimatedWidth, Math.Min(16, clipped.Width), clipped.Width);
+                var x = Inset + (clipped.Width - width) * Math.Min(offset / overflow, 1);
                 context.DrawRectangle(_dark ? DarkScroll : LightScroll, null, new Rect(x, y + 14, width, 2), 1, 1);
             }
         }
@@ -394,7 +511,7 @@ namespace MajMusic.Presentation.Views
         {
             if (!_lines.TryGetValue(index, out var line))
             {
-                line = new ChartSourceReaderLine(Document!.Lines[index], _dark);
+                line = new ChartSourceReaderLine(Document!.Lines[index], _dark, deferLayout: true);
                 _lines.Add(index, line);
             }
             return line;
@@ -402,6 +519,9 @@ namespace MajMusic.Presentation.Views
 
         private void ClearLayouts()
         {
+            _layoutGeneration++;
+            _layoutWarmupQueued = false;
+            _lastWarmupBand = null;
             foreach (var line in _lines.Values)
             {
                 line.Dispose();
@@ -508,7 +628,10 @@ namespace MajMusic.Presentation.Views
             {
                 return false;
             }
-            var maximum = GetLine(index).Width - TextWidth;
+            var line = GetLine(index);
+            var target = Math.Max(0, GetLineHorizontalOffset(index) + delta);
+            line.PrepareToWidth(target + TextWidth);
+            var maximum = line.Width - TextWidth;
             if (maximum <= 0)
             {
                 return false;
@@ -521,7 +644,7 @@ namespace MajMusic.Presentation.Views
             {
                 _manuallyPannedLine = index;
             }
-            SetHorizontalOffset(index, Math.Clamp(GetLineHorizontalOffset(index) + delta, 0, maximum));
+            SetHorizontalOffset(index, Math.Min(target, maximum));
             return true;
         }
 
@@ -537,18 +660,28 @@ namespace MajMusic.Presentation.Views
 
         private int LineAt(Point point) => (int)Math.Floor(CenteredLine + (point.Y - Bounds.Height / 2) / RowPitch + .5);
 
-        private SimaiSourceNote? NoteAt(Point point)
+        private NoteHit? GetNoteHit(Point point)
         {
             var index = LineAt(point);
             if (index < 0 || index > LastLine || point.X < Inset || point.X >= Bounds.Width - Inset)
             {
                 return null;
             }
-            var line = GetLine(index);
             var rowCenter = Bounds.Height / 2 + (index - CenteredLine) * RowPitch;
-            var offset = Math.Min(GetLineHorizontalOffset(index), Math.Max(0, line.Width - TextWidth));
-            var textPoint = new Point(point.X - Inset + offset, point.Y - rowCenter + line.Height / 2);
-            return line.HitTestColumn(textPoint) is { } column ? Document!.GetNoteAtColumn(_difficulty, index, column) : null;
+            return new NoteHit(index, new Point(point.X - Inset, point.Y - rowCenter), GetLineHorizontalOffset(index), TextWidth);
+        }
+
+        private SimaiSourceNote? NoteAt(NoteHit hit)
+        {
+            var line = GetLine(hit.LineIndex);
+            var offset = hit.HorizontalOffset;
+            line.PrepareToWidth(offset + hit.TextWidth);
+            if (line.IsComplete)
+            {
+                offset = Math.Min(offset, Math.Max(0, line.Width - hit.TextWidth));
+            }
+            var textPoint = new Point(hit.Position.X + offset, hit.Position.Y + line.Height / 2);
+            return line.HitTestColumn(textPoint) is { } column ? Document!.GetNoteAtColumn(_difficulty, hit.LineIndex, column) : null;
         }
 
         /// <inheritdoc />
@@ -584,7 +717,8 @@ namespace MajMusic.Presentation.Views
             _pointer = e.Pointer;
             _dragOrigin = _lastPointer = point.Position;
             _dragLine = LineAt(point.Position);
-            _pressedNote = NoteAt(point.Position);
+            // Playback can move the rows during a tap. Capture the row position now and shape text only if it is tapped or held.
+            _pressedHit = GetNoteHit(point.Position);
             _panAxis = PanAxis.None;
             e.Pointer.Capture(this);
             e.Handled = true;
@@ -605,7 +739,7 @@ namespace MajMusic.Presentation.Views
             {
                 if (_pointer is null && e.Pointer.Type == PointerType.Mouse)
                 {
-                    Cursor = NoteAt(point) is not null ? NoteCursor.Value : null;
+                    Cursor = GetNoteHit(point) is { } hit && NoteAt(hit) is not null ? NoteCursor.Value : null;
                 }
                 return;
             }
@@ -617,6 +751,7 @@ namespace MajMusic.Presentation.Views
                     return;
                 }
                 _panAxis = Math.Abs(total.X) > Math.Abs(total.Y) ? PanAxis.Horizontal : PanAxis.Vertical;
+                _pressedHit = null;
                 Cursor = null;
             }
             var delta = point - _lastPointer;
@@ -644,9 +779,9 @@ namespace MajMusic.Presentation.Views
         private void OnNoteHolding(object? sender, HoldingRoutedEventArgs e)
         {
             if (e.HoldingState == HoldingState.Started && e.PointerType != PointerType.Mouse
-                && _panAxis == PanAxis.None && _pressedNote is { } note)
+                && _pressedHit is { } hit && NoteAt(hit) is { } note)
             {
-                _pressedNote = null;
+                _pressedHit = null;
                 e.Handled = true;
                 NoteInvoked?.Invoke(note, true);
             }
@@ -659,10 +794,10 @@ namespace MajMusic.Presentation.Views
             if (_pointer == e.Pointer)
             {
                 var position = e.GetPosition(this);
-                var clicked = _panAxis == PanAxis.None && new Vector(position.X - _dragOrigin.X, position.Y - _dragOrigin.Y).Length < 5
-                    ? _pressedNote : null;
+                var travel = new Vector(position.X - _dragOrigin.X, position.Y - _dragOrigin.Y);
+                var clicked = _pressedHit is { } hit && travel.Length < 5 ? NoteAt(hit) : null;
                 _pointer = null;
-                _pressedNote = null;
+                _pressedHit = null;
                 _panAxis = PanAxis.None;
                 e.Pointer.Capture(null);
                 InvalidateVisual();
@@ -682,7 +817,7 @@ namespace MajMusic.Presentation.Views
             if (_pointer == e.Pointer)
             {
                 _pointer = null;
-                _pressedNote = null;
+                _pressedHit = null;
                 _panAxis = PanAxis.None;
                 InvalidateVisual();
             }
@@ -719,6 +854,8 @@ namespace MajMusic.Presentation.Views
         }
 
         private readonly record struct NotePulse(SimaiSourceNote Note, double Start);
+
+        private readonly record struct NoteHit(int LineIndex, Point Position, double HorizontalOffset, double TextWidth);
 
         private enum PanAxis { None, Horizontal, Vertical }
     }

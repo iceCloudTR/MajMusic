@@ -180,6 +180,7 @@ namespace MajMusicView
             SlideResultPose? ResultPose = null, int Template = -1)
         {
             internal ArrowRun[] DrawRuns { get; } = BuildRuns(Template, Arrows.Length);
+            internal Rect Bounds { get; } = CalculateBounds(Arrows);
 
             // A decoded skin usually provides every arrow. Only spend on vector paths when one is missing.
             private StreamGeometry?[]? _fallbackArrows;
@@ -203,6 +204,16 @@ namespace MajMusicView
                 var steps = IsWifi ? lastArrow : Arrows.Length;
                 return Math.Clamp((int)Math.Ceiling(progress * steps), 0, lastArrow);
             }
+        }
+
+        private static Rect CalculateBounds(Arrow[] arrows)
+        {
+            var bounds = default(Rect);
+            foreach (ref readonly var arrow in arrows.AsSpan())
+            {
+                bounds = bounds.Union(arrow.Destination.TransformToAABB(arrow.Transform));
+            }
+            return bounds;
         }
 
         // A rail has at most four contiguous runs, reused on every frame. Movement keeps its original arrow indices.

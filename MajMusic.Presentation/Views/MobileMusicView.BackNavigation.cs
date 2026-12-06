@@ -103,14 +103,7 @@ namespace MajMusic.Presentation.Views
             }
             if (popup is not null)
             {
-                if (popup.Child is TKCode.Arc.MenuSurface menu)
-                {
-                    menu.Close();
-                }
-                else if (popup.IsLightDismissEnabled)
-                {
-                    popup.Close();
-                }
+                DismissForegroundPopup(popup);
                 return true;
             }
 
@@ -154,7 +147,7 @@ namespace MajMusic.Presentation.Views
         }
 
         /// <summary>Finds the deepest open menu above the active modal, ignoring tooltips and menus behind it.</summary>
-        private static Popup? ForegroundPopup(IReadOnlyList<Popup> popups, ModalPresence? modal = null)
+        internal static Popup? ForegroundPopup(IReadOnlyList<Popup> popups, ModalPresence? modal = null)
         {
             for (var i = popups.Count - 1; i >= 0; i--)
             {
@@ -166,6 +159,18 @@ namespace MajMusic.Presentation.Views
                 }
             }
             return null;
+        }
+
+        internal static void DismissForegroundPopup(Popup popup)
+        {
+            if (popup.Child is TKCode.Arc.MenuSurface menu)
+            {
+                menu.Close();
+            }
+            else if (popup.IsLightDismissEnabled)
+            {
+                popup.Close();
+            }
         }
     }
 }

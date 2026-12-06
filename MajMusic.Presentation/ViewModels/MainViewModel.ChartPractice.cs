@@ -40,8 +40,8 @@ namespace MajMusic.Presentation.ViewModels
         public string TransportTitle => TransportTrack?.Title ?? PlaybackTitle;
         /// <summary>Gets the saved chart practice settings.</summary>
         public ChartPracticeOptions ChartOptions { get; private set; } = new();
-        internal (double Rate, int SeekRevision, bool Scrubbing) ChartEffectTransport =>
-            (IsSeeking || _isDisposing ? 0 : ConfirmedChartCursorRate, _chartSeekRevision, _chartDragging);
+        internal (int SeekRevision, bool Scrubbing, bool Seeking) ChartEffectTransport =>
+            (_chartSeekRevision, _chartDragging, IsSeeking || _isDisposing);
         private double ConfirmedChartCursorRate =>
             _chartReady && _chartPlaying && _confirmedChartSeekRevision == _chartSeekRevision ? _confirmedChartRate : 0;
         /// <summary>Gets the compact speed label shown by the practice speed control.</summary>
@@ -220,7 +220,7 @@ namespace MajMusic.Presentation.ViewModels
             var reachedFocusEnd = !_chartDragging && IsChartSourceFocused && frame.Playing && frame.Position >= SeekMaximumSeconds;
             var playing = frame.Playing && !reachedFocusEnd && !_chartDragging;
             var position = ClampChartPosition(frame.Position);
-            var confirmedRate = playing ? ChartOptions.Speed : 0;
+            var confirmedRate = playing ? frame.ClockRate ?? ChartOptions.Speed : 0;
             var cursorRateChanged = _confirmedChartRate != confirmedRate || _confirmedChartSeekRevision != _chartSeekRevision;
             _confirmedChartRate = confirmedRate;
             _confirmedChartSeekRevision = _chartSeekRevision;

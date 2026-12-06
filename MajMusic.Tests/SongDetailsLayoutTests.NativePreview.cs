@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
@@ -27,10 +28,12 @@ namespace MajMusic.Tests
         internal static async Task RunNativeEntryAsync()
         {
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessFullMotionTestApplication));
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(22));
             await session.Dispatch<bool>(async () =>
             {
                 await CheckPreviewBackgroundAsync(timeout.Token);
+                await CheckDrawerVideoTransferAsync(timeout.Token);
+                await CheckResponsivePreviewTransferAsync(timeout.Token);
                 var workspace = new NativeEntryWorkspace();
                 workspace.Library[0] = workspace.Library[0] with
                 {
@@ -50,7 +53,12 @@ namespace MajMusic.Tests
                     window.Show();
                     Layout(window);
                     Tap(window, main.FindControl<Control>("DesktopExpandDetailsButton")!);
-                    await owner.EnsureMajViewDifficultiesAsync().WaitAsync(timeout.Token);
+                    while (owner.SelectedMajViewDifficulty == 0)
+                    {
+                        await Task.Delay(5, timeout.Token);
+                        Layout(window);
+                    }
+                    Layout(window);
                     var details = main.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!;
                     TestAssert.True(owner.IsSongChartPreviewSelected && owner.SelectedMajViewDifficulty == 5,
                         "The desktop details entry must open the highest playable difficulty directly.");
@@ -58,11 +66,7 @@ namespace MajMusic.Tests
                     var clock = new ManualFrameClock();
                     using var manual = clock.Install();
                     ArcMotion.SetLevel(window, ArcMotionLevel.Full);
-                    await CheckDelayedSurfaceAsync(window, details, workspace, clock, 300, timeout.Token);
-                    TapTab(window, details, "DesktopSongPreviewTabs", 0);
-                    clock.Advance(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(10));
-                    Layout(window);
-                    await CheckDelayedSurfaceAsync(window, details, workspace, clock, 225, timeout.Token);
+                    await CheckDelayedSurfaceAsync(window, details, workspace, clock, timeout.Token);
                     var pane = details.GetVisualDescendants().OfType<ChartPreviewPane>().Single();
                     var slot = pane.FindControl<Decorator>("PreviewSurface")!;
                     var original = slot.Child;
@@ -88,7 +92,7 @@ namespace MajMusic.Tests
                     var menu = pane.FindControl<Button>("PracticeSettings")!;
                     var full = pane.FindControl<Button>("PracticeFullscreen")!;
                     var play = main.FindControl<Control>("TransportButton")!;
-                    var slider = main.FindControl<Control>("PlaybackTimeline")!;
+                    var slider = main.FindControl<TKCode.Arc.Slider>("PlaybackTimeline")!;
                     var overview = pane.FindControl<PracticeTimeline>("PracticeOverview")!;
                     var speed = pane.FindControl<Button>("PracticeSpeedButton")!;
                     AssertCornerLayout(stage, BoundsIn(Find(stage, "PracticeDisc"), stage));
@@ -103,9 +107,21 @@ namespace MajMusic.Tests
 
                     Tap(window, play);
                     TestAssert.True(owner.IsPlaying, "The main MajMusic play button starts the preview.");
-                    Tap(window, slider);
+                    while (!workspace.Media.Playing)
+                    {
+                        await Task.Delay(5, timeout.Token);
+                        Layout(window);
+                    }
+                    var start = BoundsIn(ArcTestVisuals.SliderThumb(slider), window).Center;
+                    var target = BoundsIn(slider, window).Center;
+                    window.MouseDown(start, MouseButton.Left);
+                    window.MouseMove(target, RawInputModifiers.LeftMouseButton);
+                    TestAssert.True(owner.IsSeeking, "Dragging the real thumb starts a chart seek.");
+                    window.MouseUp(target, MouseButton.Left);
+                    await owner.TransportUpdate.WaitAsync(timeout.Token);
+                    Layout(window);
                     TestAssert.True(owner.TimelineCursor.Seconds > 0 && !owner.IsPlaying,
-                        "The main MajMusic seek bar scrubs the preview and leaves it paused.");
+                        $"The main MajMusic seek bar scrubs the preview and leaves it paused: {owner.TimelineCursor.Seconds} s, playing={owner.IsPlaying}.");
                     Tap(window, play);
                     TestAssert.True(owner.IsPlaying && owner.TimelineCursor.Seconds > 0,
                         "The play button resumes the chart from the chosen position.");
@@ -165,24 +181,35 @@ namespace MajMusic.Tests
                         "Leaving practice before loading an audio queue retains the inspected song as the pending transport.");
                     sheet.IsExpanded = true;
                     await sheet.SheetUpdate.WaitAsync(timeout.Token);
-                    await owner.EnsureMajViewDifficultiesAsync().WaitAsync(timeout.Token);
+                    while (owner.SelectedMajViewDifficulty == 0)
+                    {
+                        await Task.Delay(5, timeout.Token);
+                        Layout(window);
+                    }
+                    await owner.SongSocialUpdate.WaitAsync(timeout.Token);
                     Layout(window);
-                    var mobileDetails = mobile.GetVisualDescendants().OfType<SongDetailsView>()
-                        .Single(view => view.IsEffectivelyVisible);
+                    var mobileDetails = mobile.FindControl<SongDetailsView>("MobileSongDetails")!;
                     TestAssert.True(owner.IsSongChartPreviewSelected && owner.SelectedMajViewDifficulty == 5,
                         "Opening phone details starts on the highest difficulty, independently of the previous desktop selection.");
                     TapTab(window, mobileDetails, "SongPreviewSegments", 0);
                     ArcMotion.SetLevel(window, ArcMotionLevel.Full);
                     TapTab(window, mobileDetails, "SongPreviewSegments", 5);
-                    var mobilePane = mobileDetails.GetVisualDescendants().OfType<ChartPreviewPane>().Single();
-                    var mobileHost = mobilePane.FindControl<Decorator>("PreviewSurface")!;
-                    while (mobileHost.Child is not NativeChartSurface || !owner.CanSeek)
+                    var mobileSlot = mobileDetails.FindControl<ChartPreviewSlot>("ChartPreviewHost")!;
+                    var mobileMotion = mobileDetails.FindControl<DetailPaneTransition>("MobileDetailsPaneMotion")!;
+                    TestAssert.True(mobileMotion.HasSnapshot && FindPreviewSurface(mobileSlot)?.Child is null,
+                        "The mobile tab animates with a placeholder before loading its chart.");
+                    clock.Advance(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(10));
+                    Layout(window);
+                    while (FindPreviewSurface(mobileSlot)?.Child is not NativeChartSurface || !owner.CanSeek)
                     {
                         await Task.Delay(5, timeout.Token);
                         Layout(window);
                     }
-                    TestAssert.True(mobileDetails.FindControl<DetailPaneTransition>("MobileDetailsPaneMotion")!.HasSnapshot &&
-                        mobileHost.Opacity == 1, "A ready chart shares the tab animation and paints without a second fade.");
+                    var mobilePane = (ChartPreviewPane)mobileSlot.Child!;
+                    var mobileHost = FindPreviewSurface(mobileSlot)!;
+                    TestAssert.True(!mobileMotion.HasSnapshot, "The mobile chart only attaches after its tab settles.");
+                    clock.Advance(TimeSpan.FromMilliseconds(175), TimeSpan.FromMilliseconds(5));
+                    TestAssert.Equal(1d, mobileHost.Opacity, "The mobile preview fades in over the settled placeholder.");
                     ArcMotion.SetLevel(window, ArcMotionLevel.Off);
                     var mobileStage = mobilePane.FindControl<PracticeStage>("Stage")!;
                     var phoneSurface = mobileHost.Child;
@@ -203,17 +230,23 @@ namespace MajMusic.Tests
                         window.Width = size.Width;
                         window.Height = size.Height;
                         Layout(window);
+                        var playButton = Find(mobile, "MobilePlayPauseButton");
+                        // The headless input snapshot can still describe the previous viewport after a resize.
+                        while (window.InputHitTest(BoundsIn(playButton, window).Center) is not Visual hit
+                            || !hit.GetSelfAndVisualAncestors().Contains(playButton))
+                        {
+                            await Task.Delay(5, timeout.Token);
+                            Layout(window);
+                        }
                         var chart = BoundsIn(chartBounds, window);
                         var line = BoundsIn(strip, window);
                         var seekRow = BoundsIn(Find(mobile, "MobileSeekRow"), window);
                         var player = BoundsIn(Find(mobile, "MobileMiniPlayer"), window);
                         var playerSlot = BoundsIn(Find(mobile, "MobilePlayerSlot"), window);
                         var handle = BoundsIn(Find(sheet, "PART_Handle"), window);
-                        var playButton = Find(mobile, "MobilePlayPauseButton");
                         TestAssert.True(Math.Abs(player.Top - handle.Top) <= 2 && Math.Abs(player.Bottom - playerSlot.Bottom) <= 1
-                            && Find(sheet, "PART_Surface").Opacity == 0 && window.InputHitTest(BoundsIn(playButton, window).Center) is Visual hit
-                            && hit.GetSelfAndVisualAncestors().Contains(playButton),
-                            $"The pending song must still use one glass and an accessible play button during chart preview at {size}.");
+                            && Find(sheet, "PART_Surface").Opacity == 0,
+                            $"The pending song must still use one glass during chart preview at {size}.");
                         var workspaceBounds = BoundsIn(chartWorkspace, window);
                         TestAssert.True(chart.Width > 180 && chart.Height > 180 && chart == workspaceBounds
                             && ReferenceEquals(mobileHost.Child, phoneSurface),
@@ -255,6 +288,29 @@ namespace MajMusic.Tests
                         && sourceToggle.Classes.Contains("active") && Avalonia.Automation.AutomationProperties.GetName(sourceToggle) == "收起谱面时序"
                         && ReferenceEquals(phoneSurface, mobileHost.Child),
                         "Opening the full reader replaces the single line and keeps the mounted native playfield.");
+                    var fullReader = ((ChartSourcePane)sourceHost.Child!).FindControl<ChartSourceReader>("SourceReader")!;
+                    var sourceStart = BoundsIn(fullReader, window).Center;
+                    var beforeSourceDrag = fullReader.CenteredLine;
+                    SwipeSource(sourceStart, 70);
+                    TestAssert.True(fullReader.CenteredLine < beforeSourceDrag && sheet.IsExpanded,
+                        "A vertical note-list swipe must scroll independently of the expanded drawer.");
+                    SwipeSource(sourceStart, -70);
+                    TestAssert.True(fullReader.CenteredLine > beforeSourceDrag - .01 && sheet.IsExpanded,
+                        "The reader must also scroll in the opposite direction without moving the drawer.");
+                    var sourceBounds = BoundsIn(sourceHost, window);
+                    SwipeSource(new Point(sourceBounds.Left + 2, sourceStart.Y), 70);
+                    TestAssert.True(sheet.IsExpanded && sheet.PanelOffset < .01,
+                        "A pull from the painted reader frame must also leave the outer drawer in place.");
+
+                    void SwipeSource(Point start, double distance)
+                    {
+                        var end = start + new Vector(0, distance);
+                        using var touch = window.TouchBegin(start, RawInputModifiers.None);
+                        window.TouchMove(touch, end, RawInputModifiers.None);
+                        window.TouchEnd(touch, end, RawInputModifiers.None);
+                        Layout(window);
+                    }
+
                     SaveFrame(window, Path.Combine(screenshots, "ui-native-phone-chart-source.png"));
                     var divider = mobileDetails.FindControl<GridSplitter>("MobileSourceDivider")!;
                     var chartHeight = chartBounds.Bounds.Height;
@@ -326,8 +382,110 @@ namespace MajMusic.Tests
                 {
                     window.Close();
                 }
+                await CheckFullscreenRotationAsync(timeout.Token);
                 return true;
             }, timeout.Token);
+        }
+
+        /// <summary>Moves one playing preview between the tablet shells without replaying its media or seek.</summary>
+        /// <param name="token">Cancels a missing preview or transport acknowledgement.</param>
+        private static async Task CheckResponsivePreviewTransferAsync(CancellationToken token)
+        {
+            var workspace = new NativeEntryWorkspace { UsesNativeChartPreview = true, DeferredVideoPath = "pv.mp4" };
+            workspace.Media.AllowOpen.SetResult();
+            await using var owner = new MainViewModel(workspace, new PlaybackService(new LibraryExperienceTests.ExperienceBackend()));
+            await owner.InitializeAsync().WaitAsync(token);
+            owner.ShowLibraryModeCommand.Execute(null);
+            await owner.HomeUpdate.WaitAsync(token);
+            owner.SelectedTrack = workspace.Library[0];
+            var main = new MainView(useViewportAspectRatio: true) { DataContext = owner };
+            var window = new Window { Content = main, Width = 920, Height = 1160 };
+            ArcMotion.SetLevel(window, ArcMotionLevel.Off);
+            try
+            {
+                window.Show();
+                Layout(window);
+                await owner.OpenDefaultMajViewAsync().WaitAsync(token);
+                while (!owner.CanSeek || !owner.TogglePlayPauseCommand.CanExecute(null) || workspace.Media.VideoStarts == 0)
+                {
+                    await Task.Delay(5, token);
+                    Layout(window);
+                }
+                var preview = owner.NativeChartPreview!;
+                TestAssert.True(owner.BeginSeek(), "The rotation preview must have a working seek bar.");
+                owner.PositionSeconds = 3;
+                await owner.CommitSeekAsync().WaitAsync(token);
+                owner.TogglePlayPauseCommand.Execute(null);
+                while (!owner.IsPlaying || !workspace.Media.Playing)
+                {
+                    await Task.Delay(5, token);
+                }
+                var opens = workspace.Media.OpenCount;
+                var position = owner.PositionSeconds;
+                foreach (var (width, height) in new[] { (1160, 920), (920, 1160), (1160, 920), (920, 1160) })
+                {
+                    window.Width = width;
+                    window.Height = height;
+                    Layout(window);
+                    TestAssert.True(main.IsMobileLayout == (width <= height) && owner.IsSongDetailsExpanded
+                        && owner.IsPlaying && ReferenceEquals(owner.NativeChartPreview, preview)
+                        && workspace.Media.OpenCount == opens && owner.PositionSeconds >= position - .01
+                        && workspace.Media.VideoActive && workspace.Media.VideoStarts == 1,
+                        "Rotation must preserve the live chart, PV, playback and cursor while adapting the shell.");
+                    TestAssert.True(main.GetVisualDescendants().OfType<NativeChartSurface>()
+                        .Any(surface => surface.IsEffectivelyVisible && ReferenceEquals(surface.Session, preview)),
+                        "The new shell must immediately attach the retained chart preview.");
+                }
+                owner.IsSongDetailsExpanded = false;
+                TestAssert.True(owner.NativeChartPreview is null, "Explicitly closing rotated details must release the preview.");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        /// <summary>Retains the native playfield across rotation in fullscreen and applies the new shell on exit.</summary>
+        private static async Task CheckFullscreenRotationAsync(CancellationToken token)
+        {
+            var workspace = new NativeEntryWorkspace();
+            workspace.Media.AllowOpen.TrySetResult();
+            await using var owner = new MainViewModel(workspace, new PlaybackService(new LibraryExperienceTests.ExperienceBackend()));
+            await owner.InitializeAsync().WaitAsync(token);
+            owner.ShowLibraryModeCommand.Execute(null);
+            await owner.HomeUpdate.WaitAsync(token);
+            var track = workspace.Library[0];
+            owner.SelectedTrack = track;
+            var main = new MainView(useViewportAspectRatio: true) { DataContext = owner };
+            var window = new Window { Content = main, Width = 1100, Height = 800 };
+            ArcMotion.SetLevel(window, ArcMotionLevel.Off);
+            try
+            {
+                window.Show();
+                Layout(window);
+                await owner.OpenDefaultMajViewAsync().WaitAsync(token);
+                Layout(window);
+                var preview = owner.NativeChartPreview;
+                var surface = main.GetVisualDescendants().OfType<NativeChartSurface>().Single();
+                owner.IsChartFullscreen = true;
+                Layout(window);
+                window.Width = 840;
+                window.Height = 1020;
+                Layout(window);
+                TestAssert.True(owner.IsChartFullscreen && preview is not null && !main.IsMobileLayout
+                    && ReferenceEquals(preview, owner.NativeChartPreview) && surface.IsAttachedToVisualTree(),
+                    "Rotation must retain the active chart's fullscreen host and its native surface.");
+
+                owner.IsChartFullscreen = false;
+                Layout(window);
+                TestAssert.True(!owner.IsChartFullscreen && main.IsMobileLayout && owner.SelectedTrack?.Id == track.Id
+                    && main.GetVisualDescendants().OfType<MobileMusicView>().Single().IsEffectivelyVisible,
+                    "Exiting fullscreen must apply the current portrait viewport without changing the selected song.");
+            }
+            finally
+            {
+                window.Close();
+            }
         }
 
         /// <summary>Checks the pixels of the mounted native chart against two contrasting detail card surfaces.</summary>
@@ -363,25 +521,57 @@ namespace MajMusic.Tests
         }
 
         private static async Task CheckDelayedSurfaceAsync(Window window, DesktopSongDetailsView details,
-            NativeEntryWorkspace workspace, ManualFrameClock clock, int assetDelay, CancellationToken token)
+            NativeEntryWorkspace workspace, ManualFrameClock clock, CancellationToken token)
         {
             var releaseAssets = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             workspace.AssetsReady = releaseAssets.Task;
+            var requests = workspace.PreviewRequests;
+            var preparations = workspace.PreviewPreparations;
             TapTab(window, details, "DesktopSongPreviewTabs", 5);
-            var pane = details.GetVisualDescendants().OfType<ChartPreviewPane>().Single();
-            var slot = pane.FindControl<Decorator>("PreviewSurface")!;
+            var previewSlot = details.FindControl<ChartPreviewSlot>("ChartPreviewHost")!;
             var tabs = details.FindControl<DetailPaneTransition>("DesktopDiscussionTransition")!;
-            clock.Advance(TimeSpan.FromMilliseconds(assetDelay), TimeSpan.FromMilliseconds(5));
+            clock.Advance(TimeSpan.FromMilliseconds(110), TimeSpan.FromMilliseconds(5));
             Layout(window);
-            TestAssert.True(tabs.TransitionProgress > .9 && tabs.HasSnapshot == (assetDelay == 225)
-                && pane.FindControl<StackPanel>("PreviewSetup")!.IsEffectivelyVisible && slot.Child is null,
-                "The placeholder is already exposed when the asset arrives just before or after the tab settles.");
-            releaseAssets.SetResult();
-            while (slot.Child is not NativeChartSurface { Session.Chart: { Notes.Count: 2 } })
+            await Task.Delay(550, token);
+            TestAssert.True(tabs.HasSnapshot && tabs.TransitionProgress is > 0 and < 1
+                && previewSlot.IsEffectivelyVisible && FindPreviewSurface(previewSlot)?.Child is null
+                && workspace.PreviewRequests == requests && workspace.PreviewPreparations == preparations,
+                "A tab held mid-transition still presents only its placeholder after 500 ms.");
+            clock.Advance(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(5));
+            Layout(window);
+            TestAssert.True(!tabs.HasSnapshot && workspace.PreviewRequests == requests && workspace.PreviewPreparations == preparations,
+                "Settling starts the delay before any preview preparation.");
+
+            TapTab(window, details, "DesktopSongPreviewTabs", 0);
+            clock.Advance(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(5));
+            Layout(window);
+            await Task.Delay(550, token);
+            TestAssert.True(workspace.PreviewRequests == requests && workspace.PreviewPreparations == preparations
+                && FindPreviewSurface(previewSlot)?.Child is null,
+                "Returning to comments cancels a pending chart before it reaches the workspace.");
+
+            TapTab(window, details, "DesktopSongPreviewTabs", 5);
+            clock.Advance(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(5));
+            Layout(window);
+            var settledAt = Stopwatch.GetTimestamp();
+            TestAssert.True(workspace.PreviewRequests == requests && workspace.PreviewPreparations == preparations
+                && FindPreviewSurface(previewSlot)?.Child is null,
+                "Reopening starts a fresh delay with the same placeholder.");
+            while (workspace.PreviewRequests == requests && workspace.PreviewPreparations == preparations)
             {
                 await Task.Delay(5, token);
                 Layout(window);
             }
+            TestAssert.True(Stopwatch.GetElapsedTime(settledAt) >= TimeSpan.FromMilliseconds(450),
+                "Desktop chart work must wait approximately 500 ms after its tab settles.");
+            releaseAssets.SetResult();
+            while (FindPreviewSurface(previewSlot)?.Child is not NativeChartSurface { Session.Chart: { Notes.Count: 2 } })
+            {
+                await Task.Delay(5, token);
+                Layout(window);
+            }
+            var pane = (ChartPreviewPane)previewSlot.Child!;
+            var slot = FindPreviewSurface(previewSlot)!;
             TestAssert.True(slot.Opacity == 0 && pane.FindControl<PracticeStage>("Stage")!.Opacity == 1,
                 "A late surface enters at zero opacity while practice controls stay painted.");
             clock.Advance(TimeSpan.FromMilliseconds(75), TimeSpan.FromMilliseconds(5));
@@ -435,6 +625,58 @@ namespace MajMusic.Tests
             }
         }
 
+        private static async Task CheckDrawerVideoTransferAsync(CancellationToken token)
+        {
+            var video = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var workspace = new NativeEntryWorkspace
+            {
+                ResolveDeferredVideo = async cancellation =>
+                {
+                    try
+                    {
+                        return await video.Task.WaitAsync(cancellation);
+                    }
+                    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+                    {
+                        cancelled.TrySetResult();
+                        throw;
+                    }
+                }
+            };
+            workspace.Media.AllowOpen.SetResult();
+            await using var owner = new MainViewModel(workspace, new PlaybackService(new LibraryExperienceTests.ExperienceBackend()));
+            await owner.InitializeAsync().WaitAsync(token);
+            owner.SelectedTrack = workspace.Library[0];
+            owner.SetDrawerVideoAllowed(false);
+            owner.ShowPreviewVideo = false;
+            await owner.OpenDefaultMajViewAsync().WaitAsync(token);
+            while (workspace.Media.OpenCount == 0)
+            {
+                await Task.Delay(5, token);
+            }
+            owner.SetDrawerVideoAllowed(true);
+            TestAssert.Equal(0, workspace.VideoRequests, "Disabling PV still allows the soundtrack and chart to open.");
+            owner.ShowPreviewVideo = true;
+            while (workspace.VideoRequests == 0)
+            {
+                await Task.Delay(5, token);
+            }
+
+            owner.SetDrawerVideoAllowed(false);
+            await TestAssert.ExecuteAsync(owner.ShowSongCommentsCommand).WaitAsync(token);
+            await cancelled.Task.WaitAsync(token);
+            await owner.OpenDefaultMajViewAsync().WaitAsync(token);
+            owner.SetDrawerVideoAllowed(true);
+            video.SetResult("pv.mp4");
+            while (workspace.Preview?.ResolvedVideoPath != "pv.mp4")
+            {
+                await Task.Delay(5, token);
+            }
+            TestAssert.True(workspace.VideoRequests == 2 && workspace.Media.VideoStarts == 1,
+                "Comments cancel the pending PV, and reopening starts one fresh transfer and opens the video once.");
+        }
+
         private sealed class NativeEntryWorkspace : SocialPresentationTests.SocialWorkspace, IChartPreviewWorkspace, IMajViewPreviewHost
         {
             private static readonly ChartPreviewAssets Assets = new(
@@ -442,18 +684,30 @@ namespace MajMusic.Tests
                 "track.mp3", null, null, [new(4, "8"), new(5, "13")]);
             internal NativeChartSessionTests.TestMedia Media { get; } = new();
             internal Task AssetsReady { get; set; } = Task.CompletedTask;
-            private int _previewRequests, _cancelledRequests, _eagerVideoRequests, _videoRequests;
+            private int _previewRequests, _previewPreparations, _cachedSourceReads, _eagerVideoRequests, _videoRequests;
             internal int PreviewRequests => Volatile.Read(ref _previewRequests);
-            internal int CancelledRequests => Volatile.Read(ref _cancelledRequests);
+            internal int PreviewPreparations => Volatile.Read(ref _previewPreparations);
+            internal int CachedSourceReads => Volatile.Read(ref _cachedSourceReads);
             internal int EagerVideoRequests => Volatile.Read(ref _eagerVideoRequests);
             internal int VideoRequests => Volatile.Read(ref _videoRequests);
             internal string? DeferredVideoPath { get; init; }
+            internal Func<CancellationToken, Task<string?>>? ResolveDeferredVideo { get; init; }
             internal MajMusicPreviewSession? Preview { get; private set; }
             internal Dictionary<string, CachedChartSource> CachedSources { get; } = new();
             public bool UsesNativeChartPreview { get; init; }
 
-            public Task<CachedChartSource?> TryReadCachedChartSourceAsync(MusicTrack track, CancellationToken cancellationToken = default) =>
-                Task.FromResult(CachedSources.GetValueOrDefault(track.Id));
+            public Task<CachedChartSource?> TryReadCachedChartSourceAsync(MusicTrack track, CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref _cachedSourceReads);
+                return Task.FromResult(CachedSources.GetValueOrDefault(track.Id));
+            }
+
+            public Task<CachedNativeChartPreview?> TryPrepareCachedNativePreviewAsync(MusicTrack track, bool includeVideo,
+                CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref _previewPreparations);
+                return Task.FromResult<CachedNativeChartPreview?>(null);
+            }
 
             public Task<IReadOnlyList<ChartPreviewDifficulty>> GetChartPreviewDifficultiesAsync(MusicTrack track,
                 CancellationToken cancellationToken = default) => Task.FromResult(Assets.Difficulties);
@@ -464,7 +718,7 @@ namespace MajMusic.Tests
             public Task<string?> ResolveChartVideoAsync(MusicTrack track, CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref _videoRequests);
-                return Task.FromResult(DeferredVideoPath);
+                return ResolveDeferredVideo?.Invoke(cancellationToken) ?? Task.FromResult(DeferredVideoPath);
             }
 
             public async Task<IMajViewPreviewSession> CreateMajViewPreviewAsync(MusicTrack track, bool includeVideo,
@@ -475,15 +729,7 @@ namespace MajMusic.Tests
                 {
                     Interlocked.Increment(ref _eagerVideoRequests);
                 }
-                try
-                {
-                    await AssetsReady.WaitAsync(cancellationToken);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    Interlocked.Increment(ref _cancelledRequests);
-                    throw;
-                }
+                await AssetsReady.WaitAsync(cancellationToken);
                 Preview = new MajMusicPreviewSession(Assets, () => Media,
                     (_, _) => throw new InvalidOperationException("The fixture has no cover."));
                 return Preview;

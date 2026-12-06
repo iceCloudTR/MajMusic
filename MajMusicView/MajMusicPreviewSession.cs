@@ -57,34 +57,63 @@ namespace MajMusicView
         /// <summary>Gets the indexed source when a fully local preparation supplied it.</summary>
         public SimaiSourceDocument? SourceDocument => Volatile.Read(ref _source);
 
-        /// <summary>Builds the initial difficulty on a worker before transport is requested.</summary>
+        /// <summary>Stages the initial difficulty for display before the transport opens.</summary>
         /// <param name="cancellationToken">Cancels preparation if the selection has changed.</param>
-        public void PrepareInitialVisual(CancellationToken cancellationToken)
+        /// <param name="prepareBackground">Decodes the still background when it can already be displayed.</param>
+        /// <param name="previous">An optional visual prepared from an earlier opening of this chart.</param>
+        /// <returns>The reusable score and drawing indexes, or null when the session has closed.</returns>
+        public PreparedVisual? PrepareInitialVisual(CancellationToken cancellationToken, bool prepareBackground = true,
+            PreparedVisual? previous = null)
         {
             var difficulty = Assets.Difficulties[^1].Number;
             SimaiSourceDocument? source;
             lock (_gate)
             {
-                if (_closed || _originalScenes.ContainsKey(difficulty))
+                if (_closed)
                 {
-                    return;
+                    return null;
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                PrepareStillBackground();
+                if (_originalScenes.TryGetValue(difficulty, out var existing) && _originalSource is { } existingSource)
+                {
+                    return new PreparedVisual(existingSource, difficulty, existing);
+                }
+                if (prepareBackground)
+                {
+                    PrepareStillBackground();
+                }
                 source = _originalSource;
             }
-            source ??= SimaiSourceDocument.Parse(Assets.ChartText, cancellationToken);
-            var scene = BuildScene(0, MajMusicChart.Create(source, difficulty, cancellationToken));
+
+            PreparedVisual visual;
+            if (previous is not null && previous.Difficulty == difficulty && previous.Source.Text == Assets.ChartText)
+            {
+                visual = previous;
+            }
+            else
+            {
+                source ??= SimaiSourceDocument.Parse(Assets.ChartText, cancellationToken);
+                visual = new PreparedVisual(source, difficulty, BuildScene(0, MajMusicChart.Create(source, difficulty, cancellationToken)));
+            }
+
             lock (_gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (_closed)
                 {
-                    return;
+                    return null;
                 }
-                _originalSource ??= source;
+                _originalSource ??= visual.Source;
                 _source ??= _originalSource;
-                _originalScenes.TryAdd(difficulty, scene);
+                if (!_originalScenes.TryAdd(difficulty, visual.Scene))
+                {
+                    return new PreparedVisual(_originalSource, difficulty, _originalScenes[difficulty]);
+                }
+                if (_intent is null)
+                {
+                    Volatile.Write(ref _scene, visual.Scene);
+                }
+                return visual;
             }
         }
 
@@ -105,11 +134,12 @@ namespace MajMusicView
         /// <summary>Gets whether the media worker stopped before or during playback.</summary>
         public bool MediaFailed => _mediaFailed;
 
-        /// <summary>Gets the playfield time from the same audio sample used to schedule feedback.</summary>
+        /// <summary>Gets the active soundtrack time for the playfield after the media worker applies the transport.</summary>
         /// <param name="seekRevision">The seek identity currently shown by the host.</param>
-        /// <param name="seconds">The live audio position, projected up to one playback tick past the sample.</param>
-        /// <returns>Whether the session has a playing sample for the current chart and seek.</returns>
-        public bool TryGetLivePosition(int seekRevision, out double seconds)
+        /// <param name="seconds">The latest platform clock position or the worker sample projected by up to one playback tick.</param>
+        /// <param name="rate">The rate acknowledged by the platform audio clock, or zero while it is parked.</param>
+        /// <returns>Whether the session has a sample for the current chart and seek.</returns>
+        public bool TryGetLivePosition(int seekRevision, out double seconds, out double rate)
         {
             PlaybackSample sample;
             lock (_clockGate)
@@ -118,20 +148,39 @@ namespace MajMusicView
             }
             var intent = Volatile.Read(ref _intent);
             if (intent is not { Playing: true } || _mediaFailed || _lifetime.IsCancellationRequested
-                || sample.Rate <= 0 || sample.Rate != intent.Options.Speed || sample.Generation != intent.Generation
+                || sample.Timestamp == 0 || sample.Revision != intent.Revision || sample.Generation != intent.Generation
                 || sample.SeekRevision != seekRevision || intent.SeekRevision != seekRevision)
             {
-                seconds = 0;
+                seconds = rate = 0;
                 return false;
             }
 
-            var elapsed = Math.Clamp(Stopwatch.GetElapsedTime(sample.Timestamp).TotalSeconds, 0, PlaybackTick.TotalSeconds);
-            seconds = Math.Min(sample.Position + elapsed * sample.Rate, sample.End);
+            if (sample.Rate > 0 && Volatile.Read(ref _media)?.ReadVisualClock() is { } clock)
+            {
+                // The platform clock advances independently of the worker's cue dispatch timer.
+                seconds = Math.Clamp(clock.Position, 0, sample.End);
+                rate = clock.Rate;
+            }
+            else
+            {
+                var elapsed = Math.Clamp(Stopwatch.GetElapsedTime(sample.Timestamp).TotalSeconds, 0, PlaybackTick.TotalSeconds);
+                seconds = Math.Min(sample.Position + elapsed * sample.Rate, sample.End);
+                rate = sample.Rate;
+            }
+
+            if (!ReferenceEquals(intent, Volatile.Read(ref _intent)) || _lifetime.IsCancellationRequested)
+            {
+                seconds = rate = 0;
+                return false;
+            }
             return true;
         }
 
-        /// <summary>Notifies the host when the visible chart, cover or video image changes.</summary>
+        /// <summary>Notifies the host when the visible chart, cover or video loading state changes.</summary>
         public event EventHandler? VisualChanged;
+
+        /// <summary>Notifies the host when a video image is presented or updated in place.</summary>
+        public event EventHandler? VideoFrameChanged;
 
         /// <inheritdoc />
         public event Action<ChartFrame>? FrameReceived;
@@ -212,8 +261,12 @@ namespace MajMusicView
             }
         }
 
-        private static Scene BuildScene(int generation, MajMusicChart chart) =>
-            new(generation, chart, new PlayfieldSchedule(chart), NativeChartEffects.Build(chart));
+        private static Scene BuildScene(int generation, MajMusicChart chart)
+        {
+            PlayfieldSlideJudgment.QueuePreparation();
+            MajMusicPlayfield.QueueFireworkFlashPreparation();
+            return new Scene(generation, chart, new PlayfieldSchedule(chart), NativeChartEffects.Build(chart));
+        }
 
         private void ParseScene(ChartPreviewAssets assets, ChartIntent intent, SimaiSourceDocument? source, CancellationTokenSource request)
         {
@@ -320,9 +373,11 @@ namespace MajMusicView
                 ChartIntent? applied = null;
                 var generation = -1;
                 var nextCue = 0;
+                var consumedCue = 0;
                 double? parkedPosition = null;
                 var waveformGeneration = -1;
                 var reportedPlaying = false;
+                var reportedRate = 0d;
                 var report = Stopwatch.GetTimestamp();
                 while (!token.IsCancellationRequested)
                 {
@@ -359,10 +414,12 @@ namespace MajMusicView
                             await media.SeekAsync(target, token).ConfigureAwait(false);
                             parkedPosition = target;
                             nextCue = NativeChartEffects.Locate(scene.Cues, target + intent.Options.OffsetMs / 1000);
+                            consumedCue = 0;
                         }
                         else if (applied?.Options.OffsetMs != intent.Options.OffsetMs)
                         {
-                            nextCue = NativeChartEffects.Locate(scene.Cues, media.Position + intent.Options.OffsetMs / 1000);
+                            // Moving the hit offset cannot replay a judgement already crossed by this transport.
+                            nextCue = Math.Max(consumedCue, NativeChartEffects.Locate(scene.Cues, target + intent.Options.OffsetMs / 1000));
                         }
                         if (media.Playing != shouldPlay)
                         {
@@ -396,14 +453,21 @@ namespace MajMusicView
                             media.Playing, Notes: scene.Chart.CreateTimeline(duration)));
                     }
                     // A decoder can seek only to a sample or millisecond. Keep a paused judgement at its exact chart time.
+                    var clock = media.ReadClock(intent.Options.Speed);
                     var sampleTime = Stopwatch.GetTimestamp();
-                    var position = Math.Clamp(parkedPosition ?? media.Position, 0, duration);
+                    var position = Math.Clamp(parkedPosition ?? clock.Position, 0, duration);
                     var playing = media.Playing;
                     var reachedDecoderEnd = !changed && reportedPlaying && intent.Playing && position >= end;
-                    if (playing || reachedDecoderEnd)
+                    if (playing && clock.Rate > 0 || reachedDecoderEnd)
                     {
                         var cueTime = Math.Min(position, end) + intent.Options.OffsetMs / 1000;
-                        nextCue = NativeChartEffects.PlayThrough(scene.Cues, nextCue, cueTime, intent, media);
+                        var cueRate = clock.Rate > 0 ? clock.Rate : intent.Options.Speed;
+                        var followingCue = NativeChartEffects.PlayNextDue(scene.Cues, nextCue, cueTime, cueRate, intent, media);
+                        if (followingCue > nextCue)
+                        {
+                            consumedCue = followingCue;
+                            nextCue = followingCue;
+                        }
                         if (position >= end)
                         {
                             if (playing)
@@ -419,7 +483,7 @@ namespace MajMusicView
                     }
                     lock (_clockGate)
                     {
-                        _playbackSample = new(generation, intent.SeekRevision, position, end, playing ? intent.Options.Speed : 0, sampleTime);
+                        _playbackSample = new(generation, intent.Revision, intent.SeekRevision, position, end, playing ? clock.Rate : 0, sampleTime);
                     }
                     if (intent.NeedWaveform && waveformGeneration != generation)
                     {
@@ -430,10 +494,12 @@ namespace MajMusicView
                             FrameReceived?.Invoke(new ChartFrame(generation, intent.Revision, position, duration, playing, Waveform: peaks));
                         }
                     }
-                    if (changed || reportedPlaying != playing || Stopwatch.GetElapsedTime(report) >= PositionReportInterval)
+                    var rate = playing ? clock.Rate : 0;
+                    if (changed || reportedPlaying != playing || reportedRate != rate || Stopwatch.GetElapsedTime(report) >= PositionReportInterval)
                     {
-                        FrameReceived?.Invoke(new ChartFrame(generation, intent.Revision, position, duration, playing));
+                        FrameReceived?.Invoke(new ChartFrame(generation, intent.Revision, position, duration, playing, ClockRate: rate));
                         reportedPlaying = playing;
+                        reportedRate = rate;
                         report = Stopwatch.GetTimestamp();
                     }
                     await _wake.WaitAsync(playing ? PlaybackTick : Timeout.InfiniteTimeSpan, token)
@@ -493,7 +559,7 @@ namespace MajMusicView
             }
         }
 
-        private void OnMediaFrameChanged(object? sender, EventArgs args) => VisualChanged?.Invoke(this, EventArgs.Empty);
+        private void OnMediaFrameChanged(object? sender, EventArgs args) => VideoFrameChanged?.Invoke(this, EventArgs.Empty);
 
         private void OnVideoUnavailable(object? sender, EventArgs args)
         {
@@ -550,8 +616,23 @@ namespace MajMusicView
             }
         }
 
-        private readonly record struct PlaybackSample(int Generation, int SeekRevision, double Position, double End, double Rate, long Timestamp);
+        private readonly record struct PlaybackSample(int Generation, int Revision, int SeekRevision, double Position, double End, double Rate, long Timestamp);
 
-        private sealed record Scene(int Generation, MajMusicChart Chart, PlayfieldSchedule Schedule, NativeChartEffects.Cue[] Cues);
+        /// <summary>Holds the original note schedule and indexes independently of a preview transport.</summary>
+        public sealed class PreparedVisual
+        {
+            internal PreparedVisual(SimaiSourceDocument source, int difficulty, Scene scene)
+            {
+                Source = source;
+                Difficulty = difficulty;
+                Scene = scene;
+            }
+
+            internal SimaiSourceDocument Source { get; }
+            internal int Difficulty { get; }
+            internal Scene Scene { get; }
+        }
+
+        internal sealed record Scene(int Generation, MajMusicChart Chart, PlayfieldSchedule Schedule, NativeChartEffects.Cue[] Cues);
     }
 }

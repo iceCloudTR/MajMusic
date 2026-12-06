@@ -83,7 +83,7 @@
         <Setter Property="Template">
             <ControlTemplate TargetType="theme:InterruptibleSongSheet">
                 <Grid>
-                    <Border Name="PART_Scrim" Background="{arcm:SheetTokenResource ScrimColor}" Opacity="0" />
+                    <theme:DrawerScrim Name="PART_DrawerBackdrop" Background="{arcm:SheetTokenResource ScrimColor}" Opacity="0" />
                     <Border Margin="{TemplateBinding PanelGutter}" CornerRadius="{TemplateBinding CornerRadius}" ClipToBounds="True">
                         <Border Name="PART_Panel" VerticalAlignment="Bottom" ClipToBounds="True" IsVisible="False"
                                 Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">

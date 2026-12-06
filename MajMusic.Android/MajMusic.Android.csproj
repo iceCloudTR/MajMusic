@@ -13,6 +13,8 @@
         <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
         <PublishTrimmed>false</PublishTrimmed>
         <RunAOTCompilation>false</RunAOTCompilation>
+        <!-- Use JIT for on-device debugging by default. Hot Reload can opt into the interpreter. -->
+        <UseInterpreter Condition="'$(Configuration)' == 'Debug' and '$(UseInterpreter)' == '' and '$(AndroidUseInterpreter)' == ''">false</UseInterpreter>
         <AndroidUseAapt2>true</AndroidUseAapt2>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

@@ -92,6 +92,7 @@ namespace MajMusic.Tests
             await TestAssert.ThrowsAsync<HttpRequestException>(async () => await client.GetAsync("chart"));
             await ValidatePlaybackHandoffAsync();
             await ValidateDefaultPreviewNavigationAsync();
+            await ValidatePreviewTimeoutAsync();
             await ValidateFirstChartAsync();
             await ValidatePendingChartClockAsync();
             await ValidateScrubCoalescingAsync();
@@ -152,6 +153,28 @@ namespace MajMusic.Tests
             freshRead.SetResult([new(3, "8")]);
             await fresh;
             TestAssert.Equal(3, model.SelectedMajViewDifficulty, "The reopened details use only their current difficulty lookup.");
+        }
+
+        private static async Task ValidatePreviewTimeoutAsync()
+        {
+            var workspace = new PreviewWorkspace
+            {
+                Ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+            };
+            workspace.Ready.SetException(new TimeoutException("The test audio stopped sending bytes."));
+            await using var model = new MainViewModel(workspace, new PlaybackService(new LibraryExperienceTests.ExperienceBackend()), static work => work());
+            await model.InitializeAsync();
+            model.SelectedTrack = new MusicTrack { Id = "stalled-preview", Title = "Stalled preview", Audio = new() { LocalPath = "song.mp3" } };
+
+            await model.OpenDefaultMajViewAsync();
+
+            TestAssert.True(model.CanRetryMajView && model.MajViewAddress is null && model.MajViewStatus == "谱面或音轨下载超时，请重试",
+                "A media deadline must leave a retryable timeout instead of a permanent loading preview.");
+            workspace.Ready = null;
+            await model.OpenDefaultMajViewAsync();
+
+            TestAssert.True(!model.CanRetryMajView && model.MajViewAddress is not null && model.MajViewStatus.Length == 0,
+                "The same chart must open successfully once its media is available again.");
         }
 
         private static async Task ValidateScrubCoalescingAsync()
@@ -558,9 +581,20 @@ namespace MajMusic.Tests
             TestAssert.Equal(options, (await workspace.LoadSettingsAsync()).ChartPractice, "Native settings must survive the session.");
             model.SelectedTrack = song;
             await model.EnsureMajViewDifficultiesAsync();
+            var created = workspace.Created;
+            var skipped = model.SelectMajViewDifficultyAsync(2);
+            model.SelectedTrack = other;
+            await skipped.WaitAsync(TimeSpan.FromSeconds(3));
+            TestAssert.True(workspace.Created == created && model.MajViewAddress is null,
+                "Changing selection during the delay must cancel before creating a session.");
+
+            model.SelectedTrack = song;
+            await model.EnsureMajViewDifficultiesAsync();
             workspace.Pending = new PreviewSession();
             workspace.Ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            workspace.Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var stale = model.SelectMajViewDifficultyAsync(2);
+            await workspace.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
             await model.SelectMajViewDifficultyAsync(7);
             model.SelectedTrack = other;
             workspace.Ready.SetResult();
@@ -575,6 +609,7 @@ namespace MajMusic.Tests
             public int Created { get; private set; }
             public PreviewSession Pending { get; set; } = new();
             public TaskCompletionSource? Ready { get; set; }
+            public TaskCompletionSource? Started { get; set; }
             public Task<IReadOnlyList<ChartPreviewDifficulty>>? DifficultyRead { get; set; }
 
             public Task<IReadOnlyList<ChartPreviewDifficulty>> GetChartPreviewDifficultiesAsync(MusicTrack track,
@@ -589,6 +624,7 @@ namespace MajMusic.Tests
             {
                 IncludeVideo = includeVideo;
                 Created++;
+                Started?.TrySetResult();
                 if (Ready is { } ready)
                 {
                     await ready.Task;

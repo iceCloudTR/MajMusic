@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 
 using MajMusic.Presentation.ViewModels;
+using MajMusic.Presentation.Views;
 
 #nullable enable
 
@@ -17,27 +18,32 @@ namespace MajMusic
         private bool _isDisposed;
 
         /// <summary>Initializes the desktop window.</summary>
-        public MainWindow()
+        public MainWindow() : this(false)
+        {
+        }
+
+        private MainWindow(bool mobilePreview)
         {
             InitializeComponent();
+            Content = new MainView(useViewportAspectRatio: mobilePreview);
+            if (mobilePreview)
+            {
+                MinWidth = 320;
+                MinHeight = 280;
+                Width = 420;
+                Height = 760;
+                Title = "MajMusic · 移动端预览";
+            }
         }
 
         /// <summary>Initializes the runtime window and its owned services.</summary>
         /// <param name="viewModel">The shared music view model.</param>
         /// <param name="services">The services released when the window closes.</param>
-        /// <param name="mobilePreview">Whether to open the shared mobile layout at a phone-sized width.</param>
-        public MainWindow(MainViewModel viewModel, IDisposable services, bool mobilePreview = false) : this()
+        /// <param name="mobilePreview">Whether to open a resizable preview that follows the phone and tablet layout policy.</param>
+        public MainWindow(MainViewModel viewModel, IDisposable services, bool mobilePreview = false) : this(mobilePreview)
         {
             DataContext = viewModel;
             _services = services;
-
-            if (mobilePreview)
-            {
-                MinWidth = 320;
-                Width = 420;
-                Height = 760;
-                Title = "MajMusic · 移动端预览";
-            }
         }
 
         /// <summary>Initializes the workspace after the window has opened.</summary>

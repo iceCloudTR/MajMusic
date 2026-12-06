@@ -33,7 +33,7 @@ namespace MajMusic.Presentation.Views
         /// <summary>Schedules only the latest bounded static target after an actual frame and behind user input.</summary>
         private void QueuePlaceholderWarmup()
         {
-            if (_browseOwner is not { IsBrowsePlaceholderVisible: false } owner || owner.CardTracks.Count == 0
+            if (!IsBrowseWarmupAllowed || _browseOwner is not { IsBrowsePlaceholderVisible: false } owner || owner.CardTracks.Count == 0
                 || !IsEffectivelyVisible || _browseViewport.Width <= 0 || _browseViewport.Height <= 0
                 || TopLevel.GetTopLevel(this) is not { } topLevel)
             {
@@ -70,7 +70,7 @@ namespace MajMusic.Presentation.Views
                 return;
             }
             _placeholderWarmupPending = false;
-            if (!ReferenceEquals(_browseOwner, owner) || owner.IsBrowsePlaceholderVisible || owner.CardTracks.Count == 0
+            if (!IsBrowseWarmupAllowed || !ReferenceEquals(_browseOwner, owner) || owner.IsBrowsePlaceholderVisible || owner.CardTracks.Count == 0
                 || _browseViewport != viewport || owner.BrowseColumns != columns || CardLayout != layout
                 || !IsEffectivelyVisible || TopLevel.GetTopLevel(this) is null)
             {
@@ -79,6 +79,7 @@ namespace MajMusic.Presentation.Views
             var moving = this.GetVisualAncestors().OfType<MusicSurfaceHost>()
                 .Where(host => host.IsEffectivelyVisible)
                 .Select(host => host.TransitionUpdate)
+                .Concat(this.GetVisualAncestors().OfType<MobileSectionDeck>().Select(deck => deck.TransitionUpdate))
                 .Append(_surface.TransitionUpdate)
                 .Append(ResidentTransitionUpdate)
                 .Where(update => !update.IsCompleted)

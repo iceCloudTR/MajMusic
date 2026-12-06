@@ -236,8 +236,9 @@ namespace MajMusic.Presentation.Theme
             _originalMargin = card.Margin;
             _originalTransform = card.RenderTransform;
             RemoveFromSlots();
-            card.SetCurrentValue(WidthProperty, _flightSize.Width);
-            card.SetCurrentValue(HeightProperty, _flightSize.Height);
+            // The flight panel already owns the card's measure and arrange constraints.
+            card.SetCurrentValue(WidthProperty, double.NaN);
+            card.SetCurrentValue(HeightProperty, double.NaN);
             card.SetCurrentValue(MarginProperty, default(Thickness));
             card.SetCurrentValue(RenderTransformProperty, _translation);
             _isFlying = true;
@@ -254,12 +255,19 @@ namespace MajMusic.Presentation.Theme
                 var position = CurrentPosition;
                 _translation.X = position.X;
                 _translation.Y = position.Y;
-                _flightSize = new Size(_startSize.Width + (_targetSize.Width - _startSize.Width) * _progress,
+                var size = new Size(_startSize.Width + (_targetSize.Width - _startSize.Width) * _progress,
                     _startSize.Height + (_targetSize.Height - _startSize.Height) * _progress);
-                _card!.SetCurrentValue(WidthProperty, _flightSize.Width);
-                _card.SetCurrentValue(HeightProperty, _flightSize.Height);
-                InvalidateMeasure();
-                InvalidateArrange();
+                if (UseLayoutRounding)
+                {
+                    var scale = (VisualRoot as TopLevel)?.RenderScaling ?? 1;
+                    size = new Size(Math.Round(size.Width * scale) / scale, Math.Round(size.Height * scale) / scale);
+                }
+                if (_flightSize != size)
+                {
+                    _flightSize = size;
+                    InvalidateMeasure();
+                    InvalidateArrange();
+                }
             }
         }
 

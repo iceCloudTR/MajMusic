@@ -85,7 +85,7 @@
             <Setter Property="RowSpacing" Value="4" />
         </Style>
         <Style Selector="views|SongDetailsView.compactComposer Grid#SongCommentsLayout">
-            <Setter Property="RowSpacing" Value="2" />
+            <Setter Property="RowSpacing" Value="0" />
         </Style>
         <Style Selector="views|SongDetailsView.compactComposer Grid.commentReplyHeader, Panel.inlineReplyCancel">
             <Setter Property="IsVisible" Value="False" />
@@ -150,12 +150,9 @@
                     </arc:Button>
                 </Grid>
                 <TextBlock x:Name="SongCommentsStatus" Grid.Row="1" Text="{Binding SongSocialStatus}" IsVisible="{Binding HasSongSocialStatus}" Classes="detailMuted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SongSocialStatus}" />
-                <ListBox x:Name="SongCommentsList" Classes="songComments" Grid.Row="2" ItemsSource="{Binding SongComments}" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
-                    <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="vm:SongCommentItemViewModel"><views:SongCommentRow Classes="mobileActions" /></DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+                <views:SongCommentListBox x:Name="SongCommentsList" Classes="songComments mobileActions" Grid.Row="2" ItemsSource="{Binding SongComments}" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <views:SongCommentListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></views:SongCommentListBox.ItemsPanel>
+                </views:SongCommentListBox>
                 <Grid Grid.Row="3" Classes="commentReplyHeader">
                     <Grid ColumnDefinitions="*,44" ColumnSpacing="8" IsVisible="{Binding HasSongReplyTarget}">
                         <TextBlock Text="{Binding ReplyingToText}" Classes="detailMuted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />

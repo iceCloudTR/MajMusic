@@ -205,7 +205,9 @@ namespace MajMusic.Presentation.ViewModels
                     {
                         await _browseMetadataGate.WaitAsync(cancellation.Token);
                         entered = true;
-                        var updated = PreferDownloadedMetadata(await EnrichLocalMetadataAsync(track, cancellation.Token));
+                        // The local resolver and metadata cache can stat or open files before their first await.
+                        var local = await Task.Run(() => EnrichLocalMetadataAsync(track, cancellation.Token), cancellation.Token);
+                        var updated = PreferDownloadedMetadata(local);
                         cancellation.Token.ThrowIfCancellationRequested();
                         if (updated != track)
                         {

@@ -42,5 +42,5 @@ namespace MajMusic.Core.Models
 
     /// <summary>Acknowledged renderer clock and optional one-time analysis of the current document.</summary>
     public sealed record ChartFrame(int Generation, int Revision, double Position, double Duration, bool Playing,
-        ChartNoteTimeline? Notes = null, int[]? Waveform = null, bool Failed = false);
+        ChartNoteTimeline? Notes = null, int[]? Waveform = null, bool Failed = false, double? ClockRate = null);
 }

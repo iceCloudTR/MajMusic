@@ -31,6 +31,7 @@ namespace MajMusic.Tests
                 await ValidateRetiredSharedSettingsAsync(Path.Combine(root, "retired"), true, timeout.Token);
                 await ValidateRetiredSharedSettingsAsync(Path.Combine(root, "absent"), false, timeout.Token);
                 await ValidateManagedDownloadsAndCleanupAsync(Path.Combine(root, "owned"), timeout.Token);
+                await ValidateSharedNativeAliasAsync(Path.Combine(root, "shared-alias"), timeout.Token);
                 await ValidateIndependentDocumentsAsync(Path.Combine(root, "documents"), timeout.Token);
                 await ValidateExplicitSourceAndExchangeAsync(Path.Combine(root, "explicit"), timeout.Token);
             }
@@ -193,13 +194,18 @@ namespace MajMusic.Tests
                 TestAssert.Equal(track.Cover!.LocalPath, await reopened.ResolveCoverAsync(track, token), "A restarted offline workspace reuses its own retained cover.");
             }
             TestAssert.Equal(requests, transport.Requests.Count, "Independent offline cache reuse must perform no new HTTP request.");
+            var repository = new SqliteLibraryRepository(Path.Combine(data, "library.db"));
             var manual = tracks.Single(track => track.RemoteId == "manual");
+            manual = manual with { Audio = manual.Audio with { RemoteUri = new Uri("https://cdn.music.test/manual-refresh.mp3") } };
+            await repository.UpsertTracksAsync([manual], token);
+            TestAssert.Equal(manual.Audio.LocalPath, (await reopened.ResolveLocalTrackAsync(manual, token)).Audio.LocalPath,
+                "A revised address for the same content must validate the completed audio offline.");
             var deleted = await reopened.RemoveTrackMediaAsync(manual, token);
             TestAssert.True(deleted.AudioRemoved && !File.Exists(manual.Audio.LocalPath)
+                && (await reopened.ResolveLocalTrackAsync(deleted.UpdatedTrack, token)).Audio.LocalPath is null
                 && (await reopened.GetPlaylistsAsync(token)).Single().TrackIds.SequenceEqual(playlist.TrackIds),
-                "Deleting one managed local file must preserve the song's metadata and playlist membership.");
+                "Deleting local audio must forget old aliases while preserving the song's metadata and playlist membership.");
 
-            var repository = new SqliteLibraryRepository(Path.Combine(data, "library.db"));
             var ages = new Dictionary<string, int> { ["old"] = 40, ["middle"] = 10, ["recent"] = 1 };
             await repository.UpsertTracksAsync(tracks.Where(track => ages.ContainsKey(track.RemoteId!))
                 .Select(track => track with { LocalMediaSavedAt = DateTimeOffset.UtcNow.AddDays(-ages[track.RemoteId!]) }).ToArray(), token);
@@ -220,6 +226,36 @@ namespace MajMusic.Tests
                 && (await reopened.GetPlaylistsAsync(token)).Single().TrackIds.SequenceEqual(playlist.TrackIds),
                 "All-file cleanup must preserve the complete searchable catalog and its ordered playlist references.");
             TestAssert.Equal(requests, transport.Requests.Count, "File cleanup cannot trigger online fetches or re-download deleted media.");
+        }
+
+        /// <summary>Preserves audio that another chart can still find by its current address alone.</summary>
+        /// <param name="root">The generated Music configuration and default media root.</param>
+        /// <param name="token">Cancels generated network and local operations.</param>
+        /// <returns>A task representing the shared-content removal regression.</returns>
+        private static async Task ValidateSharedNativeAliasAsync(string root, CancellationToken token)
+        {
+            using var transport = new FixtureTransport();
+            using var client = new HttpClient(transport, false);
+            using var workspace = new MusicWorkspace(root, client, client, credentialStore: new RejectCredentials());
+            var settings = await workspace.LoadSettingsAsync(token);
+            await workspace.SaveSettingsAsync(settings with { OnlineEnabled = true, Endpoints = [Endpoint()] }, token);
+            var first = RemoteTrack("document-first") with { Cover = null };
+            var second = RemoteTrack("document-second") with { Cover = null };
+            var repository = new SqliteLibraryRepository(Path.Combine(root, "library.db"));
+            await repository.UpsertTracksAsync([first, second], token);
+            var audio = await workspace.ResolveAudioAsync(first, false, token);
+            TestAssert.Equal(audio, await workspace.ResolveAudioAsync(second, false, token),
+                "Both addresses must resolve to the same native object before removal.");
+
+            second = second with { Audio = second.Audio with { Sha256 = null } };
+            await repository.UpsertTracksAsync([second], token);
+            await workspace.UpdateOnlineEnabledAsync(false, token);
+            transport.RejectAll = true;
+            var removed = await workspace.RemoveTrackMediaAsync(first, token);
+            TestAssert.True(removed.AudioRemoved && removed.DeletedFileCount == 0 && File.Exists(audio),
+                "Local removal must preserve audio still owned by a surviving chart's address.");
+            TestAssert.Equal(audio, await workspace.ResolveAudioAsync(second, false, token),
+                "The surviving chart must still find the shared audio offline through its current address.");
         }
 
         /// <summary>Reuses Music-owned documents across charts without reading or deleting an unclaimed provider file.</summary>

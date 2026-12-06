@@ -30,6 +30,21 @@ namespace MajMusic.Presentation.ViewModels
                 && FindEditableContextPlaylist(playlist) is not null;
         }
 
+        /// <summary>Snapshots writable destinations from the current visible playlist projection in one pass.</summary>
+        /// <param name="limit">The number of eligible destinations needed by the caller.</param>
+        internal MusicPlaylist[] GetPlaylistDestinations(int limit = int.MaxValue)
+        {
+            if (!IsIdle)
+            {
+                return [];
+            }
+
+            // These are live rows, so the stale-target lookup used by a command is unnecessary here.
+            return Playlists.Where(playlist => playlist.IsCloud
+                ? !playlist.IsFavorite && playlist.LocalMirrorId is { } id && _localPlaylistSnapshots.ContainsKey(id)
+                : _localPlaylistSnapshots.ContainsKey(playlist.Id)).Take(limit).ToArray();
+        }
+
         /// <summary>Checks whether a captured user-created local playlist can be renamed.</summary>
         /// <param name="playlist">The playlist shown by the menu.</param>
         /// <returns>Whether this is a current local list rather than built-in favorites.</returns>

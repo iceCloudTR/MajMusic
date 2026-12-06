@@ -110,58 +110,51 @@ namespace MajMusicView
             return low;
         }
 
-        internal static double Gain(ChartPracticeEffect effect, ChartPracticeOptions options) => effect switch
-        {
-            ChartPracticeEffect.Answer => options.AnswerVolume,
-            ChartPracticeEffect.Judge => options.JudgeVolume,
-            ChartPracticeEffect.Slide => options.SlideVolume,
-            ChartPracticeEffect.Break or ChartPracticeEffect.JudgeBreak => options.BreakVolume,
-            ChartPracticeEffect.Ex or ChartPracticeEffect.HoldRiser => options.ExVolume,
-            ChartPracticeEffect.Touch => options.TouchVolume,
-            ChartPracticeEffect.Hanabi => options.HanabiVolume,
-            _ => options.OthersVolume
-        };
-
         private static bool Has(MajMusicNote note, MajMusicNoteModifier modifier) => (note.Modifiers & modifier) != 0;
 
-        /// <summary>Dispatches newly crossed judgements, coalescing repeated voices when the audio clock reports in steps.</summary>
-        internal static int PlayThrough(Cue[] cues, int next, double playhead, ChartIntent intent, INativeChartMedia media)
+        /// <summary>Dispatches one due judgement instant so successive attacks can reach the native mixer.</summary>
+        /// <param name="cues">The chronological cue array, with simultaneous voices already coalesced.</param>
+        /// <param name="next">The next unconsumed cue.</param>
+        /// <param name="playhead">The current chart time, including its judgement offset.</param>
+        /// <param name="rate">The soundtrack rate used to convert the maximum wall-clock delay into chart time.</param>
+        /// <param name="intent">The current practice options and gain.</param>
+        /// <param name="media">The native sound effect transport.</param>
+        /// <returns>The next unconsumed cue after this tick.</returns>
+        internal static int PlayNextDue(Cue[] cues, int next, double playhead, double rate, ChartIntent intent, INativeChartMedia media)
         {
-            var first = next;
-            while (next < cues.Length && cues[next].Seconds <= playhead)
+            var oldestAttack = playhead - .1 * rate;
+            while (next < cues.Length && cues[next].Seconds < oldestAttack)
             {
-                next++;
+                var stale = cues[next++];
+                if (stale.Stop)
+                {
+                    media.StopEffect(stale.Effect);
+                }
             }
-            if (next == first)
+            if (next == cues.Length || cues[next].Seconds > playhead)
             {
                 return next;
             }
 
-            // Match the reference: do not play stale attacks after a clock jump, but still stop old risers.
-            var oldestAttack = playhead - .1 * intent.Options.Speed;
-            uint played = 0;
-            for (var i = next - 1; i >= first; i--)
+            var time = cues[next].Seconds;
+            do
             {
-                var cue = cues[i];
-                var voice = 1u << (int)cue.Effect;
-                if ((played & voice) != 0 || (!cue.Stop && cue.Seconds < oldestAttack))
-                {
-                    continue;
-                }
-                played |= voice;
+                var cue = cues[next++];
                 if (cue.Stop)
                 {
                     media.StopEffect(cue.Effect);
                 }
                 else
                 {
-                    var gain = intent.Gain * intent.Options.Effects * Gain(cue.Effect, intent.Options);
+                    var gain = intent.Gain * intent.Options.Effects * ChartEffectAudio.ChannelGain(cue.Effect, intent.Options);
                     if (gain > 0)
                     {
                         media.PlayEffect(cue.Effect, gain);
                     }
                 }
             }
+            while (next < cues.Length && cues[next].Seconds == time);
+
             return next;
         }
 

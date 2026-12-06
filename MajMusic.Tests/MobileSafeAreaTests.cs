@@ -67,6 +67,7 @@ namespace MajMusic.Tests
                     TestAssert.Equal(default(Thickness), page.SafeArea,
                         "Disposing a mobile root must stop subsequent native safe-area callbacks from mutating its former page.");
                     AssertDrawerGutters(window);
+                    AssertResponsiveShellInsets(window);
                 }
                 finally
                 {
@@ -75,6 +76,63 @@ namespace MajMusic.Tests
 
                 return true;
             }, timeout.Token);
+        }
+
+        /// <summary>Checks that the same owner moves normalized insets between the active landscape and portrait layouts.</summary>
+        /// <param name="window">The test window hosting the responsive shell.</param>
+        private static void AssertResponsiveShellInsets(Window window)
+        {
+            var shell = new MainView(useViewportAspectRatio: true);
+            window.Content = shell;
+            window.Width = 820;
+            window.Height = 460;
+            window.SetRenderScaling(2);
+            Layout(window);
+            TestAssert.True(!shell.IsMobileLayout, "The Android-style shell must start directly in landscape.");
+            var desktop = shell.FindControl<Grid>("DesktopLayout")!;
+            var desktopOrigin = desktop.TranslatePoint(default, window)!.Value;
+            var insets = new ScaledInsets(window) { PhysicalInsets = new Thickness(84, 38, 28, 22) };
+            using var owner = new PageSafeAreaOwner(window, shell, insets);
+            Layout(window);
+            AssertDesktopPadding();
+
+            window.Width = 760;
+            window.Height = 980;
+            Layout(window);
+            TestAssert.True(shell.IsMobileLayout && shell.Padding == default && !desktop.IsAttachedToVisualTree(),
+                "Portrait must transfer insets to the mobile page without retaining desktop outer padding.");
+            var mobile = (MobileMusicView)shell.Content!;
+            var page = mobile.FindControl<ArcPage>("MobilePage")!;
+            var navbar = mobile.FindControl<TKCode.Arc.Mobile.Navbar>("MobileNavbar")!;
+            TestAssert.True(!page.UsePlatformSafeArea, "The portrait page must use the same native inset owner.");
+            AssertPadding(page, navbar, window, insets.Padding);
+            insets.SetPhysicalInsets(new Thickness(0, 52, 0, 28));
+            Layout(window);
+            AssertPadding(page, navbar, window, insets.Padding);
+
+            window.Width = 640;
+            window.Height = 360;
+            Layout(window);
+            AssertDesktopPadding();
+
+            insets.SetPhysicalInsets(new Thickness(84, 38, 28, 22));
+            window.Height = 620;
+            Layout(window);
+            TestAssert.True(shell.IsMobileLayout, "Desktop cutouts can make the usable area taller than a slightly landscape outer viewport.");
+            insets.SetPhysicalInsets(default);
+            Layout(window);
+            TestAssert.True(!shell.IsMobileLayout && shell.Padding == default && desktop.IsAttachedToVisualTree(),
+                "A native inset change must reconsider the usable aspect ratio without a window resize.");
+
+            void AssertDesktopPadding()
+            {
+                TestAssert.True(!shell.IsMobileLayout && shell.Padding == insets.Padding && !TopLevel.GetAutoSafeAreaPadding(shell),
+                    "Landscape must own one safe area outside its desktop layout.");
+                var origin = desktop.TranslatePoint(default, window)!.Value;
+                TestAssert.True(Math.Abs(origin.X - desktopOrigin.X - insets.Padding.Left) < 1
+                    && Math.Abs(origin.Y - desktopOrigin.Y - insets.Padding.Top) < 1,
+                    "Desktop content must start after the native cutout and status bar, with one inset applied.");
+            }
         }
 
         /// <summary>Checks the full drawer's painted outline against the safe viewport with a top or side cutout.</summary>
@@ -99,7 +157,7 @@ namespace MajMusic.Tests
                 page.SafeArea = safe;
                 Layout(window);
                 var panel = sheet.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Panel");
-                var scrim = sheet.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Scrim");
+                var scrim = sheet.GetVisualDescendants().OfType<DrawerScrim>().Single();
                 var origin = panel.TranslatePoint(default, window)!.Value;
                 var left = origin.X - safe.Left;
                 var right = window.ClientSize.Width - safe.Right - origin.X - panel.Bounds.Width;

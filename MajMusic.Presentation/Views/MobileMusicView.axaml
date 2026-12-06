@@ -90,11 +90,7 @@
                     <arc:Select Classes="mobilePicker" Size="Medium" Height="44" TextSelector="{x:Static converters:MusicSelectLabels.Endpoint}" ItemsSource="{Binding EndpointProfiles}" SelectedItem="{Binding SelectedEndpointProfile}" Placeholder="接入点" />
                     <arcm:Button Grid.Column="1" Content="刷新" Variant="Tinted" Command="{Binding RefreshCloudPlaylistsCommand}" />
                 </Grid>
-                <ListBox x:Name="MobilePlaylistsList" Grid.Row="2" Classes="mobileList" ItemsSource="{Binding Playlists}" SelectedItem="{Binding SelectedPlaylist}" ContextRequested="OnPlaylistContextRequested" Loaded="OnPlaylistListLoaded" Holding="OnPlaylistHolding" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
+                <views:ResidentListBox x:Name="MobilePlaylistsList" Grid.Row="2" RowHeight="56" Classes="mobileList" ItemsSource="{Binding Playlists}" SelectedItem="{Binding SelectedPlaylist}" ContextRequested="OnPlaylistContextRequested" Loaded="OnPlaylistListLoaded" Holding="OnPlaylistHolding" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" />
                 <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <arcm:TextField Text="{Binding NewPlaylistName, Mode=TwoWay}" PlaceholderText="新歌单名称" />
                     <arcm:Button Grid.Column="1" Content="创建" Command="{Binding CreatePlaylistCommand}" />
@@ -121,11 +117,7 @@
                         <arcm:Button Content="新增目录" Command="{Binding NewDirectoryCommand}" />
                         <arcm:Button Grid.Column="1" Content="读取全部" Variant="Tinted" Command="{Binding RescanCommand}" />
                     </Grid>
-                    <ListBox x:Name="MobileDirectoriesList" Grid.Row="2" MinHeight="120" MaxHeight="220" Classes="mobileList" ItemsSource="{Binding DirectorySources}" SelectedItem="{Binding SelectedDirectory}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
-                        <ListBox.ItemsPanel>
-                            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
-                        </ListBox.ItemsPanel>
-                    </ListBox>
+                    <views:ResidentListBox x:Name="MobileDirectoriesList" Grid.Row="2" RowHeight="56" MinHeight="120" MaxHeight="220" Classes="mobileList" ItemsSource="{Binding DirectorySources}" SelectedItem="{Binding SelectedDirectory}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" />
                     <Border Grid.Row="3" Classes="mobilePanel" Padding="9">
                         <theme:MetadataTransition x:Name="MobileDirectoryEditorMotion" ChangeKey="{Binding SelectedDirectory}">
                             <StackPanel Spacing="8">
@@ -159,51 +151,60 @@
                         </arcm:Switch>
                     </StackPanel>
                 </Grid>
-                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="MobileEndpointCardsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12">
                         <arcm:Button Content="同步全部接入点" Variant="Tinted" Command="{Binding SynchronizeAllCommand}" />
-                        <ItemsControl ItemsSource="{Binding EndpointCards}">
+                        <ItemsControl x:Name="MobileEndpointCardsList" ItemsSource="{Binding EndpointCards}">
                             <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><StackPanel Spacing="12" /></ItemsPanelTemplate>
+                                <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:EndpointCardViewModel">
-                                    <Border Classes="mobilePanel">
-                                        <StackPanel Spacing="10">
-                                            <Grid ColumnDefinitions="*,40,40,44" ColumnSpacing="4">
-                                                <TextBlock Text="接入点" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                <arcm:Button Grid.Column="1" Content="↑" Variant="Plain" Command="{Binding MoveSearchEndpointUpCommand}" AutomationProperties.Name="搜索优先级上移" />
-                                                <arcm:Button Grid.Column="2" Content="↓" Variant="Plain" Command="{Binding MoveSearchEndpointDownCommand}" AutomationProperties.Name="搜索优先级下移" />
-                                                <arcm:Button Grid.Column="3" Content="×" Variant="Plain" Command="{Binding RemoveEndpointCommand}" AutomationProperties.Name="移除接入点" />
-                                            </Grid>
-                                            <arcm:TextField Text="{Binding EndpointName, Mode=TwoWay}" PlaceholderText="名称" IsEnabled="{Binding IsIdle}" />
-                                            <arcm:TextField Text="{Binding EndpointUrl, Mode=TwoWay}" PlaceholderText="API 地址" IsEnabled="{Binding IsIdle}" />
-                                            <arcm:Checkbox Content="使用此接入点的收藏夹" IsChecked="{Binding UseCloudCollections, Mode=TwoWay}" IsEnabled="{Binding CanUseCloudCollections}" />
-                                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                                                <arcm:Button Content="保存接入点" Command="{Binding SaveEndpointCommand}" />
-                                                <arcm:Button Grid.Column="1" Content="同步" Variant="Tinted" Command="{Binding SynchronizeCommand}" />
-                                            </Grid>
-                                            <TextBlock Text="账号" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" />
-                                            <Grid ColumnDefinitions="*,44" ColumnSpacing="6">
-                                                <TextBlock Text="{Binding AccountChoiceText}" Classes="mobileLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                <arcm:Button Grid.Column="1" Content="−" Variant="Plain" Command="{Binding RemoveAccountCommand}" IsVisible="{Binding HasSavedAccount}" AutomationProperties.Name="移除账号" />
-                                            </Grid>
-                                            <arcm:TextField Text="{Binding Username, Mode=TwoWay}" PlaceholderText="账号" IsEnabled="{Binding CanEditAccount}"
-                                                            input:TextInputOptions.ShowSuggestions="False" input:TextInputOptions.AutoCapitalization="False" />
-                                            <arcm:TextField Text="{Binding Password, Mode=TwoWay}" PlaceholderText="密码" PasswordChar="●" IsEnabled="{Binding CanEditAccount}"
-                                                            input:TextInputOptions.ContentType="Password" input:TextInputOptions.IsSensitive="True"
-                                                            input:TextInputOptions.ShowSuggestions="False" input:TextInputOptions.AutoCapitalization="False" />
-                                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                                                <arcm:Checkbox Content="记住密码" IsChecked="{Binding RememberPassword, Mode=TwoWay}" IsEnabled="{Binding CanEditAccount}" />
-                                                <arcm:Checkbox Grid.Column="1" Content="自动登录" IsChecked="{Binding AutoLogin, Mode=TwoWay}" IsEnabled="{Binding CanEditAccount}" />
-                                            </Grid>
-                                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                                                <arcm:Button Content="登录" Command="{Binding LoginCommand}" />
-                                                <arcm:Button Grid.Column="1" Content="保存账号" Variant="Tinted" Command="{Binding SaveAccountCommand}" />
-                                            </Grid>
-                                            <TextBlock Text="{Binding Status}" Classes="mobileLabel" TextWrapping="Wrap" />
-                                        </StackPanel>
-                                    </Border>
+                                    <views:DeferredEndpointEditor MinHeight="592" Margin="0,0,0,12">
+                                        <views:DeferredEndpointEditor.EditorTemplate>
+                                            <DataTemplate x:DataType="vm:EndpointCardViewModel">
+                                                <Border Classes="mobilePanel">
+                                                    <StackPanel Spacing="10">
+                                                        <Grid ColumnDefinitions="*,40,40,44" ColumnSpacing="4">
+                                                            <TextBlock Text="接入点" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                            <arcm:Button Grid.Column="1" Content="↑" Variant="Plain" Command="{Binding MoveSearchEndpointUpCommand}" AutomationProperties.Name="搜索优先级上移" />
+                                                            <arcm:Button Grid.Column="2" Content="↓" Variant="Plain" Command="{Binding MoveSearchEndpointDownCommand}" AutomationProperties.Name="搜索优先级下移" />
+                                                            <arcm:Button Grid.Column="3" Content="×" Variant="Plain" Command="{Binding RemoveEndpointCommand}" AutomationProperties.Name="移除接入点" />
+                                                        </Grid>
+                                                        <arcm:TextField Text="{Binding EndpointName, Mode=TwoWay}" PlaceholderText="名称" IsEnabled="{Binding IsIdle}" />
+                                                        <arcm:TextField Text="{Binding EndpointUrl, Mode=TwoWay}" PlaceholderText="API 地址" IsEnabled="{Binding IsIdle}" />
+                                                        <arcm:Checkbox Content="使用此接入点的收藏夹" IsChecked="{Binding UseCloudCollections, Mode=TwoWay}" IsEnabled="{Binding CanUseCloudCollections}" />
+                                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                                            <arcm:Button Content="保存接入点" Command="{Binding SaveEndpointCommand}" />
+                                                            <arcm:Button Grid.Column="1" Content="同步" Variant="Tinted" Command="{Binding SynchronizeCommand}" />
+                                                        </Grid>
+                                                        <TextBlock Text="账号" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" />
+                                                        <Grid ColumnDefinitions="*,44" ColumnSpacing="6">
+                                                            <TextBlock Text="{Binding AccountChoiceText}" Classes="mobileLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                            <arcm:Button Grid.Column="1" Content="−" Variant="Plain" Command="{Binding RemoveAccountCommand}" IsVisible="{Binding HasSavedAccount}" AutomationProperties.Name="移除账号" />
+                                                        </Grid>
+                                                        <arcm:TextField Text="{Binding Username, Mode=TwoWay}" PlaceholderText="账号" IsEnabled="{Binding CanEditAccount}"
+                                                                        input:TextInputOptions.ShowSuggestions="False" input:TextInputOptions.AutoCapitalization="False" />
+                                                        <arcm:TextField Text="{Binding Password, Mode=TwoWay}" PlaceholderText="密码" PasswordChar="●" IsEnabled="{Binding CanEditAccount}"
+                                                                        input:TextInputOptions.ContentType="Password" input:TextInputOptions.IsSensitive="True"
+                                                                        input:TextInputOptions.ShowSuggestions="False" input:TextInputOptions.AutoCapitalization="False" />
+                                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                                            <arcm:Checkbox Content="记住密码" IsChecked="{Binding RememberPassword, Mode=TwoWay}" IsEnabled="{Binding CanEditAccount}" />
+                                                            <arcm:Checkbox Grid.Column="1" Content="自动登录" IsChecked="{Binding AutoLogin, Mode=TwoWay}" IsEnabled="{Binding CanEditAccount}" />
+                                                        </Grid>
+                                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                                            <arcm:Button Content="登录" Command="{Binding LoginCommand}" />
+                                                            <arcm:Button Grid.Column="1" Content="保存账号" Variant="Tinted" Command="{Binding SaveAccountCommand}" />
+                                                        </Grid>
+                                                        <TextBlock Text="{Binding Status}" Classes="mobileLabel" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </views:DeferredEndpointEditor.EditorTemplate>
+                                        <Border Classes="mobilePanel" Height="592" Focusable="False">
+                                            <TextBlock Text="{Binding EndpointName}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                    </views:DeferredEndpointEditor>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
@@ -311,7 +312,13 @@
     </UserControl.DataTemplates>
     <arcm:Page x:Name="MobilePage" IsScrollable="False" AvoidKeyboard="True">
         <arcm:Page.Header>
-            <arcm:Navbar x:Name="MobileNavbar" Classes="pageHeader" Title="MajMusic" IsVisible="{Binding !IsChartFullscreen}" />
+            <arcm:Navbar x:Name="MobileNavbar" Classes="pageHeader" Title="MajMusic" IsVisible="{Binding !IsChartFullscreen}">
+                <arcm:Navbar.Trailing>
+                    <TextBlock x:Name="MobileHeaderStatus" Text="{Binding Status}" IsVisible="{Binding HasStatus}"
+                               Classes="mobileLabel" FontSize="10" MaxWidth="100" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite" />
+                </arcm:Navbar.Trailing>
+            </arcm:Navbar>
         </arcm:Page.Header>
         <arcm:Page.Footer>
             <Grid RowDefinitions="Auto,Auto" IsVisible="{Binding !IsChartFullscreen}">
@@ -381,9 +388,9 @@
                                     </views:ChartSourceStrip.IsVisible>
                                 </views:ChartSourceStrip>
                             </theme:DrawerReveal>
-                            <Grid x:Name="MobilePlayerStatus" Grid.Row="4" MinHeight="14" ColumnDefinitions="*,*" ColumnSpacing="8">
-                                <TextBlock Text="{Binding Status}" IsVisible="{Binding HasStatus}" Classes="mobileLabel" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1" Text="{Binding PlaybackHint}" IsVisible="{Binding HasPlaybackHint}" Classes="mobileLabel" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <Grid x:Name="MobilePlayerStatus" Grid.Row="4">
+                                <TextBlock Text="{Binding PlaybackHint}" IsVisible="{Binding HasPlaybackHint}" Classes="mobileLabel" FontSize="10"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding PlaybackHint}" />
                             </Grid>
                         </Grid>
                     </theme:PlaybackGlass>
@@ -475,8 +482,11 @@
                                            Text="{Binding SelectedTrack, Converter={StaticResource MobileDisplay}, ConverterParameter=sourceAudio}" />
                             </Grid>
                         </StackPanel>
-                        <views:SongDetailsView x:Name="MobileSongDetails" Grid.Row="1" IsVisible="{Binding ShowsExpandedContent, ElementName=MobileTrackSheet}"
-                                               Opacity="{Binding ExpansionProgress, ElementName=MobileTrackSheet}" />
+                        <theme:DrawerDetailsViewport x:Name="MobileDetailsViewport" Grid.Row="1"
+                                                     IsVisible="{Binding ShowsExpandedContent, ElementName=MobileTrackSheet}">
+                            <views:SongDetailsView x:Name="MobileSongDetails" IsVisible="{Binding ShowsExpandedContent, ElementName=MobileTrackSheet}"
+                                                   Opacity="{Binding ExpansionProgress, ElementName=MobileTrackSheet}" />
+                        </theme:DrawerDetailsViewport>
                     </Grid>
                 </theme:InterruptibleSongSheet>
                 <Border x:Name="MobilePlayerGrabber" Classes="songGrabber" VerticalAlignment="Top" Margin="0,8,0,0" IsVisible="False">
@@ -486,6 +496,6 @@
                 </Border>
             </Panel>
         </arcm:Page.Overlay>
-        <theme:MusicSurfaceHost x:Name="MobileSectionHost" Margin="12,8,12,0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+        <views:MobileSectionDeck x:Name="MobileSectionHost" Margin="12,8,12,0" />
     </arcm:Page>
 </UserControl>

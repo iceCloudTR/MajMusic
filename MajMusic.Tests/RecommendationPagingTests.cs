@@ -16,11 +16,47 @@ namespace MajMusic.Tests
         {
             await ValidateProgressiveBatchAsync();
             await ValidateGrowingCurrentPageAsync();
+            await ValidateObscuredMobilePublicationAsync();
             await ValidateSingleResponseAndShortFeedsAsync();
             await ValidateFailedContinuationAsync();
             await ValidateAccountPagesAsync();
             await ValidateLateAccountBatchAsync();
             await ValidatePreparedPagesAsync();
+        }
+
+        /// <summary>Coalesces automatic publications while a mobile page covers Home.</summary>
+        private static async Task ValidateObscuredMobilePublicationAsync()
+        {
+            var workspace = Workspace("obscured");
+            workspace.RecommendationOverride = (endpoint, page, _) => Task.FromResult<IReadOnlyList<MusicTrack>>(page == 0
+                ? Tracks(endpoint.Id, 0, 40).Concat(Tracks(endpoint.Id, 0, 10)).ToArray()
+                : Tracks(endpoint.Id, 40, 20));
+            await using var view = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
+            await view.InitializeAsync();
+            view.SetMobileHomeObscured(true);
+            var shown = view.CardTracks;
+            var navigation = view.BrowseNavigationVersion;
+            var publications = 0;
+            view.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(view.CardTracks))
+                {
+                    publications++;
+                }
+            };
+
+            await view.EnsureHomeRecommendationsAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            TestAssert.True(view.RecommendationTotalCount == 60 && ReferenceEquals(shown, view.CardTracks) && publications == 0,
+                "A covered Home must retain its displayed cards while all automatic recommendation pages are cached.");
+            view.SetMobileHomeObscured(false);
+            var update = view.HomeUpdate;
+            view.SetMobileHomeObscured(false);
+            TestAssert.True(ReferenceEquals(update, view.HomeUpdate), "Repeated exposure notifications must reuse the pending refresh.");
+            await update.WaitAsync(TimeSpan.FromSeconds(3));
+            AssertPage(view, "obscured", 1, 0, 50);
+            TestAssert.True(publications == 1 && view.BrowseNavigationVersion == navigation,
+                "Returning Home must publish the newest cached page once without resetting its list.");
+            AssertRequests(workspace, ("obscured", 0), ("obscured", 1));
         }
 
         /// <summary>Exposes fifty songs before later requests complete and navigates all cached pages without new requests.</summary>

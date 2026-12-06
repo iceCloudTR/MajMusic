@@ -1,10 +1,8 @@
 #nullable enable
 
-using System.Net;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
-using Avalonia.VisualTree;
 using MajMusic.Android.Audio;
 using MajMusic.Android.Diagnostics;
 using MajMusic.Android.Network;
@@ -23,7 +21,6 @@ using MajMusic.Presentation.Diagnostics;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Views;
-using Xamarin.Android.Net;
 
 namespace MajMusic.Android
 {
@@ -106,29 +103,26 @@ namespace MajMusic.Android
             TopLevel.SetAutoSafeAreaPadding(view, false);
             _currentView = new WeakReference<Control>(view);
             view.Loaded += OnViewLoaded;
-            view.LayoutUpdated += OnMobileLayoutReady;
+            view.LayoutUpdated += OnNativeLayoutReady;
             return view;
         }
 
-        /// <summary>Connects the single page-owned safe area after the real mobile viewport and native rendering scale are available.</summary>
+        /// <summary>Connects the active shell's safe area after the native viewport and rendering scale are available.</summary>
         /// <param name="sender">The current activity's shared root view.</param>
         /// <param name="args">The completed layout notification.</param>
-        private static void OnMobileLayoutReady(object? sender, EventArgs args)
+        private static void OnNativeLayoutReady(object? sender, EventArgs args)
         {
             if (sender is not MainView view || TopLevel.GetTopLevel(view) is not { } topLevel
-                || view.GetVisualDescendants().OfType<MobileMusicView>().FirstOrDefault() is not { } mobile
-                || mobile.FindControl<TKCode.Arc.Mobile.Page>("MobilePage") is not { } page
                 || topLevel.ClientSize.Width < 200 || topLevel.ClientSize.Height < 200
                 || Math.Abs(view.Bounds.Width - topLevel.ClientSize.Width) > 1
                 || Math.Abs(view.Bounds.Height - topLevel.ClientSize.Height) > 1
-                || mobile.Bounds.Width < 200 || mobile.Bounds.Height < 200 || page.Bounds.Height < 200
                 || Math.Abs(topLevel.RenderScaling - (global::Android.App.Application.Context.Resources?.DisplayMetrics?.Density ?? 1)) > .01)
             {
                 return;
             }
 
-            view.LayoutUpdated -= OnMobileLayoutReady;
-            PageSafeAreaOwner.Attach(topLevel, view, page);
+            view.LayoutUpdated -= OnNativeLayoutReady;
+            PageSafeAreaOwner.Attach(topLevel, view);
         }
 
         /// <summary>Starts indexing and saved preferences after the Android document provider is available.</summary>
@@ -138,8 +132,8 @@ namespace MajMusic.Android
         {
             if (sender is MainView view)
             {
-                view.LayoutUpdated -= OnMobileLayoutReady;
-                view.LayoutUpdated += OnMobileLayoutReady;
+                view.LayoutUpdated -= OnNativeLayoutReady;
+                view.LayoutUpdated += OnNativeLayoutReady;
             }
 
             try
@@ -247,12 +241,7 @@ namespace MajMusic.Android
         /// <returns>The owned native HTTP client with the configured compatible user agent.</returns>
         private static HttpClient CreateClient(TimeSpan timeout, IAppDiagnostics diagnostics)
         {
-            var handler = new AndroidMessageHandler
-            {
-                UseCookies = false,
-                AllowAutoRedirect = false,
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-            };
+            var handler = AndroidHttpTransport.CreateHandler();
             var client = new HttpClient(new AndroidNetworkDiagnosticsHandler(handler, diagnostics)) { Timeout = timeout };
             client.DefaultRequestHeaders.UserAgent.ParseAdd(SourceHttpTransportFactory.UserAgent);
             return client;

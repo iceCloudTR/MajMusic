@@ -15,7 +15,7 @@ namespace MajMusic.Infrastructure.Application
         /// <summary>Reuses one library snapshot during a batch cleanup operation.</summary>
         private readonly AsyncLocal<IReadOnlyList<MusicTrack>?> _batchRemovalLibrary = new();
         /// <summary>Reuses Music-only protection sets during one cleanup batch.</summary>
-        private readonly AsyncLocal<(IReadOnlySet<string> Hashes, IReadOnlySet<string> Paths)?> _batchMediaProtection = new();
+        private readonly AsyncLocal<(IReadOnlySet<string> Hashes, IReadOnlySet<string> Paths, IReadOnlySet<string> UriKeys)?> _batchMediaProtection = new();
 
         /// <inheritdoc />
         public async Task<IReadOnlyList<TrackMediaRemovalResult>> RemoveTrackMediaBatchAsync(IReadOnlyList<MusicTrack> tracks, CancellationToken cancellationToken = default)
@@ -74,10 +74,10 @@ namespace MajMusic.Infrastructure.Application
                 var hashes = protection.Hashes;
                 var paths = protection.Paths;
                 var documents = await RemoveMediaDocumentsAsync(current, hashes, cancellationToken).ConfigureAwait(false);
-                var removed = await cache.RemoveResourcesAsync(resources, paths, cancellationToken).ConfigureAwait(false);
+                var removed = await cache.RemoveResourcesAsync(resources, paths, protection.UriKeys, cancellationToken).ConfigureAwait(false);
                 var privateRemoved = ReferenceEquals(cache, _defaultCache)
                     ? (Removed: new bool[resources.Count], DeletedFiles: 0)
-                    : await _defaultCache.RemoveResourcesAsync(resources.Select(resource => resource with { LocalPath = null, ManagedStorageRoot = null }).ToArray(), paths, cancellationToken).ConfigureAwait(false);
+                    : await _defaultCache.RemoveResourcesAsync(resources, paths, protection.UriKeys, cancellationToken).ConfigureAwait(false);
                 var audioRemoved = documents.Removed[0] || removed.Removed[0] || privateRemoved.Removed[0];
                 var coverRemoved = current.Cover is not null && (documents.Removed[1] || removed.Removed[1] || privateRemoved.Removed[1]);
                 var updated = current with
@@ -110,12 +110,16 @@ namespace MajMusic.Infrastructure.Application
         /// <summary>Protects objects still referenced by another Music library entry.</summary>
         /// <param name="cache">The selected Music cache.</param>
         /// <param name="library">Entries outside the removal selection.</param>
-        /// <returns>Content hashes and canonical native paths which must remain.</returns>
-        private (IReadOnlySet<string> Hashes, IReadOnlySet<string> Paths) CreateMediaProtection(MediaCache cache, IEnumerable<MusicTrack> library)
+        /// <returns>Content hashes, canonical native paths and current resource aliases which must remain.</returns>
+        private (IReadOnlySet<string> Hashes, IReadOnlySet<string> Paths, IReadOnlySet<string> UriKeys) CreateMediaProtection(MediaCache cache, IEnumerable<MusicTrack> library)
         {
-            var descriptors = library.SelectMany(item => new[] { item.Audio, item.Cover, item.Chart, item.Video }).OfType<MediaResource>().ToArray();
+            var entries = library.SelectMany(track => new[] { track.Audio, track.Cover, track.Chart, track.Video }
+                .OfType<MediaResource>().Select(resource => (Track: track, Resource: resource))).ToArray();
+            var descriptors = entries.Select(item => item.Resource);
             var hashes = descriptors.Select(item => item.Sha256).OfType<string>()
                 .Where(hash => hash.Length == 64 && hash.All(Uri.IsHexDigit)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var uriKeys = entries.Where(item => item.Resource.RemoteUri is not null && RequiresManagedMedia(item.Track))
+                .Select(item => MediaCache.GetUriKey(ScopeResourceForCache(item.Track, item.Resource))).OfType<string>().ToHashSet(StringComparer.Ordinal);
             var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             foreach (var owner in new[] { cache, _defaultCache }.Distinct())
             {
@@ -131,7 +135,7 @@ namespace MajMusic.Infrastructure.Application
                     paths.Add(owner.GetManagedObjectPath(hash));
                 }
             }
-            return (hashes, paths);
+            return (hashes, paths, uriKeys);
         }
 
         /// <summary>Reads the removal generation of a captured source revision.</summary>

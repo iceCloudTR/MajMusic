@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -14,8 +15,8 @@ namespace MajMusicView
     {
         private static readonly Rect DiscBounds = new(-DiscRadius, -DiscRadius, DiscRadius * 2, DiscRadius * 2);
         private static readonly Geometry DiscClip = new EllipseGeometry(DiscBounds);
-        private static readonly IPen JudgmentRing = new Pen(Brushes.White, .06).ToImmutable();
         private readonly SlideRoutes _routes = new();
+        private readonly PlayfieldCombo _combo = new();
         private readonly List<int> _visible = new(128);
         private readonly PlayfieldEffectClock _effectClock = new();
         private readonly PlayfieldJudgmentClock _judgmentClock;
@@ -60,12 +61,14 @@ namespace MajMusicView
             IsHitTestVisible = false;
         }
 
-        /// <summary>Prepares shared counter and impact artwork after Avalonia initializes its drawing backend.</summary>
-        public static void PrepareDrawingResources()
+        /// <summary>Prepares the Avalonia geometry used by the combo counter on the UI thread.</summary>
+        public static void PrepareCounterGeometry() => PlayfieldCombo.Prepare();
+
+        /// <summary>Builds the shared drawing resources on the UI thread before a playfield is shown.</summary>
+        public static void PrepareRendering()
         {
-            PlayfieldCombo.Prepare();
-            PrepareRingDrawingResources();
-            PrepareRingJudgmentResources();
+            RuntimeHelpers.RunClassConstructor(typeof(MajMusicPlayfield).TypeHandle);
+            RuntimeHelpers.RunClassConstructor(typeof(PlayfieldJudgmentRing).TypeHandle);
         }
 
         /// <summary>Updates the displayed chart and its visibility index.</summary>
@@ -251,7 +254,7 @@ namespace MajMusicView
             // The combo is on the reference background layer, beneath the notes and particles.
             if (_options.ShowCombo)
             {
-                PlayfieldCombo.Draw(context, schedule.Combo(_seconds));
+                _combo.Draw(context, schedule.Combo(_seconds));
             }
             schedule.Collect(_seconds, _ringAppearance.Travel / _ringSpeed, _options.TouchSpeed,
                 _effectClock.CullRate(_seconds, _options.Speed), _visible);
@@ -296,11 +299,7 @@ namespace MajMusicView
 
         private static void DrawJudgmentRing(DrawingContext context)
         {
-            context.DrawEllipse(null, JudgmentRing, default, JudgmentRadius, JudgmentRadius);
-            for (var lane = 1; lane <= 8; lane++)
-            {
-                context.DrawEllipse(Brushes.White, null, AtRing(lane), .144, .144);
-            }
+            context.Custom(PlayfieldJudgmentRing.Instance);
         }
 
         private void DrawChart(DrawingContext context, PlayfieldSchedule schedule)

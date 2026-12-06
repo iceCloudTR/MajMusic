@@ -10,18 +10,18 @@ namespace MajMusic.Presentation.ViewModels
     /// <summary>Exposes one source comment row and actions scoped to the owning details selection.</summary>
     public sealed class SongCommentItemViewModel : INotifyPropertyChanged
     {
-        /// <summary>Routes every action through the current source-scoped details owner.</summary>
-        private readonly MainViewModel _owner;
         /// <summary>Retains the source-confirmed comment snapshot.</summary>
         private TrackComment _comment;
+        private (bool CanReply, bool CanDelete, bool CanInteract, bool IsOwn) _availability;
 
         /// <summary>Creates a finite display row without loading author profiles or images.</summary>
         /// <param name="owner">The details selection which owns all row actions.</param>
         /// <param name="comment">The source-confirmed comment.</param>
         /// <param name="depth">The displayed depth within the loaded thread.</param>
-        internal SongCommentItemViewModel(MainViewModel owner, TrackComment comment, int depth)
+        /// <param name="canVote">Whether the current account may change votes or post replies.</param>
+        /// <param name="canCompose">Whether the current account sees comment actions.</param>
+        internal SongCommentItemViewModel(MainViewModel owner, TrackComment comment, int depth, bool canVote = false, bool canCompose = false)
         {
-            _owner = owner;
             _comment = comment;
             Depth = depth;
             ReplyCommand = owner.CreateSongSocialCommand(() =>
@@ -31,6 +31,7 @@ namespace MajMusic.Presentation.ViewModels
             }, () => CanReply);
             DeleteCommand = owner.CreateSongSocialCommand(() => owner.DeleteSongCommentAsync(this), () => CanDelete);
             ToggleLikeCommand = owner.CreateSongSocialCommand(() => owner.ToggleSongCommentLikeAsync(this), () => CanReply);
+            RefreshAvailability(canVote, canCompose);
         }
 
         /// <summary>Occurs when this row's vote or action availability changes.</summary>
@@ -48,13 +49,13 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Gets whether this is a deleted or moderated placeholder.</summary>
         public bool IsDeleted => _comment.Deleted || _comment.Removed;
         /// <summary>Gets whether the current details account may reply or vote.</summary>
-        public bool CanReply => !IsDeleted && _owner.CanLikeSong;
+        public bool CanReply => _availability.CanReply;
         /// <summary>Gets stable row action visibility independently of transient request activity.</summary>
-        public bool CanInteract => !IsDeleted && _owner.CanComposeSongComment;
+        public bool CanInteract => _availability.CanInteract;
         /// <summary>Gets whether the source confirms this account owns the current undeleted comment.</summary>
-        public bool IsOwn => _comment.CanDelete;
+        public bool IsOwn => _availability.IsOwn;
         /// <summary>Gets whether this comment belongs to the current source account.</summary>
-        public bool CanDelete => _comment.CanDelete && _owner.CanLikeSong;
+        public bool CanDelete => _availability.CanDelete;
         /// <summary>Gets the source-confirmed signed comment score.</summary>
         public string ScoreText => _comment.Score.ToString(CultureInfo.CurrentCulture);
         /// <summary>Gets whether the current source account upvoted this comment.</summary>
@@ -77,19 +78,36 @@ namespace MajMusic.Presentation.ViewModels
 
         /// <summary>Refreshes source text and flags while preserving the row identity and scroll position.</summary>
         /// <param name="comment">The latest source snapshot for the same comment.</param>
-        internal void ApplyComment(TrackComment comment)
+        /// <param name="canVote">Whether the current account may change votes or post replies.</param>
+        /// <param name="canCompose">Whether the current account sees comment actions.</param>
+        internal void ApplyComment(TrackComment comment, bool canVote, bool canCompose)
         {
+            if (ReferenceEquals(_comment, comment))
+            {
+                RefreshAvailability(canVote, canCompose);
+                return;
+            }
             _comment = comment;
+            RefreshAvailability(canVote, canCompose);
             foreach (var name in new[] { nameof(Author), nameof(Content), nameof(PostedAtText), nameof(IsDeleted), nameof(ScoreText), nameof(IsLiked) })
             {
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
             }
-            RefreshAvailability();
         }
 
         /// <summary>Refreshes row action availability after source or mutation state changes.</summary>
-        internal void RefreshAvailability()
+        /// <param name="canVote">Whether the current account may change votes or post replies.</param>
+        /// <param name="canCompose">Whether the current account sees comment actions.</param>
+        internal void RefreshAvailability(bool canVote, bool canCompose)
         {
+            // Recycling a visible row reads these flags repeatedly. Resolve the scoped session once in the owner.
+            var availability = (!IsDeleted && canVote, _comment.CanDelete && canVote,
+                !IsDeleted && canCompose, _comment.CanDelete);
+            if (_availability == availability)
+            {
+                return;
+            }
+            _availability = availability;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanReply)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanDelete)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanInteract)));

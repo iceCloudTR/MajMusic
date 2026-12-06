@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media;
@@ -24,6 +25,8 @@ namespace MajMusicView
             Color.FromRgb(255, 116, 116), Color.FromRgb(241, 116, 255), Color.FromRgb(116, 165, 255),
             Color.FromRgb(116, 255, 165), Color.FromRgb(241, 255, 116)
         ];
+        private static readonly (double Radius, double Width)[] FireworkRayProfile =
+            [(.15, 8), (.30, 7), (.55, 6.4), (1, 6.1)];
         private static readonly StreamGeometry[] FireworkBands = MakeFireworkBands();
         private static readonly IBrush[][] FireworkRayBrushes = MakeFireworkBrushes();
         private static readonly StreamGeometry TouchSpark = MakeTouchSpark();
@@ -56,7 +59,57 @@ namespace MajMusicView
                 new GradientStop(Color.Parse("#FFFFFE77"), 1)
             ]
         }.ToImmutable();
-        private static readonly Lazy<Bitmap> FireworkFlash = new(MakeFireworkFlash);
+
+        internal static void QueueFireworkFlashPreparation()
+        {
+            if ((OperatingSystem.IsWindows() || OperatingSystem.IsAndroid()) && Application.Current is not null)
+            {
+                FireworkFlash.QueuePreparation();
+            }
+        }
+
+        private static class FireworkFlash
+        {
+            private static Bitmap? _artwork;
+            private static int _queued;
+
+            internal static Bitmap Bitmap
+            {
+                get
+                {
+                    if (Volatile.Read(ref _artwork) is { } ready)
+                    {
+                        return ready;
+                    }
+                    var created = MakeFireworkFlash();
+                    if (Interlocked.CompareExchange(ref _artwork, created, null) is { } existing)
+                    {
+                        created.Dispose();
+                        return existing;
+                    }
+                    return created;
+                }
+            }
+
+            internal static void QueuePreparation()
+            {
+                if (Interlocked.Exchange(ref _queued, 1) != 0)
+                {
+                    return;
+                }
+                _ = Task.Run(static () =>
+                {
+                    try
+                    {
+                        _ = Bitmap;
+                    }
+                    catch (Exception error)
+                    {
+                        Trace.TraceWarning("Firework flash preparation: {0}", error.GetType().Name);
+                    }
+                });
+            }
+        }
 
         private static void DrawTouchImpact(DrawingContext context, Point center, double age)
         {
@@ -101,7 +154,7 @@ namespace MajMusicView
             return spark;
         }
 
-        private static void DrawFirework(DrawingContext context, Point center, double age, double visualTime)
+        private void DrawFirework(DrawingContext context, Point center, double age, double visualTime, double pixelDiameter)
         {
             const double rayStart = .1;
             const double rotationStart = 8d / 60;
@@ -112,23 +165,26 @@ namespace MajMusicView
                 var scale = age < rotationStart ? Interpolate(age, rayStart, rotationStart, 0, .6, 0, 9.375)
                     : age < 14d / 60 ? Interpolate(age, rotationStart, 14d / 60, .6, 1.25, 9.375, 13d / 6)
                     : Interpolate(age, 14d / 60, PlayfieldEffects.FireworkDuration, 1.25, 5, 13d / 6, 0);
+                var radius = FireworkRadius * scale;
                 var opacity = 1 - Ease((age - .5) / (PlayfieldEffects.FireworkDuration - .5));
                 var fade = (int)Math.Round(opacity * FireworkFadeSteps);
-                var rotation = age < rotationKnot ? Math.Max(0, age - rotationStart) * 864 / 13
-                    : Interpolate(age, rotationKnot, PlayfieldEffects.FireworkDuration, 72, 78.85715, 58.775543, 102.857155);
-                // The material cycles the palette independently of the note animation.
-                var phase = (int)(Math.Ceiling(visualTime * 2.5) % FireworkColors.Length);
-                if (fade > 0)
+                if (FireworkRaysMayIntersectDisc(center, radius, fade, pixelDiameter))
                 {
-                    var radius = FireworkRadius * scale;
+                    var rotation = age < rotationKnot ? Math.Max(0, age - rotationStart) * 864 / 13
+                        : Interpolate(age, rotationKnot, PlayfieldEffects.FireworkDuration, 72, 78.85715, 58.775543, 102.857155);
+                    // The material cycles the palette independently of the note animation.
+                    var phase = (int)(Math.Ceiling(visualTime * 2.5) % FireworkColors.Length);
                     using var transform = context.PushTransform(Matrix.CreateScale(radius, radius)
                         * Matrix.CreateRotation((rotation + 8.5) * Math.PI / 180)
                         * Matrix.CreateTranslation(center.X, center.Y));
-                    var brushes = FireworkRayBrushes[fade];
-                    for (var band = 0; band < FireworkBands.Length; band++)
+                    if (!TryDrawExpandedFirework(context, center, radius, fade, phase))
                     {
-                        var color = (band + brushes.Length - phase) % brushes.Length;
-                        context.DrawGeometry(brushes[color], null, FireworkBands[band]);
+                        var brushes = FireworkRayBrushes[fade];
+                        for (var band = 0; band < FireworkBands.Length; band++)
+                        {
+                            var color = (band + brushes.Length - phase) % brushes.Length;
+                            context.DrawGeometry(brushes[color], null, FireworkBands[band]);
+                        }
                     }
                 }
             }
@@ -141,6 +197,28 @@ namespace MajMusicView
             DrawFireworkFlash(context, center, 2.56 * (.2 + .3 * Ease(age / .1)), innerOpacity);
         }
 
+        /// <summary>Checks whether the nontransparent portion of the ray gradient can reach the disc.</summary>
+        /// <param name="center">The firework's origin relative to the center of the disc.</param>
+        /// <param name="radius">The current ray scale in playfield units.</param>
+        /// <param name="fade">The current gradient level.</param>
+        /// <param name="pixelDiameter">The disc's diameter in physical pixels before clipping.</param>
+        /// <returns>Whether any ray can still paint a pixel inside the disc.</returns>
+        internal static bool FireworkRaysMayIntersectDisc(Point center, double radius, int fade, double pixelDiameter)
+        {
+            var alpha = FireworkOpacity * fade / FireworkFadeSteps;
+            if (alpha <= RayInnerStart)
+            {
+                return false;
+            }
+
+            // The gradient applies its inner cutoff to squared distance. Keep a two-pixel
+            // margin so sampling and antialiasing at the disc edge cannot expose a removed ray.
+            var firstVisibleRadius = radius * Math.Sqrt(RayInnerStart / alpha);
+            var farthestDiscPoint = DiscRadius + Math.Sqrt(center.X * center.X + center.Y * center.Y);
+            var edgeMargin = 4 * DiscRadius / pixelDiameter;
+            return firstVisibleRadius <= farthestDiscPoint + edgeMargin;
+        }
+
         private static void DrawFireworkFlash(DrawingContext context, Point center, double radius, double opacity)
         {
             if (opacity <= 0)
@@ -150,7 +228,7 @@ namespace MajMusicView
             var bounds = new Rect(center.X - radius, center.Y - radius, 2 * radius, 2 * radius);
             using var fade = context.PushOpacity(opacity);
             using var blend = context.PushRenderOptions(new RenderOptions { BitmapBlendingMode = BitmapBlendingMode.Plus });
-            context.DrawImage(FireworkFlash.Value, bounds);
+            context.DrawImage(FireworkFlash.Bitmap, bounds);
         }
 
         private static Bitmap MakeFireworkFlash()
@@ -270,7 +348,7 @@ namespace MajMusicView
         private static StreamGeometry[] MakeFireworkBands()
         {
             var bands = new StreamGeometry[FireworkColors.Length];
-            (double Radius, double Width)[] profile = [(.15, 8), (.30, 7), (.55, 6.4), (1, 6.1)];
+            var profile = FireworkRayProfile;
             for (var band = 0; band < bands.Length; band++)
             {
                 var shape = new StreamGeometry();

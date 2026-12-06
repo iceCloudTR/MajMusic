@@ -34,6 +34,10 @@ namespace MajMusic.Presentation.Views
 
         internal void SetDrawerVideo(bool enabled, double expansion) => ChartPreviewHost.SetDrawerVideo(enabled, expansion);
 
+        internal (Task Center, Task Side, Task Tools, Task Difficulty, Task Reader) ChartPaneMotion =>
+            (MobileDetailsPaneMotion.TransitionUpdate, Task.CompletedTask, MobileSourceActionMotion.TransitionUpdate,
+                ChartPreviewHost.DifficultyUpdate, (MobileSourceHost.Child as ChartSourcePane)?.DifficultyUpdate ?? Task.CompletedTask);
+
         /// <summary>Whether this sheet's source reader is open.</summary>
         public bool IsChartSourceOpen => _sourceOpen;
 
@@ -45,10 +49,6 @@ namespace MajMusic.Presentation.Views
                 return;
             }
             _drawerPreview = preview;
-            if (preview)
-            {
-                _owner?.BeginDrawerPreview();
-            }
             _tabs.SetDrawerPreview(preview);
             UpdatePaneVisibility();
         }

@@ -90,6 +90,7 @@ namespace MajMusic.Tests
                         }
                     }
 
+                    await AssertVirtualizedEditorsAsync(window, view, viewModel, timeout.Token);
                     TestAssert.True(viewModel.EndpointCards.All(card => card.IsNew), "Layout checks must not save source drafts.");
                     TestAssert.True(!workspace.IsOnline && transport.RequestCount == 0,
                         "Endpoint-card layout checks must neither enable online mode nor contact a service.");
@@ -113,6 +114,80 @@ namespace MajMusic.Tests
 
                 return true;
             }, timeout.Token);
+        }
+
+        private static async Task AssertVirtualizedEditorsAsync(Window window, MainView desktop, MainViewModel owner, CancellationToken token)
+        {
+            const int cardCount = 80;
+            var first = owner.EndpointCards[0];
+            var draftName = first.EndpointName;
+            for (var index = owner.EndpointCards.Count; index < cardCount; index++)
+            {
+                owner.EndpointCards.Add(new EndpointCardViewModel(owner, $"draft-{index}", null)
+                {
+                    EndpointName = $"Draft {index}",
+                    EndpointUrl = $"https://draft-{index}.example.invalid/api/"
+                });
+            }
+            var last = owner.EndpointCards[^1];
+            await CheckScrollAsync(desktop, "EndpointCardsScroll");
+
+            window.Width = 390;
+            window.Height = 844;
+            var mobile = new MainView(useViewportAspectRatio: true) { DataContext = owner };
+            window.Content = mobile;
+            mobile.NavigateToSection(3);
+            await CheckScrollAsync(mobile, "MobileEndpointCardsScroll");
+
+            async Task CheckScrollAsync(MainView shell, string scrollName)
+            {
+                ScrollViewer? scroll = null;
+                await WaitUntilAsync(() =>
+                {
+                    Layout(window);
+                    scroll = shell.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault(item => item.Name == scrollName);
+                    return scroll is { Extent.Height: > 1000 };
+                }, token);
+                var viewport = scroll!;
+
+                DeferredEndpointEditor[] Slots() => viewport.GetVisualDescendants().OfType<DeferredEndpointEditor>().ToArray();
+
+                await WaitUntilAsync(() => Slots().Any(slot => ReferenceEquals(slot.DataContext, first)
+                    && (slot.Child is EndpointCardView || slot.Child is Border { Child: StackPanel })), token);
+                TestAssert.True(Slots().Length is > 0 and < 8,
+                    "Only endpoint cards around the visible viewport should have view containers.");
+                var firstSlot = Slots().Single(slot => ReferenceEquals(slot.DataContext, first));
+                var editor = firstSlot.GetVisualDescendants().OfType<TextBox>().First();
+                editor.Text = draftName + " edited";
+                Layout(window);
+                TestAssert.Equal(draftName + " edited", first.EndpointName,
+                    "The live endpoint editor must commit text to the unsaved draft as it changes.");
+
+                for (var step = 1; step <= 8; step++)
+                {
+                    viewport.Offset = new Vector(0, step / 8d * (viewport.Extent.Height - viewport.Viewport.Height));
+                    Layout(window);
+                    TestAssert.True(Slots().Length is > 0 and < 8,
+                        "Fast endpoint scrolling must keep the realized viewport bounded.");
+                }
+
+                await WaitUntilAsync(() =>
+                {
+                    // The initial estimate may change when the final portrait card is measured.
+                    viewport.Offset = new Vector(0, viewport.Extent.Height - viewport.Viewport.Height);
+                    Layout(window);
+                    return Slots().Any(slot => ReferenceEquals(slot.DataContext, last)
+                        && slot.GetVisualDescendants().OfType<TextBox>().Any(input => input.Text == last.EndpointName));
+                }, token);
+
+                viewport.Offset = default;
+                Layout(window);
+                await WaitUntilAsync(() => Slots().Any(slot => ReferenceEquals(slot.DataContext, first)
+                    && slot.GetVisualDescendants().OfType<TextBox>().Any(input => input.Text == first.EndpointName)), token);
+                TestAssert.Equal(draftName + " edited", first.EndpointName,
+                    "An unsaved draft must survive returning to an offscreen endpoint.");
+                first.EndpointName = draftName;
+            }
         }
 
         /// <summary>Checks separated source and account fields and complete button containment.</summary>

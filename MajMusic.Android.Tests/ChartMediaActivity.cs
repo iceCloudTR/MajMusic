@@ -56,6 +56,7 @@ public sealed class ChartMediaActivity : Activity
                 {
                     throw new InvalidOperationException($"SoundPool rejected the prepared {effect} sample.");
                 }
+                effects.ApplyMix(new ChartPracticeOptions(Effects: .5, ExVolume: .2), .6);
                 effects.Stop(effect);
             }
             effects.StopAll();

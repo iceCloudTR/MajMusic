@@ -89,8 +89,8 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The changed segment selection.</param>
         private void OnHomeModeSelectionChanged(object? sender, SelectionChangedEventArgs e)
         {
-            if (ReferenceEquals(sender, e.Source) && sender is SegmentedControl selector
-                && selector.SelectedValue is HomeBrowseMode mode)
+            if (!IsMobileLayout && ReferenceEquals(sender, e.Source) && sender is SegmentedControl selector
+                && DataContext is MainViewModel owner && selector.SelectedValue is HomeBrowseMode mode && mode != owner.HomeMode)
             {
                 ExecuteHomeMode(mode);
             }

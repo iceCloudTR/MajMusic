@@ -57,6 +57,12 @@ namespace MajMusic.Preview
         }
 
         /// <inheritdoc />
+        public (double Position, double Rate) ReadClock(double requestedRate) => ReadPlaybackClock();
+
+        /// <inheritdoc />
+        public (double Position, double Rate)? ReadVisualClock() => ReadPlaybackClock();
+
+        /// <inheritdoc />
         public bool Playing
         {
             get
@@ -164,6 +170,7 @@ namespace MajMusic.Preview
             else if (_engine is { } engine)
             {
                 _effects ??= new DesktopChartEffects(engine, deviceId);
+                _effects.ApplyMix(options, gain);
             }
             var useSlowTrack = options.Speed < MinimumNativeAudioRate;
             if (useSlowTrack)
@@ -485,6 +492,14 @@ namespace MajMusic.Preview
 
         private double ProjectPosition() =>
             Math.Clamp(_position + (_playing ? Stopwatch.GetElapsedTime(_sampleTime).TotalSeconds * _rate : 0), 0, Duration);
+
+        private (double Position, double Rate) ReadPlaybackClock()
+        {
+            lock (_clockGate)
+            {
+                return (ProjectPosition(), _playing ? _rate : 0);
+            }
+        }
 
         private double ResetClock(double seconds)
         {
