@@ -430,7 +430,7 @@ namespace MajMusic.Presentation.Views
             if (nextMode != _residentMode)
             {
                 // Empty states and loading cards share one overlay. Preserve its painted frame before rebinding it.
-                var useLivePages = !_emptyLayer.IsVisible && !_skeletonLayer.IsVisible
+                var useLivePages = !owner.CrossfadeBrowseTransition && !_emptyLayer.IsVisible && !_skeletonLayer.IsVisible
                     && (_pages[(int)nextMode]?.IsReady == true && _surface.TransitionUpdate.IsCompleted
                         || !_strip.TransitionUpdate.IsCompleted);
                 if (!useLivePages)
@@ -445,9 +445,15 @@ namespace MajMusic.Presentation.Views
             }
             else
             {
-                if (_strip.TransitionUpdate.IsCompleted)
+                var stripMoving = !_strip.TransitionUpdate.IsCompleted;
+                if (!stripMoving || owner.CrossfadeBrowseTransition)
                 {
                     StartSameSurfaceTransition(owner);
+                    if (stripMoving)
+                    {
+                        _strip.Navigate(nextMode, false);
+                        UpdateOverlayPosition();
+                    }
                 }
                 transition = _strip.TransitionUpdate.IsCompleted ? _surface.TransitionUpdate : _strip.TransitionUpdate;
             }
@@ -460,6 +466,7 @@ namespace MajMusic.Presentation.Views
 
         private void StartSameSurfaceTransition(MainViewModel owner)
         {
+            _surface.FadeInPlace = owner.CrossfadeBrowseTransition;
             _surface.SlideDirection = owner.BrowseTransitionDirection;
             _surface.ChangeVersion = owner.BrowseTransitionVersion;
         }

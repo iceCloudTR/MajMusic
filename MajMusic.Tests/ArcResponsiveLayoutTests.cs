@@ -106,44 +106,53 @@ namespace MajMusic.Tests
         private static async Task ValidatePhoneAsync(Window window, MainView view, MobileMusicView mobile,
             MainViewModel model, PlaybackService playback, HeadlessTests.TimelineBackend backend, string output, CancellationToken token)
         {
-            var navigation = new[] { "MobileHomeNav", "MobilePlaylistsNav", "MobileDirectoriesNav", "MobileAccountsNav", "MobileSettingsNav" };
-            var navbar = Find<Control>(mobile, "MobileNavbar");
-            var tabbar = Find<Control>(mobile, "MobileNavigationBar");
-            var toggleMenu = Find<Control>(mobile, "MobileMenuButton");
-            var headerReveal = Find<NavigationReveal>(mobile, "MobileHeaderReveal");
-            var footerReveal = Find<NavigationReveal>(mobile, "MobileFooterReveal");
+            var toggleMenu = Find<SectionMenuButton>(mobile, "MobileMenuButton");
+            var modes = Find<TKCode.Arc.Mobile.Segmented>(mobile, "MobileHomeModes");
+            var menu = toggleMenu.Menu;
+            var player = Find<PlaybackGlass>(mobile, "MobileMiniPlayer");
+            var restingPlayer = BoundsInWindow(player, window);
+            var menuAnchor = BoundsInWindow(toggleMenu, window);
+            var modesBounds = BoundsInWindow(modes, window);
             AssertTouchTarget(toggleMenu, window);
-            TestAssert.True(!navbar.IsEffectivelyVisible && !tabbar.IsEffectivelyVisible
-                && headerReveal.DesiredSize.Height == 0 && footerReveal.DesiredSize.Height == 0,
-                "The portrait layout must start with its header and navigation out of the page's way.");
+            TestAssert.True(menuAnchor.Left >= modesBounds.Right - 1 && Math.Abs(menuAnchor.Center.Y - modesBounds.Center.Y) <= 1,
+                "The phone hamburger is aligned immediately after the home tabs on the top toolbar.");
+            TestAssert.True(!menu.IsOpen && !mobile.GetVisualDescendants().Any(control => control.Name is "MobileNavbar" or "MobileNavigationBar"),
+                "The phone keeps one hamburger and never mounts separate navigation strips.");
             await OpenMenuAsync();
-            TestAssert.True(navbar.TranslatePoint(default, window)!.Value.Y >= 28 - 1
-                && tabbar.TranslatePoint(new Point(0, tabbar.Bounds.Height), window)!.Value.Y <= window.ClientSize.Height - 24 + 1,
-                "The phone header and navigation must keep the configured top and bottom safe areas clear.");
+            var entries = menu.Items.OfType<TKCode.Arc.MenuEntry>().ToArray();
+            TestAssert.True(entries.Select(entry => entry.Header?.ToString()).SequenceEqual(new[] { "主页", "歌单", "媒体库", "账号", "设置" }),
+                "The mobile popup must expose the five named destinations in order.");
+            TestAssert.Equal(TKCode.Arc.MenuSide.Bottom, menu.Side, "The menu opens below the top toolbar.");
             Tap(window, toggleMenu);
             await AssertMenuClosedAsync();
-            foreach (var index in new[] { 1, 2, 3, 4, 0 })
+            foreach (var (index, section, mode) in new (int, int, HomeBrowseMode?)[]
+                { (1, 1, null), (2, 2, null), (3, 3, null), (4, 4, null), (0, 0, HomeBrowseMode.Recommendations) })
             {
                 await OpenMenuAsync();
-                var item = Find<Control>(mobile, navigation[index]);
-                AssertTouchTarget(item, window);
-                Tap(window, item);
-                await WaitAsync(() => view.SelectedSectionIndex == index, token);
+                TapMenuEntry(entries[index]);
+                await WaitAsync(() => view.SelectedSectionIndex == section && (mode is null || model.HomeMode == mode), token);
                 await AssertMenuClosedAsync();
-                Layout(window);
                 AssertHorizontalBounds(mobile, window);
                 SaveFrame(window, Path.Combine(output, $"ui-arc-phone-{window.Width:0}-{index}.png"));
+                if (index == 2)
+                {
+                    TestAssert.True(Find<Control>(mobile, "MobileMediaStoragePathBox").IsEffectivelyVisible
+                        && Find<Control>(mobile, "MobileDirectoriesList").IsEffectivelyVisible,
+                        "The media library menu must open the original storage path and directory management page.");
+                }
                 if (index == 4)
                 {
                     await OpenMenuAsync();
                     var back = new RoutedEventArgs(TopLevel.BackRequestedEvent);
                     window.RaiseEvent(back);
                     await AssertMenuClosedAsync();
-                    TestAssert.True(back.Handled && view.SelectedSectionIndex == index,
-                        "Back must dismiss the portrait menu while leaving its page selected.");
+                    TestAssert.True(back.Handled && view.SelectedSectionIndex == section,
+                        "Back dismisses the portrait popup before changing the page.");
                 }
             }
-
+            Tap(window, modes.ContainerFromIndex((int)HomeBrowseMode.Library)!);
+            await model.HomeUpdate.WaitAsync(token);
+            Layout(window);
             var picker = Find<TKCode.Arc.Select>(mobile, "MobileBrowseLayoutPicker");
             AssertTouchTarget(picker, window);
             TestAssert.Equal(SongCardLayout.Small, (picker.SelectedItem as CardLayoutOption)?.Value,
@@ -170,7 +179,6 @@ namespace MajMusic.Tests
             input.Text = "Local";
             await model.HomeUpdate;
             Layout(window);
-            var modes = Find<TKCode.Arc.Mobile.Segmented>(mobile, "MobileHomeModes");
             TestAssert.True(model.IsSearching && model.Tracks.Count > 0 && model.Tracks.All(track => track.Title.Contains("Local", StringComparison.Ordinal))
                 && modes.SelectedIndex == (int)HomeBrowseMode.Library,
                 "Phone search results must keep the library segment selected.");
@@ -248,9 +256,7 @@ namespace MajMusic.Tests
             Tap(window, like);
             await WaitAsync(() => !model.IsBusy && model.IsSelectedFavorite != likedBefore, token);
             Layout(window);
-            var notice = Find<TextBlock>(navbar, "MobileHeaderStatus");
-            TestAssert.True(notice.Text == "我喜欢已更新",
-                "The collapsed touch header must still receive the operation notice after a favorite changes.");
+            TestAssert.Equal("我喜欢已更新", model.Status, "A favorite change must still publish the operation notice.");
             Tap(window, play);
             await model.TransportUpdate.WaitAsync(token);
             await WaitAsync(() => model.IsPlaying, token);
@@ -285,20 +291,38 @@ namespace MajMusic.Tests
             async Task OpenMenuAsync()
             {
                 Tap(window, toggleMenu);
-                await Task.WhenAll(headerReveal.RevealUpdate, footerReveal.RevealUpdate).WaitAsync(token);
-                Layout(window);
-                TestAssert.True(view.IsNavigationExpanded && navbar.IsEffectivelyVisible && tabbar.IsEffectivelyVisible
-                    && headerReveal.Bounds.Height > 0 && footerReveal.Bounds.Height > 0,
-                    "The portrait hamburger must reveal both strips and their laid-out controls.");
+                await WaitAsync(() => menu.IsOpen && menu.Items.OfType<TKCode.Arc.MenuEntry>().All(entry =>
+                    entry.IsAttachedToVisualTree() && entry.Bounds.Height > 0), token);
+                AssertCurrentMenuRow(menu, view.SelectedSectionIndex);
+                AssertPlayerPosition();
             }
 
             async Task AssertMenuClosedAsync()
             {
-                await Task.WhenAll(headerReveal.RevealUpdate, footerReveal.RevealUpdate).WaitAsync(token);
-                Layout(window);
-                TestAssert.True(!view.IsNavigationExpanded && !navbar.IsEffectivelyVisible && !tabbar.IsEffectivelyVisible,
-                    "The portrait strips must close on a second toggle and after choosing a section.");
+                await WaitAsync(() => !menu.IsOpen, token);
+                AssertPlayerPosition();
             }
+
+            void AssertPlayerPosition()
+            {
+                Layout(window);
+                TestAssert.Equal(restingPlayer, BoundsInWindow(player, window),
+                    "Opening the floating navigation menu must not move or resize the player.");
+                TestAssert.Equal(menuAnchor, BoundsInWindow(toggleMenu, window), "The phone menu anchor stays fixed across pages and popup states.");
+            }
+        }
+
+        /// <summary>Checks the menu's current-page marker independently of keyboard focus.</summary>
+        /// <param name="menu">The freshly opened navigation popup.</param>
+        /// <param name="section">The actual active shell section index.</param>
+        private static void AssertCurrentMenuRow(TKCode.Arc.MenuSurface menu, int section)
+        {
+            var entries = menu.Items.OfType<TKCode.Arc.MenuEntry>().ToArray();
+            TestAssert.True(entries.All(entry => entry.ToggleType == TKCode.Arc.MenuEntryToggleType.Radio)
+                && entries.Where(entry => entry.IsChecked).SequenceEqual(new[] { entries[section] }),
+                $"Only the current section {entries[section].Header} should be marked in the navigation popup.");
+            TestAssert.True(entries.All(entry => !entry.IsFocused),
+                "Opening navigation should leave keyboard focus off all individual destinations until the user moves it.");
         }
 
         /// <summary>Starts the inspected song explicitly while an earlier queue entry is paused.</summary>
@@ -482,23 +506,27 @@ namespace MajMusic.Tests
             var browser = Find<BrowseTracksView>(shell, "SongBrowser");
             TestAssert.Equal(ScrollBarVisibility.Visible, ViewportOf(browser.ActiveList).VerticalScrollBarVisibility,
                 "The landscape browser must retain its desktop scrollbar.");
-            var menuButton = Find<Control>(shell, "DesktopMenuButton");
-            var menu = Find<NavigationReveal>(shell, "DesktopNavigationReveal");
-            TestAssert.True(!menu.IsEffectivelyVisible && menu.DesiredSize.Height == 0 && menuButton.IsEffectivelyVisible,
-                "The landscape layout must start with only the compact menu control visible.");
-            Tap(window, menuButton);
-            await menu.RevealUpdate.WaitAsync(token);
-            Layout(window);
-            var brand = Find<Control>(shell, "DesktopBrand");
-            var navigation = Find<TKCode.Arc.SegmentedControl>(shell, "DesktopTopNavigation");
-            TestAssert.True(navigation.Bounds.Left >= brand.Bounds.Right && navigation.Bounds.Height > 0
-                && navigation.Bounds.Right <= Find<Grid>(shell, "DesktopHeader").Bounds.Width + 1,
-                "Landscape navigation must stay between the wordmark and the right edge of its header.");
-            Tap(window, menuButton);
-            await menu.RevealUpdate.WaitAsync(token);
-            Layout(window);
-            TestAssert.True(!menu.IsEffectivelyVisible, "The landscape toggle must close the same menu.");
+            var menuButton = Find<SectionMenuButton>(shell, "DesktopMenuButton");
+            var menu = menuButton.Menu;
+            TestAssert.True(!menu.IsOpen && menuButton.IsEffectivelyVisible
+                && !shell.GetVisualDescendants().Any(control => control.Name is "DesktopBrand" or "DesktopTopNavigation"),
+                "Landscape must have one visible navigation hamburger and no wordmark or top navigation bar.");
             var player = Find<Control>(shell, "PlaybackBar");
+            var restingPlayer = BoundsInWindow(player, window);
+            var menuAnchor = BoundsInWindow(menuButton, window);
+            var modesBounds = BoundsInWindow(Find<Control>(shell, "HomeModeSegments"), window);
+            var searchBounds = BoundsInWindow(Find<Control>(shell, "BeginSearchButton"), window);
+            TestAssert.True(menuAnchor.Left >= modesBounds.Right - 1 && menuAnchor.Right <= searchBounds.Left + 1
+                && Math.Abs(menuAnchor.Center.Y - modesBounds.Center.Y) <= 1 && Math.Abs(menuAnchor.Center.Y - searchBounds.Center.Y) <= 1,
+                "The landscape hamburger is on the same toolbar, between the home tabs and search.");
+            await OpenLandscapeMenuAsync();
+            var entries = menu.Items.OfType<TKCode.Arc.MenuEntry>().ToArray();
+            TestAssert.True(entries.Select(entry => entry.Header?.ToString()).SequenceEqual(new[] { "主页", "歌单", "媒体库", "账号", "设置" }),
+                "Landscape must use the same five menu destinations as portrait.");
+            Tap(window, menuButton);
+            await WaitAsync(() => !menu.IsOpen, token);
+            Layout(window);
+            TestAssert.Equal(restingPlayer, BoundsInWindow(player, window), "Closing the landscape popup must leave the player in place.");
             var pageBounds = Find<TabControl>(shell, "MainTabs").Bounds;
             TestAssert.True(player.Bounds.Height <= 80 && Math.Abs(player.Bounds.Top - pageBounds.Bottom) < 1
                 && Find<Border>(shell, "LibraryListPanel").BorderThickness == default && browser.BottomFadeBrush is not null,
@@ -514,29 +542,51 @@ namespace MajMusic.Tests
                     $"The desktop {name} must stay visible inside a 640×320 landscape viewport.");
             }
 
-            Tap(window, menuButton);
-            await menu.RevealUpdate.WaitAsync(token);
+            await OpenLandscapeMenuAsync();
+            TapMenuEntry(entries[2]);
+            await WaitAsync(() => shell.SelectedSectionIndex == 2 && !menu.IsOpen, token);
             Layout(window);
-            Tap(window, navigation.ContainerFromIndex(2)!);
-            await WaitAsync(() => shell.SelectedSectionIndex == 2, token);
-            await menu.RevealUpdate.WaitAsync(token);
-            Layout(window);
-            TestAssert.True(!menu.IsEffectivelyVisible && Find<ListBox>(shell, "DirectoryList").Bounds.Height > 25,
-                "Choosing a landscape section must close the menu and leave room for the directory list.");
-            Tap(window, menuButton);
-            await menu.RevealUpdate.WaitAsync(token);
+            TestAssert.True(Find<ListBox>(shell, "DirectoryList").Bounds.Height > 25
+                && Find<Control>(shell, "DesktopDirectoryEditor").IsEffectivelyVisible
+                && Find<Control>(shell, "MediaStoragePathBox").IsEffectivelyVisible,
+                "The media library menu must open the original editable directory page in landscape.");
+            await OpenLandscapeMenuAsync();
             var menuBack = new RoutedEventArgs(TopLevel.BackRequestedEvent);
             window.RaiseEvent(menuBack);
-            await menu.RevealUpdate.WaitAsync(token);
+            await WaitAsync(() => !menu.IsOpen, token);
             Layout(window);
-            TestAssert.True(menuBack.Handled && !menu.IsEffectivelyVisible && shell.SelectedSectionIndex == 2,
-                "Back must dismiss the landscape menu while leaving its page selected.");
+            TestAssert.True(menuBack.Handled && shell.SelectedSectionIndex == 2,
+                "Back dismisses the landscape popup before changing the page.");
             var back = new RoutedEventArgs(TopLevel.BackRequestedEvent);
             window.RaiseEvent(back);
             Layout(window);
             TestAssert.True(back.Handled && shell.SelectedSectionIndex == 0,
                 "Back in the mobile host's landscape shell must return to Home from the directory page.");
+            await OpenLandscapeMenuAsync();
+            TapMenuEntry(entries[0]);
+            await WaitAsync(() => shell.SelectedSectionIndex == 0 && model.IsRecommendationsMode && !menu.IsOpen, token);
+            foreach (var sectionIndex in new[] { 1, 3, 4, 0 })
+            {
+                await OpenLandscapeMenuAsync();
+                TapMenuEntry(entries[sectionIndex]);
+                await WaitAsync(() => shell.SelectedSectionIndex == sectionIndex && !menu.IsOpen, token);
+            }
 
+            await OpenLandscapeMenuAsync();
+            Tap(window, menuButton);
+            await WaitAsync(() => !menu.IsOpen, token);
+
+            async Task OpenLandscapeMenuAsync()
+            {
+                var anchor = BoundsInWindow(menuButton, window);
+                Tap(window, menuButton);
+                await WaitAsync(() => menu.IsOpen && menu.Items.OfType<TKCode.Arc.MenuEntry>().All(entry =>
+                    entry.IsAttachedToVisualTree() && entry.Bounds.Height > 0), token);
+                Layout(window);
+                AssertCurrentMenuRow(menu, shell.SelectedSectionIndex);
+                TestAssert.Equal(restingPlayer, BoundsInWindow(player, window), "Opening a floating menu must leave landscape chrome in place.");
+                TestAssert.Equal(anchor, BoundsInWindow(menuButton, window), "Opening the popup must keep the landscape menu anchor in place.");
+            }
             window.Width = 1200;
             window.Height = 900;
             Layout(window);
@@ -868,12 +918,19 @@ namespace MajMusic.Tests
         {
             Tap(window, trigger);
             var menu = MusicContextMenus.GetOpenMenu(trigger)!;
-            var entry = menu.Items.OfType<TKCode.Arc.MenuEntry>().Single(match);
+            TapMenuEntry(menu.Items.OfType<TKCode.Arc.MenuEntry>().Single(match));
+            Layout(window);
+        }
+
+        private static Rect BoundsInWindow(Control control, Window window) =>
+            new(control.TranslatePoint(default, window)!.Value, control.Bounds.Size);
+
+        private static void TapMenuEntry(TKCode.Arc.MenuEntry entry)
+        {
             var popup = TopLevel.GetTopLevel(entry)!;
             var point = entry.TranslatePoint(new Point(entry.Bounds.Width / 2, entry.Bounds.Height / 2), popup)!.Value;
             popup.MouseDown(point, MouseButton.Left);
             popup.MouseUp(point, MouseButton.Left);
-            Layout(window);
         }
 
         /// <summary>Sends an actual left-button tap to a realized control's visual center.</summary>

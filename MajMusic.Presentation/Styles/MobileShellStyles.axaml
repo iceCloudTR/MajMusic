@@ -8,17 +8,6 @@
         <Setter Property="Background" Value="{DynamicResource MusicCanvasBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
     </Style>
-    <Style Selector="arcm|Navbar.pageHeader">
-        <Setter Property="Background" Value="{DynamicResource MusicCanvasBrush}" />
-        <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
-    </Style>
-    <Style Selector="arcm|Navbar.pageHeader /template/ arc|ArcContentSwap#PART_Title,
-                     arcm|Navbar.pageHeader /template/ arc|ArcContentSwap#PART_LargeTitle">
-        <Setter Property="Mode" Value="Crossfade" />
-    </Style>
-
-    <!-- Both tracks retain Arc's single moving indicator and its original hit targets. -->
     <Style Selector="arcm|Segmented#MobileHomeModes">
         <Setter Property="Height" Value="52" />
         <Setter Property="Padding" Value="2.75" />
@@ -39,30 +28,10 @@
     <Style Selector="arcm|SegmentedItem">
         <Setter Property="MinHeight" Value="44" />
     </Style>
-    <Style Selector="arcm|Tabbar#MobileNavigationBar">
-        <Setter Property="Template">
-            <ControlTemplate>
-                <Border Margin="12,0,12,2" CornerRadius="0" Background="Transparent"
-                        BorderThickness="0">
-                    <Panel>
-                        <arc:GlidingIndicator Name="PART_Glider" Fill="{DynamicResource MusicSelectionFace}" Stroke="{DynamicResource MusicRimLeading}"
-                                              StrokeThickness="1" CornerRadius="14" />
-                        <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
-                    </Panel>
-                </Border>
-            </ControlTemplate>
-        </Setter>
-    </Style>
-    <Style Selector="arcm|TabbarItem">
-        <Setter Property="arc:ArcMotion.Level" Value="Reduced" />
-    </Style>
-    <Style Selector="arcm|Tabbar#MobileNavigationBar arcm|TabbarItem /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="IsVisible" Value="False" />
-    </Style>
-    <Style Selector="arcm|TabbarItem, arcm|SegmentedItem">
+    <Style Selector="arcm|SegmentedItem">
         <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
     </Style>
-    <Style Selector="arcm|TabbarItem:selected, arcm|SegmentedItem:selected">
+    <Style Selector="arcm|SegmentedItem:selected">
         <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
@@ -92,7 +61,7 @@
                         <Border Name="PART_Panel" VerticalAlignment="Bottom" ClipToBounds="True" IsVisible="False"
                                 Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
                             <DockPanel Margin="{TemplateBinding BorderThickness}">
-                                <Border Name="PART_Handle" DockPanel.Dock="Top" Background="Transparent" MinHeight="28" />
+                                <Border Name="PART_Handle" DockPanel.Dock="Top" Background="Transparent" MinHeight="20" />
                                 <Border Name="PART_SafeArea" DockPanel.Dock="Bottom" Height="{TemplateBinding EffectiveSafeAreaBottom}" />
                                 <ScrollViewer Name="PART_Body" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
                                     <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"

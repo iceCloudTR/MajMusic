@@ -13,6 +13,7 @@ using Avalonia.Styling;
 using TKCode.Arc.Primitives;
 using TKCode.Arc.Motion;
 using MajMusic.Core.Models;
+using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 using SettingsPopover = TKCode.Arc.Popover;
 
@@ -23,6 +24,7 @@ namespace MajMusic.Presentation.Views
         private TopLevel? _top;
         private bool _ownsBackInput;
         private SettingsPopover? _settingsMenu;
+        private ChartPracticeDialog? _settingsContent;
         private SettingsPopover? _speedMenu;
         private Control? _speedAnchor;
         private (bool Full, bool Wide)? _layout;
@@ -257,7 +259,7 @@ namespace MajMusic.Presentation.Views
                 HasShadow = true,
                 IsModal = true
             };
-            menu.Content = new ChartSpeedPicker(owner, menu.Close);
+            GraphitePopup.Apply(menu, new ChartSpeedPicker(owner, menu.Close));
             Avalonia.Automation.AutomationProperties.SetName(menu, "播放速度");
             var anchor = sender as Control ?? PracticeSpeedButton;
             _speedAnchor = anchor;
@@ -334,7 +336,8 @@ namespace MajMusic.Presentation.Views
                 HasShadow = true,
                 IsModal = true
             };
-            menu.Content = new ChartPracticeDialog(owner, menu.Close, this.FindAncestorOfType<MobileMusicView>() is not null);
+            _settingsContent = new ChartPracticeDialog(owner, menu.Close, this.FindAncestorOfType<MobileMusicView>() is not null);
+            GraphitePopup.Apply(menu, _settingsContent);
             Avalonia.Automation.AutomationProperties.SetName(menu, "谱面设置");
             SettingsPopover.SetAttach(PracticeSettings, menu);
             _settingsMenu = menu;
@@ -349,7 +352,7 @@ namespace MajMusic.Presentation.Views
 
         private void SizeSettingsMenu()
         {
-            if (_settingsMenu?.Content is ChartPracticeDialog content && _top is not null)
+            if (_settingsContent is { } content && _top is not null)
             {
                 content.Width = Math.Clamp(_top.ClientSize.Width - 64, 220, 326);
                 content.MaxHeight = Math.Clamp(_top.ClientSize.Height - 88, 180, 620);
@@ -371,6 +374,7 @@ namespace MajMusic.Presentation.Views
                 return;
             }
             _settingsMenu = null;
+            _settingsContent = null;
             if (menu.Popup is { } popup)
             {
                 popup.Closed -= OnSettingsPopupClosed;

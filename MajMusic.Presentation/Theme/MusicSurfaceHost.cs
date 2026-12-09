@@ -22,6 +22,9 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Chooses forward motion with a positive value, backward motion with a negative value, or automatic version ordering with zero.</summary>
         public static readonly StyledProperty<int> SlideDirectionProperty =
             AvaloniaProperty.Register<MusicSurfaceHost, int>(nameof(SlideDirection));
+        /// <summary>Uses a stationary crossfade for the shell's main sections.</summary>
+        public static readonly StyledProperty<bool> FadeInPlaceProperty =
+            AvaloniaProperty.Register<MusicSurfaceHost, bool>(nameof(FadeInPlace));
         /// <summary>Allows a larger snapshot area for the desktop library.</summary>
         public static readonly StyledProperty<bool> UseDesktopSnapshotBudgetProperty =
             AvaloniaProperty.Register<MusicSurfaceHost, bool>(nameof(UseDesktopSnapshotBudget));
@@ -55,6 +58,8 @@ namespace MajMusic.Presentation.Theme
         private Size _viewport;
         /// <summary>Retains the direction of the active transition even when the next direction binding changes.</summary>
         private int _activeDirection = 1;
+        /// <summary>Retains the active transition style until the displayed composite has been captured.</summary>
+        private bool _activeFadeInPlace;
         /// <summary>Owns the attached surface's interruptible Arc animation.</summary>
         private MotionValue<double>? _motion;
         /// <summary>Retains the current eased progress.</summary>
@@ -111,6 +116,12 @@ namespace MajMusic.Presentation.Theme
             get => GetValue(SlideDirectionProperty);
             set => SetValue(SlideDirectionProperty, value);
         }
+        /// <summary>Gets or sets whether the next transition crossfades the live and outgoing surfaces in place.</summary>
+        public bool FadeInPlace
+        {
+            get => GetValue(FadeInPlaceProperty);
+            set => SetValue(FadeInPlaceProperty, value);
+        }
         /// <summary>Gets or sets whether to use the larger desktop snapshot area.</summary>
         public bool UseDesktopSnapshotBudget
         {
@@ -138,6 +149,7 @@ namespace MajMusic.Presentation.Theme
         protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
         {
             base.OnApplyTemplate(e);
+            _activeFadeInPlace = FadeInPlace;
             PresentLatestContent();
             ApplyProgress(1);
         }
@@ -225,7 +237,13 @@ namespace MajMusic.Presentation.Theme
             }
 
             _awaitingVersionContent = change.Property == ChangeVersionProperty;
+            _activeFadeInPlace = FadeInPlace;
+            var alreadyAtStart = TransitionProgress == 0;
             _motion.Jump(0);
+            if (alreadyAtStart)
+            {
+                ApplyProgress(0);
+            }
             _transitionUpdate = _motion.AnimateTo(1, MotionSpec.Tween(MusicMotion.SurfaceDuration, MusicMotion.InOut));
         }
 
@@ -284,18 +302,17 @@ namespace MajMusic.Presentation.Theme
         {
             var value = Math.Clamp(progress, 0, 1);
             SetAndRaise(TransitionProgressProperty, ref _transitionProgress, value);
-            _incomingTransform.X = _activeDirection * _viewport.Width * (1 - value);
-            _incomingTransform.Y = 0;
-            _outgoingTransform.X = -_activeDirection * Math.Max(_viewport.Width, _snapshotViewport.Width) * value;
-            _outgoingTransform.Y = 0;
+            var fade = _activeFadeInPlace;
+            _incomingTransform.X = fade ? 0 : _activeDirection * _viewport.Width * (1 - value);
+            _outgoingTransform.X = fade ? 0 : -_activeDirection * Math.Max(_viewport.Width, _snapshotViewport.Width) * value;
             if (_live is not null)
             {
-                _live.Opacity = 1;
+                _live.Opacity = fade ? value : 1;
             }
 
             if (_outgoing is not null)
             {
-                _outgoing.Opacity = 1;
+                _outgoing.Opacity = fade ? 1 - value : 1;
             }
 
             if (value >= 1)

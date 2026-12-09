@@ -24,6 +24,24 @@
         <Setter Property="FontSize" Value="16" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <Style Selector="Border.shellStatus">
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Bottom" />
+        <Setter Property="Margin" Value="8" />
+        <Setter Property="Padding" Value="9,5" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Background" Value="{DynamicResource MusicPopupBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicOpticalEdgeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="MaxWidth" Value="280" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.shellStatus > TextBlock">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{DynamicResource MusicTextBrush}" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="MaxLines" Value="1" />
+    </Style>
     <Style Selector="TextBlock.fieldLabel">
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
@@ -163,7 +181,7 @@
                                     IsHitTestVisible="False" ItemsPanel="{TemplateBinding ItemsPanel}"
                                     KeyboardNavigation.TabNavigation="None" />
                     <theme:MusicSurfaceHost Name="PageSurfaceTransition" Grid.Row="1"
-                                            ChangeVersion="{TemplateBinding SelectedIndex}"
+                                            ChangeVersion="{TemplateBinding SelectedIndex}" FadeInPlace="True"
                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                         <ContentPresenter Name="PART_SelectedContentHost"
                                           Content="{TemplateBinding SelectedContent}"
@@ -184,10 +202,6 @@
     </Style>
     <Style Selector="Border.card:not(#LibraryListPanel):not(#CommentCard):not(.practiceFull)">
         <Setter Property="BoxShadow" Value="{DynamicResource MusicPanelCardShadow}" />
-    </Style>
-    <Style Selector="arc|SegmentedControl#DesktopTopNavigation">
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
     <Style Selector="Border#LibraryListPanel">
         <Setter Property="Background" Value="Transparent" />

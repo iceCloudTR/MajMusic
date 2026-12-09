@@ -38,28 +38,21 @@ namespace MajMusic.Tests
                     window.SetRenderScaling(1.25);
                     Frame(window, clock);
                     var mobile = view.GetVisualDescendants().OfType<MobileMusicView>().Single();
-                    var nav = mobile.FindControl<Tabbar>("MobileNavigationBar")!;
-                    var menu = mobile.FindControl<Control>("MobileMenuButton")!;
-                    var header = mobile.FindControl<NavigationReveal>("MobileHeaderReveal")!;
-                    var footer = mobile.FindControl<NavigationReveal>("MobileFooterReveal")!;
-                    TestAssert.True(!view.IsNavigationExpanded && menu.IsEffectivelyVisible
-                        && !header.IsEffectivelyVisible && !footer.IsEffectivelyVisible,
-                        "Portrait navigation starts collapsed with its menu button available.");
-                    ClickMenu();
-                    TestAssert.True(view.IsNavigationExpanded && footer.RevealProgress < 1,
-                        "Opening the menu starts a reveal instead of showing the whole footer in one frame.");
-                    SettleNavigation(true);
+                    var menuButton = mobile.FindControl<SectionMenuButton>("MobileMenuButton")!;
+                    var menu = menuButton.Menu;
+                    TestAssert.True(!menu.IsOpen && menuButton.IsEffectivelyVisible,
+                        "The portrait layout exposes the hamburger without showing a menu on startup.");
 
-                    var player = mobile.FindControl<Control>("MobileMiniPlayer")!;
                     var transport = mobile.FindControl<Control>("MobilePlayPauseButton")!;
                     var transportGlyph = transport.GetVisualDescendants().OfType<ShapePath>().Single(path => path.IsEffectivelyVisible);
-                    var fixedGlyphs = Enumerable.Range(0, 5).Select(index => (Control)Glyph(nav.ContainerFromIndex(index)!))
-                        .Append(Glyph(mobile.FindControl<Control>("MobilePreviousButton")!))
-                        .Append(Glyph(mobile.FindControl<Control>("MobileNextButton")!))
-                        .Append(transportGlyph)
-                        .Append(menu.GetVisualDescendants().OfType<NavigationMenuGlyph>().Single()).ToArray();
+                    var fixedGlyphs = new Control[]
+                    {
+                        Glyph(mobile.FindControl<Control>("MobilePreviousButton")!),
+                        Glyph(mobile.FindControl<Control>("MobileNextButton")!),
+                        transportGlyph,
+                        menuButton.GetVisualDescendants().OfType<NavigationMenuGlyph>().Single()
+                    };
                     var fixedPositions = fixedGlyphs.Select(glyph => PaintedBounds(glyph, window)).ToArray();
-                    var chromePositions = fixedGlyphs.Select((glyph, index) => PaintedBounds(glyph, IconScope(index))).ToArray();
                     var search = mobile.GetVisualDescendants().OfType<Control>().Single(control => control.Name == "MobileSearchButton");
                     var searchGlyph = Glyph(search);
                     var searchPosition = PaintedBounds(searchGlyph, window);
@@ -73,11 +66,11 @@ namespace MajMusic.Tests
 
                     model.ReportError(new TimeoutException());
                     Frame(window, clock);
-                    TestAssert.True(model.HasStatus && !model.HasPlaybackHint, "The fixture must exercise the optional footer status lane alone.");
+                    TestAssert.True(model.HasStatus && !model.HasPlaybackHint, "The fixture must exercise the shell status without a playback hint.");
                     AssertFixedGlyphs("status appears");
                     await model.InitializeAsync();
                     Frame(window, clock);
-                    TestAssert.True(!model.HasStatus, "The fixture must clear the footer status again.");
+                    TestAssert.True(!model.HasStatus, "The fixture must clear the shell status again.");
                     AssertFixedGlyphs("status cleared");
 
                     var modes = mobile.GetVisualDescendants().OfType<Segmented>().Single();
@@ -92,60 +85,50 @@ namespace MajMusic.Tests
                         AssertFixedGlyphs("rapid home switch");
                     }
 
-                    foreach (var index in new[] { 1, 4, 0, 2, 0, 3, 0 })
+                    var destinations = menu.Items.OfType<MenuEntry>().ToArray();
+                    foreach (var (index, section, mode) in new (int, int, HomeBrowseMode?)[]
+                        { (1, 1, null), (4, 4, null), (0, 0, HomeBrowseMode.Recommendations), (2, 2, null),
+                            (0, 0, HomeBrowseMode.Recommendations), (3, 3, null), (0, 0, HomeBrowseMode.Recommendations) })
                     {
-                        if (!view.IsNavigationExpanded)
+                        var activeSection = mobile.SelectedSectionIndex;
+                        ClickMenu();
+                        for (var frame = 0; frame < 10; frame++)
                         {
-                            ClickMenu();
-                            SettleNavigation(true);
+                            Frame(window, clock);
                         }
-                        var point = Center(nav.ContainerFromIndex(index)!, window);
-                        window.MouseDown(point, MouseButton.Left);
+                        TestAssert.True(menu.IsOpen, "A rapid hamburger press must open the floating popup.");
+                        TestAssert.True(destinations.Where(row => row.IsChecked).SequenceEqual(new[] { destinations[activeSection] }),
+                            $"Reopening after rapid navigation must mark the actual active section, {destinations[activeSection].Header}.");
+                        AssertFixedGlyphs("open menu");
+                        var row = destinations[index];
+                        var host = TopLevel.GetTopLevel(row)!;
+                        var point = row.TranslatePoint(new Rect(row.Bounds.Size).Center, host)!.Value;
+                        host.MouseDown(point, MouseButton.Left);
                         Frame(window, clock);
-                        AssertFixedGlyphs("pressed navigation glyph", relativeToChrome: true);
-                        window.MouseUp(point, MouseButton.Left);
-                        Frame(window, clock);
-                        TestAssert.Equal(index, mobile.SelectedSectionIndex, "Rapid section clicks must still select the requested tab.");
-                        TestAssert.True(!view.IsNavigationExpanded && footer.RevealProgress > 0,
-                            "Selecting a different section starts the footer's closing animation.");
-                        AssertFixedGlyphs("closing navigation glyph", relativeToChrome: true);
-                        var moving = PaintedBounds(transportGlyph, window);
-                        var open = fixedPositions[fixedGlyphs.Length - 2];
-                        TestAssert.True(moving.Y >= open.Y && Math.Abs(open.X - moving.X) < .1 && open.Size == moving.Size,
-                            "The transport icon follows the footer vertically without shifting or resizing within it.");
-                        SettleNavigation(false);
-                        TestAssert.True(PaintedBounds(transportGlyph, window).Y > moving.Y,
-                            "The player settles below its initial closing position.");
+                        AssertFixedGlyphs("pressed navigation row");
+                        host.MouseUp(point, MouseButton.Left);
+                        for (var frame = 0; frame < 12 && (menu.IsOpen || mobile.SelectedSectionIndex != section || (mode is not null && model.HomeMode != mode)); frame++)
+                        {
+                            Frame(window, clock);
+                        }
+                        TestAssert.True(!menu.IsOpen && mobile.SelectedSectionIndex == section && (mode is null || model.HomeMode == mode),
+                            $"Choosing {row.Header} must close navigation and reach section {section}, mode {mode}. Open {menu.IsOpen}; actual section {mobile.SelectedSectionIndex}, mode {model.HomeMode}.");
+                        AssertFixedGlyphs("closed menu");
                     }
 
                     void ClickMenu()
                     {
-                        var point = Center(menu, window);
+                        var point = Center(menuButton, window);
                         window.MouseDown(point, MouseButton.Left);
                         window.MouseUp(point, MouseButton.Left);
                         Frame(window, clock);
                     }
 
-                    void SettleNavigation(bool expanded)
-                    {
-                        var target = expanded ? 1 : 0;
-                        for (var frame = 0; frame < 12 && (header.RevealProgress != target || footer.RevealProgress != target); frame++)
-                        {
-                            Frame(window, clock);
-                        }
-                        TestAssert.True(view.IsNavigationExpanded == expanded && header.RevealProgress == target && footer.RevealProgress == target,
-                            "Both strips must reach the same state at the end of the navigation animation.");
-                    }
-
-                    Control IconScope(int index) => index < 5 ? nav : player;
-
-                    void AssertFixedGlyphs(string stage, bool relativeToChrome = false)
+                    void AssertFixedGlyphs(string stage)
                     {
                         for (var index = 0; index < fixedGlyphs.Length; index++)
                         {
-                            var before = relativeToChrome ? chromePositions[index] : fixedPositions[index];
-                            var scope = relativeToChrome ? IconScope(index) : window;
-                            AssertPosition(before, fixedGlyphs[index], scope, $"{stage}, icon {index}");
+                            AssertPosition(fixedPositions[index], fixedGlyphs[index], window, $"{stage}, icon {index}");
                         }
                     }
                 }

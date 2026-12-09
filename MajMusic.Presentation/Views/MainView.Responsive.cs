@@ -91,7 +91,7 @@ namespace MajMusic.Presentation.Views
             base.OnPropertyChanged(change);
             if (change.Property == SelectedSectionIndexProperty)
             {
-                TryCloseNavigation();
+                DesktopMenuButton?.CloseMenu();
                 if (DataContext is MainViewModel owner)
                 {
                     owner.RecordDiagnostic(DiagnosticArea.Navigation, DiagnosticAction.ChangeSection, DiagnosticResult.Succeeded,
@@ -255,6 +255,7 @@ namespace MajMusic.Presentation.Views
             {
                 if (DesktopContent is not null)
                 {
+                    DesktopMenuButton.CloseMenu();
                     this.FindControl<BrowseTracksView>("SongBrowser")!.SuspendForRotation();
                     DesktopContent.IsVisible = false;
                 }
@@ -316,8 +317,6 @@ namespace MajMusic.Presentation.Views
 
             var mobile = new MobileMusicView { SelectedSectionIndex = SelectedSectionIndex };
             mobile.Bind(DataContextProperty, new Binding(nameof(DataContext)) { Source = this });
-            mobile.Bind(MobileMusicView.IsNavigationExpandedProperty,
-                new Binding(nameof(IsNavigationExpanded)) { Source = this, Mode = BindingMode.TwoWay });
             mobile.PropertyChanged += (_, change) =>
             {
                 if (change.Property == MobileMusicView.SelectedSectionIndexProperty)

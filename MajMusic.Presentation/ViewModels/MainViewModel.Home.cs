@@ -124,6 +124,9 @@ namespace MajMusic.Presentation.ViewModels
         public long BrowseTransitionVersion => _browseTransitionVersion;
         /// <summary>Gets the horizontal direction of the latest home navigation, positive for forward.</summary>
         public int BrowseTransitionDirection => _browseTransitionDirection;
+
+        /// <summary>Gets whether the latest browse transition came from the application menu.</summary>
+        internal bool CrossfadeBrowseTransition { get; private set; }
         /// <summary>Gets the command selecting recommendations.</summary>
         public AsyncCommand ShowRecommendationsModeCommand { get; private set; } = null!;
         /// <summary>Gets the command selecting playlists.</summary>
@@ -171,6 +174,25 @@ namespace MajMusic.Presentation.ViewModels
             }, ReportError, () => !Volatile.Read(ref _isDisposing));
         }
 
+        /// <summary>Returns to the recommendations from the application menu with a stationary transition.</summary>
+        internal void ShowHomeFromMenu()
+        {
+            if (Volatile.Read(ref _isDisposing) || IsRecommendationsMode && !IsSearchExpanded)
+            {
+                return;
+            }
+
+            try
+            {
+                UseHomeMode(HomeBrowseMode.Recommendations, crossfade: true);
+                QueueHomeUpdate(false);
+            }
+            catch (Exception exception)
+            {
+                ReportError(exception);
+            }
+        }
+
         /// <summary>Attaches the initial source account without initiating a network request.</summary>
         private void InitializeHomeState()
         {
@@ -183,7 +205,8 @@ namespace MajMusic.Presentation.ViewModels
         /// <summary>Commits one stable home mode while retaining the inspected music entry.</summary>
         /// <param name="mode">The requested content mode.</param>
         /// <param name="reuseCurrent">Whether opening search can reuse the already active library.</param>
-        internal void UseHomeMode(HomeBrowseMode mode, bool reuseCurrent = false)
+        /// <param name="crossfade">Whether a menu selection should fade between stationary browse surfaces.</param>
+        internal void UseHomeMode(HomeBrowseMode mode, bool reuseCurrent = false, bool crossfade = false)
         {
             var previousMode = _homeMode;
             var wasSearching = IsSearching;
@@ -225,7 +248,7 @@ namespace MajMusic.Presentation.ViewModels
             }
             if (!crossMode && contentChanged)
             {
-                BeginBrowseLoad(true, direction, notifyPlaceholder: false);
+                BeginBrowseLoad(true, direction, notifyPlaceholder: false, crossfade: crossfade);
             }
 
             var ready = keepSearchLibrary || (contentChanged || reuseCurrent) && TryActivateBrowsePage();
@@ -238,7 +261,7 @@ namespace MajMusic.Presentation.ViewModels
                 RetireActiveBrowsePage();
             }
 
-            var loadingOwner = BeginBrowseLoad(crossMode, direction, notifyPlaceholder: false);
+            var loadingOwner = BeginBrowseLoad(crossMode, direction, notifyPlaceholder: false, crossfade: crossfade);
             if (ready)
             {
                 FinishBrowseLoad(loadingOwner);
@@ -444,8 +467,9 @@ namespace MajMusic.Presentation.ViewModels
         /// <param name="transition">Whether the visible surface should begin a new transition.</param>
         /// <param name="direction">The horizontal navigation direction; zero uses the forward direction.</param>
         /// <param name="notifyPlaceholder">Whether to publish loading visibility before checking an already prepared target.</param>
+        /// <param name="crossfade">Whether to keep the transitioning surfaces at their original coordinates.</param>
         /// <returns>The owner allowed to finish this loading presentation.</returns>
-        private long BeginBrowseLoad(bool transition, int direction = 1, bool notifyPlaceholder = true)
+        private long BeginBrowseLoad(bool transition, int direction = 1, bool notifyPlaceholder = true, bool crossfade = false)
         {
             var owner = ++_browseLoadOwner;
             ClearBrowseErrorStatus();
@@ -458,6 +482,7 @@ namespace MajMusic.Presentation.ViewModels
 
             if (transition)
             {
+                CrossfadeBrowseTransition = crossfade;
                 var nextDirection = direction < 0 ? -1 : 1;
                 if (_browseTransitionDirection != nextDirection)
                 {

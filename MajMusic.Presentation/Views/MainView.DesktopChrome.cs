@@ -20,8 +20,7 @@ namespace MajMusic.Presentation.Views
             layout.Classes.Set("touchLandscape", true);
             layout.Classes.Set("shortViewport", compact);
             layout.RowSpacing = 0;
-            layout.RowDefinitions[2].Height = new GridLength(compact ? 76 : 88);
-            DesktopTopNavigation.Height = compact ? 40 : 44;
+            layout.RowDefinitions[1].Height = new GridLength(compact ? 76 : 88);
 
             LibraryLayout.RowSpacing = compact ? 6 : 10;
             DesktopTransportRows.RowDefinitions[0].Height = new GridLength(compact ? 40 : 44);

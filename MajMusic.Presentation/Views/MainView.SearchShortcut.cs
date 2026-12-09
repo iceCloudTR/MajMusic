@@ -59,9 +59,7 @@ namespace MajMusic.Presentation.Views
             NavigateToSection(0);
             if (!IsMobileLayout)
             {
-                // A segment click may still be waiting to navigate on the next idle turn.
-                _desktopNavigationRequest++;
-                UpdateDesktopNavigation();
+                DesktopMenuButton.CloseMenu();
             }
             if (!owner.IsSearchExpanded)
             {

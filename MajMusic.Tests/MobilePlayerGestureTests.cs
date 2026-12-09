@@ -439,6 +439,8 @@ namespace MajMusic.Tests
                 var glassBottom = glassTop + player.Bounds.Height;
                 TestAssert.True(Math.Abs(glassTop - handleTop) <= 2 && Math.Abs(glassBottom - compactBounds.Bottom) <= 1 && face.Opacity == 0,
                     $"One glass must run from the grabber to the fixed player bottom at expansion {sheet.ExpansionProgress:F2}: glass {glassTop:F1}..{glassBottom:F1}, handle {handleTop:F1}, bottom {compactBounds.Bottom:F1}, sheet face {face.Opacity:F2}.");
+                TestAssert.True(handle.Bounds.Height is >= 19 and <= 21,
+                    "The drawer keeps a compact grip lane while its 44-DIP action row remains below it.");
             }
             void CheckJoinedColor()
             {

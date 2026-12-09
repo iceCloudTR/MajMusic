@@ -17,12 +17,13 @@
         <Style Selector="Grid#DesktopLayout.touchLandscape"><Setter Property="Margin" Value="12" /></Style>
         <Style Selector="Grid#DesktopLayout.shortViewport"><Setter Property="Margin" Value="6" /></Style>
         <Style Selector="Grid#DesktopLayout.practiceFull"><Setter Property="Margin" Value="0" /></Style>
-        <Style Selector="Grid#DesktopHeader"><Setter Property="ColumnSpacing" Value="20" /></Style>
-        <Style Selector="Grid#DesktopLayout.touchLandscape Grid#DesktopHeader"><Setter Property="Margin" Value="0,0,0,10" /></Style>
-        <Style Selector="Grid#DesktopLayout.shortViewport Grid#DesktopHeader">
-            <Setter Property="ColumnSpacing" Value="8" />
-            <Setter Property="Margin" Value="0,0,0,6" />
+        <Style Selector="arc|Button#DesktopMenuButton"><Setter Property="HorizontalAlignment" Value="Right" /></Style>
+        <Style Selector="arc|Button#DesktopMenuButton.homeToolbar:not(.detailsOpen)">
+            <!-- Use the toolbar slot after its 210-DIP segments and 10-DIP gap. -->
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Margin" Value="220,0,0,0" />
         </Style>
+        <Style Selector="theme|DetailPaneTransition#DesktopToolsTransition"><Setter Property="Margin" Value="0,0,54,0" /></Style>
         <Style Selector="Border#LibraryListPanel"><Setter Property="Padding" Value="6" /></Style>
         <Style Selector="Grid#DesktopLayout.touchLandscape Border#LibraryListPanel">
             <Setter Property="Background" Value="Transparent" />
@@ -61,9 +62,8 @@
         <Style Selector="Grid#DesktopLayout.shortViewport ScrollViewer#DesktopSongCardScroll, Grid#DesktopLayout.shortViewport ScrollViewer#DesktopComposerScroll">
             <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
         </Style>
-        <Style Selector="theme|SongDetailsOverlay#DesktopExpandedSongDetails"><Setter Property="Grid.Row" Value="1"/></Style>
         <Style Selector="theme|SongDetailsOverlay#DesktopExpandedSongDetails.practiceFull">
-            <Setter Property="Grid.Row" Value="0"/><Setter Property="Grid.RowSpan" Value="3"/>
+            <Setter Property="Grid.RowSpan" Value="2" />
         </Style>
         <Style Selector="TabControl#MainTabs.covered">
             <Setter Property="Opacity" Value="0"/>
@@ -118,57 +118,15 @@
         </DataTemplate>
     </UserControl.DataTemplates>
     <views:MainView.DesktopContent>
-    <Grid x:Name="DesktopLayout" Classes.practiceFull="{Binding IsChartFullscreen}" RowDefinitions="Auto,*,104" RowSpacing="10">
+    <Grid x:Name="DesktopLayout" Classes.practiceFull="{Binding IsChartFullscreen}" RowDefinitions="*,104" RowSpacing="10">
         <Grid.Styles>
             <StyleInclude Source="avares://MajMusic.Presentation/Styles/ControlLensStyles.axaml" />
         </Grid.Styles>
-        <theme:NavigationReveal x:Name="DesktopNavigationReveal" IsExpanded="{Binding $parent[views:MainView].IsNavigationExpanded}">
-        <Grid x:Name="DesktopHeader" ColumnDefinitions="Auto,*,Auto">
-            <StackPanel x:Name="DesktopBrand" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Border Width="30" Height="30" CornerRadius="9" ClipToBounds="True">
-                    <Image Source="avares://MajMusic.Presentation/Assets/MajMusic.png" Stretch="UniformToFill" />
-                </Border>
-                <TextBlock Text="MajMusic" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center" />
-            </StackPanel>
-            <TextBlock x:Name="DesktopHeaderStatus" Grid.Column="1" Text="{Binding Status}" IsVisible="{Binding HasStatus}"
-                       Classes="muted" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                       ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite" />
-            <views:MusicSegmentedControl x:Name="DesktopTopNavigation" Grid.Column="2" Width="276" MaxWidth="276" Height="44"
-                                  VerticalAlignment="Center" HorizontalAlignment="Right"
-                                  Loaded="OnDesktopNavigationLoaded" SelectionChanged="OnDesktopNavigationSelectionChanged">
-                <views:MusicSegmentedControl.Styles>
-                    <Style Selector="arc|SegmentedItem /template/ ContentPresenter#PART_Label">
-                        <Setter Property="IsVisible" Value="False" />
-                    </Style>
-                </views:MusicSegmentedControl.Styles>
-                <views:MusicSegmentedControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <UniformGrid Columns="5" />
-                    </ItemsPanelTemplate>
-                </views:MusicSegmentedControl.ItemsPanel>
-                <arc:SegmentedOption Value="0" Label="主页">
-                    <arc:SegmentedOption.Accessory><arc:ArcGlyph Data="{DynamicResource NavigationHomeGlyph}" Size="19" /></arc:SegmentedOption.Accessory>
-                </arc:SegmentedOption>
-                <arc:SegmentedOption Value="1" Label="歌单管理">
-                    <arc:SegmentedOption.Accessory><arc:ArcGlyph Data="{DynamicResource NavigationPlaylistGlyph}" Size="19" /></arc:SegmentedOption.Accessory>
-                </arc:SegmentedOption>
-                <arc:SegmentedOption Value="2" Label="目录">
-                    <arc:SegmentedOption.Accessory><arc:ArcGlyph Data="{DynamicResource NavigationDirectoryGlyph}" Size="19" /></arc:SegmentedOption.Accessory>
-                </arc:SegmentedOption>
-                <arc:SegmentedOption Value="3" Label="账号">
-                    <arc:SegmentedOption.Accessory><arc:ArcGlyph Data="{DynamicResource NavigationAccountGlyph}" Size="19" /></arc:SegmentedOption.Accessory>
-                </arc:SegmentedOption>
-                <arc:SegmentedOption Value="4" Label="设置">
-                    <arc:SegmentedOption.Accessory><arc:ArcGlyph Data="{DynamicResource NavigationSettingsGlyph}" Size="19" /></arc:SegmentedOption.Accessory>
-                </arc:SegmentedOption>
-            </views:MusicSegmentedControl>
-        </Grid>
-        </theme:NavigationReveal>
         <TabControl x:Name="MainTabs" IsVisible="{Binding !IsChartFullscreen}" Classes="desktopPages"
-                    Classes.covered="{Binding #DesktopExpandedSongDetails.IsFullyOpen}" Grid.Row="1" Padding="0" SelectionChanged="OnDesktopSectionChanged">
+                    Classes.covered="{Binding #DesktopExpandedSongDetails.IsFullyOpen}" Padding="0">
             <TabItem x:Name="LibraryTab" Header="主页">
                 <views:DesktopLibraryGrid x:Name="LibraryLayout" RowDefinitions="44,*" RowSpacing="10" ColumnDefinitions="*,12,180">
-                    <Grid Grid.ColumnSpan="3" Grid.RowSpan="2" ZIndex="1" ColumnDefinitions="210,*" RowDefinitions="44,*" ColumnSpacing="10" RowSpacing="10">
+                    <Grid Grid.ColumnSpan="3" Grid.RowSpan="2" ZIndex="1" ColumnDefinitions="210,44,*" RowDefinitions="44,*" ColumnSpacing="10" RowSpacing="10">
                         <views:MusicSegmentedControl x:Name="HomeModeSegments" SelectedValue="{Binding HomeMode, Mode=OneWay}" SelectionChanged="OnHomeModeSelectionChanged" PointerReleased="OnHomeModePointerReleased" KeyDown="OnHomeModeKeyDown" HorizontalAlignment="Stretch">
                             <views:MusicSegmentedControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -179,7 +137,7 @@
                             <arc:SegmentedOption Value="{x:Static vm:HomeBrowseMode.Playlists}" Label="歌单" />
                             <arc:SegmentedOption Value="{x:Static vm:HomeBrowseMode.Library}" Label="曲库" />
                         </views:MusicSegmentedControl>
-                        <theme:SearchRevealPanel x:Name="DesktopSearchReveal" Grid.Column="1" IsExpanded="{Binding IsSearchExpanded}" Height="44" UseLayoutRounding="False">
+                        <theme:SearchRevealPanel x:Name="DesktopSearchReveal" Grid.Column="2" IsExpanded="{Binding IsSearchExpanded}" Height="44" UseLayoutRounding="False">
                             <Grid x:Name="HomeSourceSelectors" ClipToBounds="True">
                                 <theme:MetadataTransition x:Name="DesktopHomeToolsMotion" ChangeKey="{Binding HomeMode}">
                                     <Grid>
@@ -204,7 +162,7 @@
                                 <Path Data="M 3,3 L 13,13 M 13,3 L 3,13" Stroke="{DynamicResource MusicTextBrush}" StrokeThickness="1.8" StrokeLineCap="Round" Width="16" Height="16" Stretch="None" />
                             </arc:Button>
                         </theme:SearchRevealPanel>
-                        <views:LibrarySearchSuggestions x:Name="DesktopSearchSuggestions" Grid.Row="1" Grid.Column="1" Editor="{Binding #LibrarySearch}" />
+                        <views:LibrarySearchSuggestions x:Name="DesktopSearchSuggestions" Grid.Row="1" Grid.Column="2" Editor="{Binding #LibrarySearch}" />
                     </Grid>
                     <Border x:Name="LibraryListPanel" Grid.Row="1" Classes="card">
                         <Grid RowDefinitions="Auto,*">
@@ -275,7 +233,7 @@
             </TabItem>
             <TabItem Header="歌单管理">
                 <Grid Margin="0" RowDefinitions="38,*,42" RowSpacing="8">
-                    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,32" ColumnSpacing="6">
+                    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,32" ColumnSpacing="6" Margin="0,0,54,0">
                         <arc:Button Content="打开" Classes="primary" Command="{Binding OpenPlaylistCommand}" Click="OnOpenPlaylistClicked" />
                         <arc:Button Grid.Column="1" Content="删除" Command="{Binding DeletePlaylistCommand}" />
                         <arc:Button Grid.Column="2" Content="导入" Click="OnCollectionImportClicked" IsEnabled="{Binding IsIdle}" IsVisible="{Binding CanExchangeCollections}" />
@@ -294,7 +252,7 @@
             </TabItem>
             <TabItem x:Name="DirectoriesTab" Header="目录">
                 <Grid x:Name="DesktopDirectoryLayout" Margin="0" ColumnDefinitions="*,0" RowDefinitions="Auto,38,*,Auto" RowSpacing="8">
-                    <Border x:Name="DesktopDirectoryStorage" Classes="card" Padding="10">
+                    <Border x:Name="DesktopDirectoryStorage" Classes="card" Padding="10" Margin="0,0,54,0">
                         <Grid ColumnDefinitions="Auto,*,32,Auto" ColumnSpacing="6">
                             <TextBlock Text="媒体目录" FontWeight="SemiBold" VerticalAlignment="Center" />
                             <arc:Input x:Name="MediaStoragePathBox" Grid.Column="1" Text="{Binding MediaStoragePath, Mode=TwoWay}" Placeholder="媒体目录" IsEnabled="{Binding IsIdle}" />
@@ -335,7 +293,7 @@
             </TabItem>
             <TabItem x:Name="AccountsTab" Header="账号">
                 <Grid Margin="0" RowDefinitions="40,*" RowSpacing="8">
-                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6" Margin="0,0,54,0">
                         <arc:Button x:Name="AddEndpointButton" Content="添加接入点" Command="{Binding AddEndpointCardCommand}" VerticalAlignment="Center" />
                         <arc:Button Grid.Column="1" Content="同步全部" Classes="quiet" Command="{Binding SynchronizeAllCommand}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -374,7 +332,7 @@
                 </Grid>
             </TabItem>
             <TabItem x:Name="SettingsTab" Header="设置">
-                <ScrollViewer x:Name="DesktopSettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer x:Name="DesktopSettingsScroll" Margin="0,54,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="0" Spacing="10">
                         <theme:InsetOutlineBorder x:Name="AppearanceSettingsPanel" Classes="card" Padding="10"
                                                   InsetOutlineBrush="{DynamicResource MusicMajiPaperStitchBrush}">
@@ -458,19 +416,18 @@
         <theme:SongDetailsOverlay x:Name="DesktopExpandedSongDetails" Classes.practiceFull="{Binding IsChartFullscreen}" ZIndex="20" IsOpen="{Binding IsSongDetailsExpanded, Mode=TwoWay}">
             <views:DesktopSongDetailsView x:Name="DesktopSongDetails" Background="{DynamicResource MusicCanvasBrush}" />
         </theme:SongDetailsOverlay>
-        <theme:SharedSongCardFlight x:Name="DesktopSongCardFlight" IsVisible="{Binding !IsChartFullscreen}" Grid.Row="1" ZIndex="30" />
-        <theme:PlaybackGlass x:Name="PlaybackBar" Track="{Binding TransportTrack}" Material="{Binding MaterialPreference}" IsVisible="{Binding !IsChartFullscreen}" Grid.Row="2"
+        <theme:SharedSongCardFlight x:Name="DesktopSongCardFlight" IsVisible="{Binding !IsChartFullscreen}" ZIndex="30" />
+        <views:SectionMenuButton x:Name="DesktopMenuButton" Classes="icon navigationMenu" ZIndex="40"
+                                 Classes.homeToolbar="{Binding #LibraryTab.IsSelected}" Classes.detailsOpen="{Binding #DesktopExpandedSongDetails.IsVisible}"
+                                 IsVisible="{Binding !IsChartFullscreen}" Width="44" Height="44" Padding="0" CornerRadius="12"
+                                 VerticalAlignment="Top" LabelSwapMode="None"
+                                 SectionIndex="{Binding $parent[views:MainView].SelectedSectionIndex, Mode=TwoWay}" />
+        <theme:PlaybackGlass x:Name="PlaybackBar" Track="{Binding TransportTrack}" Material="{Binding MaterialPreference}" IsVisible="{Binding !IsChartFullscreen}" Grid.Row="1"
                             CornerRadius="20" BorderThickness="1" RenderOptions.BitmapInterpolationMode="HighQuality">
             <Grid x:Name="DesktopTransportRows" RowDefinitions="44,*">
                 <Grid>
                     <Grid x:Name="DesktopTransportColumns" ColumnDefinitions="*,224,*">
-                        <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Stretch">
-                            <arc:Button x:Name="DesktopMenuButton" Classes="icon navigationMenu" Classes.open="{Binding $parent[views:MainView].IsNavigationExpanded}"
-                                        Width="38" Height="38" VerticalAlignment="Center" CornerRadius="12"
-                                        LabelSwapMode="None" Click="OnToggleNavigationClicked" AutomationProperties.Name="导航菜单">
-                                <theme:NavigationMenuGlyph Width="18" Height="18" Foreground="{DynamicResource MusicTransportInkBrush}" IsExpanded="{Binding $parent[views:MainView].IsNavigationExpanded}" />
-                            </arc:Button>
-                        <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Stretch">
+                        <Grid HorizontalAlignment="Left" VerticalAlignment="Stretch">
                             <Button x:Name="LocatePlaybackButton" Classes="locateTrack" Focusable="True" IsEnabled="False" Cursor="Hand"
                                     HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0" CornerRadius="9"
                                     AttachedToVisualTree="OnLocateButtonAttached" DetachedFromVisualTree="OnLocateButtonDetached" Click="OnLocatePlaybackClicked"
@@ -481,8 +438,10 @@
                                 <views:TransportCaption PlaybackHint="{Binding PlaybackHint}" />
                             </theme:MetadataTransition>
                         </Grid>
-                        </Grid>
                         <Grid x:Name="PlaybackVolume" Grid.Column="2" ColumnDefinitions="*,Auto,100" Height="40" VerticalAlignment="Center">
+                            <Border Classes="shellStatus" IsVisible="{Binding HasStatus}" Margin="0,0,6,0" VerticalAlignment="Center" ClipToBounds="True">
+                                <TextBlock Text="{Binding Status}" AutomationProperties.LiveSetting="Polite" />
+                            </Border>
                             <arc:Checkbox Grid.Column="1" Classes="transportMute" Content="静音" VerticalAlignment="Center" UseLayoutRounding="False" IsChecked="{Binding IsMuted}" IsEnabled="{Binding CanConfigureAudio}" FontSize="11" />
                             <arc:Slider IsValueVisible="False" Grid.Column="2" Value="{Binding Volume}" Minimum="0" Maximum="100" Height="32" VerticalAlignment="Center" UseLayoutRounding="False" IsEnabled="{Binding CanConfigureAudio}" ToolTip.Tip="{Binding VolumeText}">
                             </arc:Slider>

@@ -235,7 +235,7 @@ namespace MajMusic.Tests
             await SampleAsync(window, static () => 0, 400, token);
         }
 
-        /// <summary>Observes horizontal page frames and search width frames, including cancellation by rapid repeated user actions.</summary>
+        /// <summary>Observes stationary page fades and search width frames, including cancellation by rapid repeated user actions.</summary>
         /// <param name="window">The rendering and input window.</param>
         /// <param name="view">The production page host.</param>
         /// <param name="model">The shared search owner.</param>
@@ -246,21 +246,19 @@ namespace MajMusic.Tests
         {
             var tabs = view.FindControl<TabControl>("MainTabs")!;
             var page = tabs.GetVisualDescendants().OfType<MusicSurfaceHost>().Single(host => host.Name == "PageSurfaceTransition");
-            view.IsNavigationExpanded = true;
-            await SampleAsync(window, static () => 0, 260, token);
-            Tap(window, view.FindControl<SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(3)!);
-            var pageFrames = await SampleAsync(window, () => ReadSlideProgress(page), 110, token,
+            ArcTestVisuals.SelectDesktopMenuDestination(window, view, 3);
+            var pageFrames = await SampleAsync(window, () => ReadPageFadeProgress(page), 110, token,
                 () => SaveFrame(window, Path.Combine(output, "ui-arc-motion-page-middle.png")));
-            await SampleAsync(window, () => ReadSlideProgress(page), 340, token);
+            await SampleAsync(window, () => ReadPageFadeProgress(page), 340, token);
             TestAssert.True(pageFrames.Any(value => value > 0 && value < 0.99),
-                "A page change must paint intermediate whole-surface Arc frames. Page=" + tabs.SelectedIndex + "; frames=" + string.Join(",", pageFrames.Select(value => value.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture))));
+                "A menu choice must paint stationary crossfade frames. Page=" + tabs.SelectedIndex + "; frames=" + string.Join(",", pageFrames.Select(value => value.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture))));
             TestAssert.True(tabs.SelectedIndex == 3 && Math.Abs(page.TransitionProgress - 1) < 0.001 && !page.HasSnapshot && Math.Abs(page.IncomingOffset) < 0.001, "The selected page must settle fully visible.");
             view.NavigateToSection(4);
-            await SampleAsync(window, () => ReadSlideProgress(page), 20, token);
+            await SampleAsync(window, () => ReadPageFadeProgress(page), 20, token);
             view.NavigateToSection(2);
             view.NavigateToSection(0);
-            await SampleAsync(window, () => ReadSlideProgress(page), 420, token);
-            TestAssert.True(tabs.SelectedIndex == 0 && Math.Abs(page.TransitionProgress - 1) < 0.001 && !page.HasSnapshot, "Rapid page changes must cancel older slides without retaining an outgoing page.");
+            await SampleAsync(window, () => ReadPageFadeProgress(page), 420, token);
+            TestAssert.True(tabs.SelectedIndex == 0 && Math.Abs(page.TransitionProgress - 1) < 0.001 && !page.HasSnapshot, "Rapid page changes must cancel older fades without retaining an outgoing page.");
             await ValidateSearchExtensionAsync(window, view, model, output, token);
         }
 
@@ -491,7 +489,7 @@ namespace MajMusic.Tests
             return new Rect(control.TranslatePoint(default, window)!.Value, control.Bounds.Size);
         }
 
-        /// <summary>Checks live mobile content slides and cancels old page motion when a resize replaces the presentation tree.</summary>
+        /// <summary>Checks live, stationary mobile page fades and cancels old page motion when a resize replaces the presentation tree.</summary>
         /// <param name="window">The responsive rendering window.</param>
         /// <param name="view">The shared desktop and touch host.</param>
         /// <param name="output">The ignored intermediate-frame directory.</param>
@@ -501,21 +499,39 @@ namespace MajMusic.Tests
         {
             var tabs = view.FindControl<TabControl>("MainTabs")!;
             var page = tabs.GetVisualDescendants().OfType<MusicSurfaceHost>().Single(host => host.Name == "PageSurfaceTransition");
-            view.IsNavigationExpanded = true;
-            await SampleAsync(window, static () => 0, 260, token);
-            Tap(window, view.FindControl<SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(3)!);
-            await SampleAsync(window, () => ReadSlideProgress(page), 25, token);
+            ArcTestVisuals.SelectDesktopMenuDestination(window, view, 3);
+            await SampleAsync(window, () => ReadPageFadeProgress(page), 25, token);
             window.Width = 390;
             window.Height = 844;
             Pump(window);
             var mobile = view.GetVisualDescendants().OfType<MobileMusicView>().Single();
             var host = mobile.FindControl<MobileSectionDeck>("MobileSectionHost")!;
+            var outgoing = host.ActivePage!;
+            var viewport = BoundsIn(host, window);
+            var mobilePlayer = mobile.FindControl<Control>("MobileMiniPlayer")!;
+            var playerBounds = BoundsIn(mobilePlayer, window);
             view.NavigateToSection(4);
-            var changing = await SampleAsync(window, () => host.TransitionProgress, 110, token,
+            var sawCrossfade = false;
+            double ReadMobileSectionFade()
+            {
+                foreach (var pageControl in new[] { outgoing, host.ActivePage! })
+                {
+                    if (pageControl.GetVisualParent() is Control layer && layer.IsEffectivelyVisible)
+                    {
+                        TestAssert.Equal(viewport, BoundsIn(layer, window), "A fading mobile page must keep its viewport rectangle.");
+                    }
+                }
+                var incomingOpacity = (host.ActivePage?.GetVisualParent() as Control)?.Opacity;
+                var outgoingOpacity = (outgoing.GetVisualParent() as Control)?.Opacity;
+                sawCrossfade |= incomingOpacity is > 0 and < 1 && outgoingOpacity is > 0 and < 1;
+                TestAssert.Equal(playerBounds, BoundsIn(mobilePlayer, window), "A mobile crossfade must leave its playback chrome in place.");
+                return host.TransitionProgress;
+            }
+            var changing = await SampleAsync(window, ReadMobileSectionFade, 110, token,
                 () => SaveFrame(window, Path.Combine(output, "ui-arc-motion-mobile-page-middle.png")));
-            await SampleAsync(window, () => host.TransitionProgress, 340, token);
-            TestAssert.True(changing.Any(value => value > 0 && value < 0.99) && Math.Abs(host.TransitionProgress - 1) < 0.001,
-                "Actual mobile page replacement must render intermediate whole-surface Arc frames and settle fully visible.");
+            await SampleAsync(window, ReadMobileSectionFade, 340, token);
+            TestAssert.True(sawCrossfade && changing.Any(value => value > 0 && value < .99) && Math.Abs(host.TransitionProgress - 1) < .001,
+                "A mobile page change must fade between two stationary pages and settle fully visible.");
             view.NavigateToSection(0);
             await SampleAsync(window, () => host.TransitionProgress, 420, token);
             var mobileSearch = mobile.GetVisualDescendants().OfType<SearchRevealPanel>().Single(control => control.Name == "MobileSearchReveal");
@@ -574,7 +590,7 @@ namespace MajMusic.Tests
             await SampleAsync(window, () => host.TransitionProgress, 25, token);
             window.Width = 1100;
             window.Height = 760;
-            await SampleAsync(window, () => ReadSlideProgress(page), 420, token);
+            await SampleAsync(window, () => ReadPageFadeProgress(page), 420, token);
             TestAssert.True(!view.IsMobileLayout && view.SelectedSectionIndex == 2 && Math.Abs(page.TransitionProgress - 1) < 0.001
                 && Math.Abs(host.TransitionProgress - 1) < 0.001, "Resizing away during page motion must cancel detached animations without leaving a detached snapshot.");
         }
@@ -593,9 +609,9 @@ namespace MajMusic.Tests
             shell.NavigateToSection(2);
             Dispatcher.UIThread.RunJobs();
             var directories = host.ActivePage!;
-            TestAssert.True(!ReferenceEquals(home, directories) && !host.TransitionUpdate.IsCompleted
+            TestAssert.True(!ReferenceEquals(home, directories) && home!.IsEffectivelyVisible
                 && !host.IsPrepared(directories) && !directories.IsVisible,
-                "A first tap must move a reserved pane before preparing its controls.");
+                "A first tap must reserve the destination without showing its controls before preparation.");
 
             shell.NavigateToSection(3);
             Dispatcher.UIThread.RunJobs();
@@ -635,21 +651,21 @@ namespace MajMusic.Tests
             Pump(window);
         }
 
-        /// <summary>Samples production page motion while ruling out opacity, scale and vertical entrances.</summary>
-        /// <param name="host">The actual desktop or mobile surface presenter.</param>
-        /// <returns>The current horizontal slide progress.</returns>
-        private static double ReadSlideProgress(MusicSurfaceHost host)
+        /// <summary>Checks fixed geometry and complementary page opacity during a navigation fade.</summary>
+        /// <param name="host">The actual desktop surface presenter.</param>
+        /// <returns>The current crossfade progress.</returns>
+        private static double ReadPageFadeProgress(MusicSurfaceHost host)
         {
-            foreach (var surface in host.GetVisualDescendants().OfType<Control>()
-                .Where(control => control.Name is "PART_LiveSurface" or "PART_OutgoingSurface"))
+            var progress = host.TransitionProgress;
+            foreach (var surface in host.GetVisualChildren().OfType<Panel>().Single().Children)
             {
                 var matrix = surface.RenderTransform?.Value ?? Matrix.Identity;
-                TestAssert.True(surface.Opacity == 1 && Math.Abs(matrix.M32) < .001
-                    && Math.Abs(matrix.M11 - 1) < .001 && Math.Abs(matrix.M22 - 1) < .001,
-                    "Production page motion must remain fully opaque and translate horizontally without changing scale or Y.");
+                var expectedOpacity = surface.Name == "PART_LiveSurface" ? progress : 1 - progress;
+                TestAssert.True(matrix == Matrix.Identity && Math.Abs(surface.Opacity - expectedOpacity) < .001,
+                    "The desktop main sections must fade in place without translation or scale.");
             }
 
-            return host.TransitionProgress;
+            return progress;
         }
 
         /// <summary>Samples real rendering frames while the regular animation clock continues advancing.</summary>

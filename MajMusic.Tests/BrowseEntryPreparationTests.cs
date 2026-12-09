@@ -15,14 +15,13 @@ using MajMusic.Presentation.Views;
 using SkiaSharp;
 using TKCode.Arc;
 using TKCode.Arc.Motion;
-using TKCode.Arc.Primitives;
 
 namespace MajMusic.Tests
 {
     /// <summary>Checks that incoming artwork is ready before its real card enters the visible viewport.</summary>
     internal static class BrowseEntryPreparationTests
     {
-        /// <summary>Exercises delayed queries and covers, cached revisits and real top-navigation motion.</summary>
+        /// <summary>Exercises delayed queries and covers, cached revisits and real navigation motion.</summary>
         /// <returns>A task representing the complete entry-preparation regressions.</returns>
         public static async Task RunAsync()
         {
@@ -317,7 +316,8 @@ namespace MajMusic.Tests
                 TestAssert.True(model.IsLibraryMode && model.CardTracks.Count == 24000 && model.CardTracks[0].Track.Id == "entry-00000"
                     && !ContainsTargetColor(window, StaleColor),
                     "A cover source that finishes after cancellation must not replace the newer target's cards or artwork.");
-                ValidateTopNavigation(clock, window, view);
+                ValidatePageNavigation(clock, window, view);
+                await ValidateMenuBrowseFadeAsync(clock, window, view, model, token);
             }
             finally
             {
@@ -336,16 +336,12 @@ namespace MajMusic.Tests
             }
         }
 
-        /// <summary>Checks a genuine top segmented glider and a single S-eased page transition from one pointer action.</summary>
+        /// <summary>Checks one S-eased page fade from the menu and keeps the library ready on return.</summary>
         /// <param name="clock">The real Arc frame driver.</param>
         /// <param name="window">The rendered input viewport.</param>
         /// <param name="view">The production desktop navigation host.</param>
-        private static void ValidateTopNavigation(ManualFrameClock clock, Window window, MainView view)
+        private static void ValidatePageNavigation(ManualFrameClock clock, Window window, MainView view)
         {
-            view.IsNavigationExpanded = true;
-            Advance(clock, window, 260);
-            var navigation = view.FindControl<SegmentedControl>("DesktopTopNavigation")!;
-            var indicator = navigation.GetVisualDescendants().OfType<GlidingIndicator>().Single(control => control.Name == "PART_Selection");
             var host = view.GetVisualDescendants().OfType<MusicSurfaceHost>().Single(control => control.Name == "PageSurfaceTransition");
             var browser = view.FindControl<BrowseTracksView>("SongBrowser")!;
             var list = browser.ActiveList;
@@ -356,7 +352,6 @@ namespace MajMusic.Tests
             var readingPosition = scroll.Offset.Y;
             TestAssert.True(readingPosition > 0, "The desktop navigation round trip starts partway through the catalog.");
             var firstCard = list.GetVisualDescendants().OfType<SongCard>().First(card => card.IsEffectivelyVisible);
-            var initial = indicator.CurrentRect.X;
             var starts = 0;
             void OnProgress(object? sender, AvaloniaPropertyChangedEventArgs args)
             {
@@ -369,40 +364,46 @@ namespace MajMusic.Tests
             host.PropertyChanged += OnProgress;
             try
             {
-                Tap(window, navigation.ContainerFromIndex(3)!);
+                ArcTestVisuals.SelectDesktopMenuDestination(window, view, 2);
                 Pump(window);
                 var transition = host.TransitionUpdate;
+                var player = view.FindControl<PlaybackGlass>("PlaybackBar")!;
+                var playerBounds = new Rect(player.TranslatePoint(default, window)!.Value, player.Bounds.Size);
+                var live = host.GetVisualDescendants().OfType<Control>().Single(control => control.Name == "PART_LiveSurface" && ReferenceEquals(control.TemplatedParent, host));
+                var outgoing = host.GetVisualDescendants().OfType<Control>().Single(control => control.Name == "PART_OutgoingSurface" && ReferenceEquals(control.TemplatedParent, host));
                 var progress = new List<double> { host.TransitionProgress };
-                var glide = new List<double> { indicator.CurrentRect.X };
-                var capturedGlide = false;
+                var incomingOpacity = new List<double> { live.Opacity };
+                var outgoingOpacity = new List<double> { outgoing.Opacity };
                 for (var index = 0; index < 4; index++)
                 {
                     Advance(clock, window, 90);
                     progress.Add(host.TransitionProgress);
-                    glide.Add(indicator.CurrentRect.X);
-                    if (!capturedGlide && indicator.CurrentRect.X > initial + 1
-                        && indicator.CurrentRect.X < navigation.ContainerFromIndex(3)!.TranslatePoint(default, indicator)!.Value.X - 1)
-                    {
-                        capturedGlide = true;
-                        AssertPaintedGlider(window, indicator);
-                    }
+                    incomingOpacity.Add(live.Opacity);
+                    outgoingOpacity.Add(outgoing.Opacity);
+                    var currentPlayer = new Rect(player.TranslatePoint(default, window)!.Value, player.Bounds.Size);
+                    TestAssert.True(host.FadeInPlace && host.IncomingOffset == 0 && currentPlayer == playerBounds,
+                        "A top-level menu fade must leave the incoming page and player in place.");
                     TestAssert.True(ReferenceEquals(transition, host.TransitionUpdate),
-                        "A single top-navigation gesture must retain one page-transition task while its labels and selected content update.");
+                        "One menu selection must retain one page-transition task while the selected content changes.");
                 }
 
-                TestAssert.True(view.SelectedSectionIndex == 3 && starts == 1 && !host.HasSnapshot,
-                    "Top navigation must open its original page with exactly one surface entry.");
+                TestAssert.True(view.SelectedSectionIndex == 2 && starts == 1 && !host.HasSnapshot
+                    && view.FindControl<Control>("DesktopDirectoryEditor")!.IsEffectivelyVisible,
+                    "The media library menu entry must open the original directory editor with exactly one surface entry.");
                 TestAssert.True(ReferenceEquals(items, list.ItemsSource), "Leaving home must keep its resident row source attached to its list.");
                 var early = progress[1] - progress[0];
                 var middle = progress[2] - progress[1];
                 var late = progress[4] - progress[3];
                 TestAssert.True(early > 0 && middle > early * 1.4 && middle > late * 1.4,
-                    "The real top-page slide must accelerate and decelerate on its shared S curve.");
-                TestAssert.True(capturedGlide && glide.Any(value => value > initial + 1 && value < glide[^1] - 1),
-                    $"The top navigation's real Arc selection pill must paint intermediate positions like the home mode selector: initial {initial}, level {ArcMotion.GetEffectiveLevel(indicator)}, "
-                    + string.Join(", ", glide.Select(value => value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))));
+                    "The page fade must accelerate and decelerate on its shared S curve.");
+                TestAssert.True(incomingOpacity[0] == 0 && incomingOpacity[4] == 1
+                    && incomingOpacity.Zip(incomingOpacity.Skip(1)).All(pair => pair.First <= pair.Second)
+                    && outgoingOpacity[0] == 1 && outgoingOpacity[2] < 1 && outgoingOpacity[2] > 0,
+                    "The live directory page must fade in while the previous catalog bitmap fades out.");
                 view.NavigateToSection(0);
                 Advance(clock, window, 420);
+                TestAssert.True(view.SelectedSectionIndex == 0 && ReferenceEquals(list, browser.ActiveList),
+                    "Returning to the home section must preserve its resident library mode and list.");
                 TestAssert.True(Math.Abs(scroll.Offset.Y - readingPosition) < 1,
                     $"The returned desktop library must retain its reading position ({readingPosition} to {scroll.Offset.Y}).");
                 TestAssert.True(ReferenceEquals(items, list.ItemsSource) && firstCard.IsEffectivelyVisible
@@ -415,41 +416,40 @@ namespace MajMusic.Tests
             }
         }
 
+        /// <summary>Separates the hamburger Home fade from the home tabs' horizontal motion.</summary>
+        /// <param name="clock">The manual frame driver.</param>
+        /// <param name="window">The realized menu and browsing viewport.</param>
+        /// <param name="view">The desktop navigation shell.</param>
+        /// <param name="model">The owner of the two browse modes.</param>
+        /// <param name="token">Cancels stalled browse preparation.</param>
+        private static async Task ValidateMenuBrowseFadeAsync(ManualFrameClock clock, Window window, MainView view, MainViewModel model,
+            CancellationToken token)
+        {
+            var browser = view.FindControl<BrowseTracksView>("SongBrowser")!;
+            var surface = browser.FindControl<MusicSurfaceHost>("BrowseSurfaceTransition")!;
+            var strip = browser.FindControl<ResidentBrowseStrip>("BrowseStrip")!;
+            const HomeBrowseMode mode = HomeBrowseMode.Recommendations;
+            ArcTestVisuals.SelectDesktopMenuDestination(window, view, 0);
+            Pump(window);
+            TestAssert.True(model.HomeMode == mode && surface.HasSnapshot && surface.FadeInPlace
+                && surface.IncomingOffset == 0 && strip.Position == (int)mode,
+                "Choosing Home from the hamburger must immediately position Recommendations beneath one stationary snapshot.");
+            Advance(clock, window, 90);
+            TestAssert.True(surface.TransitionProgress is > 0 and < 1 && surface.IncomingOffset == 0 && strip.Position == (int)mode,
+                "The menu navigation must fade only, even while browse content publishes its initial loading state.");
+            Advance(clock, window, 420);
+            await model.HomeUpdate.WaitAsync(token);
+            Pump(window);
+            TestAssert.True(!surface.HasSnapshot && surface.TransitionProgress == 1 && strip.Position == (int)mode,
+                "Completing the menu fade must leave the selected browse page and release its bitmap.");
+        }
+
         /// <summary>Gets the target artwork's exclusive opaque test color.</summary>
         private static SKColor TargetColor => new(37, 188, 211);
         /// <summary>Gets the slow cover's exclusive opaque test color.</summary>
         private static SKColor TimedOutColor => new(187, 57, 209);
         /// <summary>Gets an obsolete request's exclusive opaque artwork color.</summary>
         private static SKColor StaleColor => new(90, 210, 70);
-
-        /// <summary>Checks the compositor paints the moving selection pill at its intermediate geometry.</summary>
-        /// <param name="window">The actual rendering viewport.</param>
-        /// <param name="indicator">The production Arc indicator at an intermediate frame.</param>
-        private static void AssertPaintedGlider(Window window, GlidingIndicator indicator)
-        {
-            var sample = indicator.TranslatePoint(new Point(indicator.CurrentRect.X + 6,
-                indicator.CurrentRect.Y + indicator.CurrentRect.Height / 2), window)!.Value;
-            var x = (int)Math.Floor(sample.X * window.RenderScaling);
-            var y = (int)Math.Floor(sample.Y * window.RenderScaling);
-            using var visible = HeadlessFrames.Capture(window);
-            var opacity = indicator.Opacity;
-            try
-            {
-                indicator.SetCurrentValue(Visual.OpacityProperty, 0d);
-                Pump(window);
-                using var background = HeadlessFrames.Capture(window);
-                var fill = visible.GetPixel(x, y);
-                var behind = background.GetPixel(x, y);
-                TestAssert.True(Math.Abs(fill.Red - behind.Red) > 3 || Math.Abs(fill.Green - behind.Green) > 3
-                    || Math.Abs(fill.Blue - behind.Blue) > 3,
-                    $"The moving indicator must visibly change the intermediate pixel ({fill} over {behind}).");
-            }
-            finally
-            {
-                indicator.SetCurrentValue(Visual.OpacityProperty, opacity);
-                Pump(window);
-            }
-        }
 
         /// <summary>Requires one stable incoming skeleton rather than replacing it with late artwork halfway through its slide.</summary>
         /// <param name="window">The rendering viewport.</param>

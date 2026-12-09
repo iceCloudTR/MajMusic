@@ -10,9 +10,9 @@
         </Border>
         <StackPanel x:Name="TransportCaptionLines" Grid.Column="1" VerticalAlignment="Top">
             <TextBlock x:Name="TransportCaptionTitle" Text="{Binding TransportTitle}" Foreground="{DynamicResource MusicTransportInkBrush}"
-                       FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                       FontSize="15" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="TransportCaptionArtist" Text="{Binding TransportTrack, Converter={x:Static converters:MusicDisplayConverter.ChartCredit}}"
-                       Foreground="{DynamicResource MusicPlayerSecondaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis">
+                       Foreground="{DynamicResource MusicPlayerSecondaryBrush}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis">
                 <TextBlock.IsVisible>
                     <MultiBinding Converter="{x:Static ac:BoolConverters.And}">
                         <Binding Path="Text" RelativeSource="{RelativeSource Self}" Converter="{x:Static ac:StringConverters.IsNotNullOrEmpty}" />

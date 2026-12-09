@@ -131,12 +131,75 @@ namespace MajMusic.Tests
                     window.Close();
                 }
 
+                ValidateStationaryCrossfade(clock);
                 ValidatePixelMatrix(clock);
                 await ValidateActualCardsAsync(clock);
                 ValidateBoundedCaptureAndLatePublication(clock);
                 await ValidateSharedSongCardFlightAsync(clock);
                 return true;
             }, timeout.Token);
+        }
+
+        /// <summary>Samples the rendered desktop crossfade, including the first frame after a reversal.</summary>
+        /// <param name="clock">The deterministic frame clock used by the production animator.</param>
+        private static void ValidateStationaryCrossfade(ManualFrameClock clock)
+        {
+            var red = Page("Previous", Brushes.Red);
+            var blue = Page("Current", Brushes.Blue);
+            var host = new MusicSurfaceHost { Content = red, FadeInPlace = true };
+            var window = new Window { Width = 450, Height = 320, Background = Brushes.Black, Content = host };
+            try
+            {
+                window.Show();
+                Pump(window);
+                var panelBounds = BoundsIn(host, window);
+                var position = panelBounds.Center;
+                var sourceColor = ReadCenter();
+                host.Content = blue;
+                Pump(window);
+                var live = host.GetVisualDescendants().OfType<Control>().Single(control => control.Name == "PART_LiveSurface");
+                var snapshot = host.GetVisualDescendants().OfType<Control>().Single(control => control.Name == "PART_OutgoingSurface");
+                AssertStationary();
+                TestAssert.Equal(sourceColor, ReadCenter(), "A fade's first frame must preserve the old page exactly.");
+                clock.Advance(TimeSpan.FromMilliseconds(180), TimeSpan.FromMilliseconds(10));
+                Pump(window);
+                AssertStationary();
+                TestAssert.True(live.Opacity is > 0 and < 1 && snapshot.Opacity is > 0 and < 1,
+                    "The midpoint must show both stationary layers at intermediate opacity.");
+                var midpoint = ReadCenter();
+                TestAssert.True(midpoint.Red > 20 && midpoint.Blue > 20,
+                    $"The midpoint must paint the two page colors together at the same pixel, got {midpoint}.");
+                var interrupted = host.TransitionUpdate;
+                host.Content = red;
+                Pump(window);
+                AssertStationary();
+                var reversed = ReadCenter();
+                TestAssert.True(interrupted.IsCompletedSuccessfully && !interrupted.Result && Math.Abs(midpoint.Red - reversed.Red) <= 2
+                    && Math.Abs(midpoint.Green - reversed.Green) <= 2 && Math.Abs(midpoint.Blue - reversed.Blue) <= 2,
+                    $"Reversing the fade must preserve the painted frame while superseding its previous owner. {midpoint} to {reversed}.");
+                clock.Advance(TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(10));
+                Pump(window);
+                TestAssert.True(!host.HasSnapshot && host.TransitionProgress == 1 && ReadCenter() == sourceColor,
+                    "The reversal must settle on the selected live page and release its bitmap.");
+
+                void AssertStationary()
+                {
+                    TestAssert.True(host.IncomingOffset == 0 && BoundsIn(host, window) == panelBounds
+                        && (live.RenderTransform?.Value ?? Matrix.Identity) == Matrix.Identity
+                        && (snapshot.RenderTransform?.Value ?? Matrix.Identity) == Matrix.Identity,
+                        "Crossfade layers must not translate or scale the viewport.");
+                }
+
+                SkiaSharp.SKColor ReadCenter()
+                {
+                    using var frame = HeadlessFrames.Capture(window);
+                    return frame.GetPixel((int)Math.Round(position.X * window.RenderScaling), (int)Math.Round(position.Y * window.RenderScaling));
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
         }
 
         /// <summary>Creates a page whose original controls can be distinguished from its rendered outgoing snapshot.</summary>

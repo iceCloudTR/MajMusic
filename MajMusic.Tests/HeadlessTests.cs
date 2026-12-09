@@ -195,8 +195,13 @@ namespace MajMusic.Tests
                     Dispatcher.UIThread.RunJobs();
                     TestAssert.Equal(2, viewModel.EndpointProfiles.Count, "The source editor must show multiple independent configurations at the same address.");
                     TestAssert.True(!viewModel.LoginCommand.CanExecute(null), "Source rendering cannot enable a login without online permission or credentials.");
-                    var primaryCard = view.GetVisualDescendants().OfType<EndpointCardView>()
-                        .Single(card => ((EndpointCardViewModel)card.DataContext!).Id == "guest-a");
+                    EndpointCardView? primaryCard;
+                    while ((primaryCard = view.GetVisualDescendants().OfType<EndpointCardView>()
+                        .SingleOrDefault(card => ((EndpointCardViewModel)card.DataContext!).Id == "guest-a")) is null)
+                    {
+                        window.UpdateLayout();
+                        await Task.Delay(10, timeout.Token);
+                    }
                     var accountCard = (EndpointCardViewModel)primaryCard.DataContext!;
                     TestAssert.True(primaryCard.FindControl<ArcSelect>("SavedAccountPicker") is null,
                         "An endpoint card must expose one account editor without a multi-account picker.");
@@ -486,31 +491,36 @@ namespace MajMusic.Tests
             Dispatcher.UIThread.RunJobs();
             SaveFrame(window, Path.Combine(output, "ui-home-small-selected.png"));
             AssertChromeGeometry(view);
-            var inspector = view.FindControl<Border>("LibraryDetails")!;
+            var inspector = view.FindControl<ScrollViewer>("DesktopSongCardScroll")!;
             foreach (var control in inspector.GetVisualDescendants().OfType<Control>()
-                .Where(item => item.IsEffectivelyVisible && item is Button or ArcSelect))
+                .Where(item => item.IsEffectivelyVisible && item is Button or ArcSelect).ToArray())
             {
+                control.BringIntoView();
+                window.UpdateLayout();
                 var position = control.TranslatePoint(default, inspector)!.Value;
-                TestAssert.True(position.X >= 0 && position.Y >= 0
-                    && position.X + control.Bounds.Width <= inspector.Bounds.Width + 1
-                    && position.Y + control.Bounds.Height <= inspector.Bounds.Height + 1,
-                    "Selected-song actions must fit the permanent inspector at the minimum window size.");
+                TestAssert.True(position.X >= -1 && position.Y >= -1
+                    && position.X + control.Bounds.Width <= inspector.Viewport.Width + 1
+                    && position.Y + control.Bounds.Height <= inspector.Viewport.Height + 1,
+                    "Each selected-song action must fit when revealed in the inspector at the minimum window size.");
             }
+            inspector.Offset = default;
+            window.UpdateLayout();
 
             foreach (var page in new[] { (Tab: "AccountsTab", Index: 3), (Tab: "SettingsTab", Index: 4), (Tab: "DirectoriesTab", Index: 2) })
             {
-                view.IsNavigationExpanded = true;
-                window.UpdateLayout();
-                var navigation = view.FindControl<TKCode.Arc.SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(page.Index)!;
-                var navigationPoint = navigation.TranslatePoint(new Point(navigation.Bounds.Width / 2, navigation.Bounds.Height / 2), window)!.Value;
-                window.MouseDown(navigationPoint, MouseButton.Left);
-                window.MouseUp(navigationPoint, MouseButton.Left);
+                ArcTestVisuals.SelectDesktopMenuDestination(window, view, page.Index);
                 Dispatcher.UIThread.RunJobs();
-                TestAssert.Equal(page.Index, view.SelectedSectionIndex, "The actual Arc navigation action must open its original page.");
+                TestAssert.Equal(page.Index, view.SelectedSectionIndex, "The actual navigation action must open its intended page.");
                 TestAssert.True(ReferenceEquals(view.FindControl<TabControl>("MainTabs")!.SelectedItem, view.FindControl<TabItem>(page.Tab)),
                     "Desktop navigation must preserve the original selected page host.");
                 SaveFrame(window, Path.Combine(output, "ui-small-" + page.Tab + ".png"));
                 AssertVisibleActions(view);
+                if (page.Index == 2)
+                {
+                    var path = view.FindControl<TextBox>("MediaStoragePathBox")!;
+                    TestAssert.True(path.IsEffectivelyVisible && path.IsEnabled && path.Text == viewModel.MediaStoragePath,
+                        "The media library menu must expose the existing editable custom media path.");
+                }
             }
 
             view.FindControl<TabControl>("MainTabs")!.SelectedItem = view.FindControl<TabItem>("LibraryTab");
@@ -658,9 +668,11 @@ namespace MajMusic.Tests
             var player = view.FindControl<Border>("PlaybackBar")!;
             var contentBottom = player.TranslatePoint(default, view)!.Value.Y;
             var settings = view.FindControl<ScrollViewer>("DesktopSettingsScroll")!;
+            var inspector = view.FindControl<ScrollViewer>("DesktopSongCardScroll")!;
             foreach (var control in view.GetVisualDescendants().OfType<Control>()
                 .Where(item => item.IsEffectivelyVisible && item is Button or ArcSelect or ArcSwitch or CheckBox or TextBox)
-                .Where(item => !item.GetVisualAncestors().Any(ancestor => ancestor is SongCard or EndpointCardView || ancestor == settings)))
+                .Where(item => !item.GetVisualAncestors().Any(ancestor => ancestor is SongCard or EndpointCardView
+                    || ancestor == settings || ancestor == inspector)))
             {
                 var position = control.TranslatePoint(default, view)!.Value;
                 var maximum = control.GetVisualAncestors().Contains(player) ? view.Bounds.Height : contentBottom;
@@ -924,6 +936,33 @@ namespace MajMusic.Tests
     /// <summary>Locates the interactive Arc visual elements used by real input regressions.</summary>
     internal static class ArcTestVisuals
     {
+        /// <summary>Selects a destination through the desktop player menu using actual pointer events.</summary>
+        /// <param name="window">The application's headless window.</param>
+        /// <param name="view">The view hosting the navigation menu button.</param>
+        /// <param name="index">The destination's position in the popup.</param>
+        public static void SelectDesktopMenuDestination(Window window, MainView view, int index)
+        {
+            var button = view.FindControl<SectionMenuButton>("DesktopMenuButton")!;
+            Tap(button);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            var menu = button.Menu;
+            TestAssert.True(menu.IsOpen, "Clicking the desktop player menu button must open its popup.");
+            Tap(menu.Items.OfType<TKCode.Arc.MenuEntry>().ElementAt(index));
+        }
+
+        /// <summary>Clicks a control inside its own window or native popup.</summary>
+        /// <param name="control">The laid-out pointer target.</param>
+        public static void Tap(Control control)
+        {
+            var top = TopLevel.GetTopLevel(control)!;
+            var position = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), top)!.Value;
+            top.MouseDown(position, MouseButton.Left);
+            top.MouseUp(position, MouseButton.Left);
+        }
+
         /// <summary>Checks both painted track layers and the resting thumb of a realized online switch.</summary>
         /// <param name="toggle">The desktop or mobile account switch to inspect after layout.</param>
         /// <exception cref="InvalidOperationException">The template parts are missing or their visual geometry is incorrect.</exception>

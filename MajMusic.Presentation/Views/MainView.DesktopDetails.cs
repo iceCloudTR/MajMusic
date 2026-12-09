@@ -136,7 +136,7 @@ namespace MajMusic.Presentation.Views
             {
                 if (_desktopDetailsOwner?.IsChartFullscreen == true)
                 {
-                    TryCloseNavigation();
+                    DesktopMenuButton.CloseMenu();
                 }
                 ApplyResponsiveSafeArea();
                 if (_desktopDetailsOwner?.IsChartFullscreen == false)

@@ -159,7 +159,7 @@ namespace MajMusic.Presentation.Views
         }
 
         /// <summary>Advances the selected cold page on render boundaries without waiting for idle preparation.</summary>
-        /// <param name="section">The original control already moving inside its reserved pane.</param>
+        /// <param name="section">The resident page waiting to fade in after preparation.</param>
         private void PrepareRequestedSection(Control section)
         {
             _sectionWarmup.Stop();

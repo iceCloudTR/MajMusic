@@ -39,8 +39,6 @@ namespace MajMusic.Presentation.Views
         public ITransportReadout? DisplayedTransport => _displayedTransport;
         /// <summary>Names the lazily instantiated section templates in navigation order.</summary>
         private static readonly string[] SectionTemplates = ["MobileHomeTemplate", "MobilePlaylistsTemplate", "MobileDirectoriesTemplate", "MobileAccountsTemplate", "MobileSettingsTemplate"];
-        /// <summary>Names the section currently presented in the navigation bar.</summary>
-        private static readonly string[] SectionTitles = ["MajMusic", "歌单管理", "本地目录", "账号", "设置"];
         /// <summary>Keeps visited page controls and their local state for this workspace.</summary>
         private readonly Control?[] _sections = new Control?[SectionTemplates.Length];
         /// <summary>Tracks the cached browser even while another section or an expanded drawer covers it.</summary>
@@ -275,6 +273,7 @@ namespace MajMusic.Presentation.Views
             base.OnPropertyChanged(change);
             if (change.Property == SelectedSectionIndexProperty && _attached)
             {
+                MobileMenuButton.CloseMenu();
                 _homeModeRequest++;
                 _preparingRequestedSection = false;
                 DelaySectionWarmup();
@@ -335,6 +334,7 @@ namespace MajMusic.Presentation.Views
         private void DeactivateShell(bool transfer)
         {
             _attached = false;
+            MobileMenuButton.CloseMenu();
             ResetDrawerAudio();
             GlassLighting.Find(this)?.SetSheetOpen(false);
             DisconnectBackInput();
@@ -429,7 +429,6 @@ namespace MajMusic.Presentation.Views
         {
             _sectionPresentationRequest++;
             var index = SelectedSectionIndex;
-            MobileNavbar.Title = SectionTitles[index];
             if (DataContext is not MainViewModel owner)
             {
                 return;
@@ -440,9 +439,9 @@ namespace MajMusic.Presentation.Views
             try
             {
                 var section = GetOrBuildSection(owner, index);
-                var preparing = !showingFirstPage && index != 0 && MobileSectionHost.CanSlide
+                var preparing = !showingFirstPage && index != 0 && MobileSectionHost.CanCrossfade
                     && !MobileSectionHost.IsPrepared(section);
-                MobileSectionHost.Present(section, index, preparing);
+                MobileSectionHost.Present(section, preparing);
                 if (preparing)
                 {
                     PrepareRequestedSection(section);
@@ -475,7 +474,7 @@ namespace MajMusic.Presentation.Views
 
         /// <summary>Builds a section once for both idle preparation and direct navigation.</summary>
         /// <param name="owner">The workspace owned by the active shell.</param>
-        /// <param name="index">The destination index in the bottom navigation.</param>
+        /// <param name="index">The destination index in the section deck.</param>
         private Control GetOrBuildSection(MainViewModel owner, int index)
         {
             if (_sections[index] is not { } section)
@@ -561,14 +560,12 @@ namespace MajMusic.Presentation.Views
         {
             if (compact == _shortPlayer) return;
             _shortPlayer = compact;
-            MobileNavigationBar.Height = compact ? 44 : 52;
             MobileSongHeader.Margin = new Thickness(8, 0, 8, compact ? 2 : 8);
             MobilePlayerRows.RowDefinitions = new RowDefinitions(compact ? "Auto,Auto,Auto,0,0" : "Auto,Auto,44,Auto,Auto");
             MobilePlayerRows.ColumnDefinitions = new ColumnDefinitions(compact ? "1.3*,*" : "*");
             Grid.SetRow(MobileSeekRow, compact ? 0 : 2);
             Grid.SetColumn(MobileSeekRow, compact ? 1 : 0);
-            Grid.SetRow(MobileTimingReveal, compact ? 1 : 3);
-            Grid.SetRow(MobileAudioReveal, compact ? 2 : 1);
+            Grid.SetRow(MobileTimingReveal, compact ? 2 : 4);
             MobileDetailCaption.MaxWidth = compact ? 100 : 150;
             MobilePlayerStatus.IsVisible = !compact;
         }

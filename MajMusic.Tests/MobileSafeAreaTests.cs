@@ -104,23 +104,37 @@ namespace MajMusic.Tests
                 "Portrait must transfer insets to the mobile page without retaining desktop outer padding.");
             var mobile = shell.GetVisualDescendants().OfType<MobileMusicView>().Single();
             var page = mobile.FindControl<ArcPage>("MobilePage")!;
-            var navbar = mobile.FindControl<TKCode.Arc.Mobile.Navbar>("MobileNavbar")!;
-            var menu = mobile.FindControl<Control>("MobileMenuButton")!;
+            var menuButton = mobile.FindControl<SectionMenuButton>("MobileMenuButton")!;
+            var menu = menuButton.Menu;
             TestAssert.True(!page.UsePlatformSafeArea, "The portrait page must use the same native inset owner.");
-            TestAssert.True(!navbar.IsEffectivelyVisible, "The portrait header must stay collapsed after switching layouts.");
-            var menuOrigin = menu.TranslatePoint(default, window)!.Value;
-            TestAssert.True(menu.IsEffectivelyVisible && menuOrigin.X >= insets.Padding.Left - 1
-                && menuOrigin.Y >= insets.Padding.Top - 1
-                && menuOrigin.Y + menu.Bounds.Height <= window.ClientSize.Height - insets.Padding.Bottom + 1,
-                "The collapsed portrait menu control must remain inside the current safe area.");
-            shell.IsNavigationExpanded = true;
+            TestAssert.True(!mobile.GetVisualDescendants().Any(visual => visual.Name is "MobileNavbar" or "MobileNavigationBar"),
+                "Portrait must keep native insets without mounting additional navigation bars.");
+            AssertPadding(page, mobile.FindControl<Control>("MobileSectionHost")!, window, insets.Padding, new Thickness(12, 8, 12, 0));
+            AssertMenuAnchor();
+            var origin = menuButton.TranslatePoint(default, window)!.Value;
+            var center = origin + new Vector(menuButton.Bounds.Width / 2, menuButton.Bounds.Height / 2);
+            window.MouseDown(center, MouseButton.Left);
+            window.MouseUp(center, MouseButton.Left);
             Layout(window);
-            AssertPadding(page, navbar, window, insets.Padding);
+            TestAssert.True(menu.IsOpen && menuButton.TranslatePoint(default, window)!.Value == origin,
+                "The floating menu must leave the safe-area anchor in place.");
             insets.SetPhysicalInsets(new Thickness(0, 52, 0, 28));
             Layout(window);
-            AssertPadding(page, navbar, window, insets.Padding);
-            shell.IsNavigationExpanded = false;
+            AssertPadding(page, mobile.FindControl<Control>("MobileSectionHost")!, window, insets.Padding, new Thickness(12, 8, 12, 0));
+            AssertMenuAnchor();
+            menu.Close(returnFocus: false);
             Layout(window);
+
+            void AssertMenuAnchor()
+            {
+                var top = menuButton.TranslatePoint(default, window)!.Value;
+                TestAssert.True(menuButton.IsEffectivelyVisible && top.X >= insets.Padding.Left - 1
+                    && top.Y >= insets.Padding.Top - 1
+                    && top.Y <= insets.Padding.Top + 16
+                    && top.X + menuButton.Bounds.Width <= window.ClientSize.Width - insets.Padding.Right + 1
+                    && top.Y + menuButton.Bounds.Height <= window.ClientSize.Height - insets.Padding.Bottom + 1,
+                    "The portrait hamburger must remain at the top of the current safe area.");
+            }
 
             window.Width = 640;
             window.Height = 360;
@@ -144,6 +158,12 @@ namespace MajMusic.Tests
                 TestAssert.True(Math.Abs(origin.X - desktopOrigin.X - insets.Padding.Left) < 1
                     && Math.Abs(origin.Y - desktopOrigin.Y - insets.Padding.Top) < 1,
                     "Desktop content must start after the native cutout and status bar, with one inset applied.");
+                var menu = shell.FindControl<SectionMenuButton>("DesktopMenuButton")!;
+                var anchor = menu.TranslatePoint(default, window)!.Value;
+                TestAssert.True(menu.IsEffectivelyVisible && anchor.Y >= insets.Padding.Top - 1
+                    && anchor.Y <= origin.Y + 12 && anchor.X >= insets.Padding.Left - 1
+                    && anchor.X + menu.Bounds.Width <= window.ClientSize.Width - insets.Padding.Right + 1,
+                    "The landscape hamburger must remain on the top toolbar inside the native safe area.");
             }
         }
 
@@ -189,18 +209,19 @@ namespace MajMusic.Tests
             }
         }
 
-        /// <summary>Checks the actual Arc border padding and root-relative header position.</summary>
+        /// <summary>Checks the Arc page padding and root-relative content position.</summary>
         /// <param name="page">The active Arc mobile page.</param>
-        /// <param name="navbar">The actual header laid out after safe-area padding.</param>
+        /// <param name="content">The control laid out after safe-area padding.</param>
         /// <param name="window">The native test root.</param>
         /// <param name="expected">The expected logical padding reported by the platform.</param>
-        private static void AssertPadding(ArcPage page, Control navbar, Window window, Thickness expected)
+        /// <param name="margin">The independent content margin inside the safe area.</param>
+        private static void AssertPadding(ArcPage page, Control content, Window window, Thickness expected, Thickness margin = default)
         {
             var border = page.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Safe");
-            var origin = navbar.TranslatePoint(default, window)!.Value;
+            var origin = content.TranslatePoint(default, window)!.Value;
             TestAssert.True(page.SafeArea == expected && border.Padding == expected
-                && Math.Abs(origin.X - expected.Left) < 1 && Math.Abs(origin.Y - expected.Top) < 1,
-                "The actual page, template border and header must share one current normalized platform safe area.");
+                && Math.Abs(origin.X - expected.Left - margin.Left) < 1 && Math.Abs(origin.Y - expected.Top - margin.Top) < 1,
+                "The page, template border and visible content must share one normalized platform safe area.");
         }
 
         /// <summary>Processes actual template layout after native size, scale or inset changes.</summary>

@@ -57,10 +57,6 @@ namespace MajMusic.Presentation.Views
             {
                 MobileMusicView.DismissForegroundPopup(popup);
             }
-            else if (TryCloseNavigation())
-            {
-                // Keep the current page when dismissing its navigation.
-            }
             else if (owner.IsSongDetailsExpanded)
             {
                 owner.CloseExpandedSongDetailsCommand.Execute(null);

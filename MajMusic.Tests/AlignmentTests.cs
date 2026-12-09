@@ -113,6 +113,7 @@ namespace MajMusic.Tests
                             AssertTransport(view);
                         }
                     }
+                    AssertDesktopMenuDestinations(view, window, viewModel);
                 }
                 finally
                 {
@@ -135,6 +136,45 @@ namespace MajMusic.Tests
             }, timeout.Token);
         }
 
+        /// <summary>Checks the same hamburger moves into the reserved slot on each nonhome desktop surface.</summary>
+        /// <param name="view">The production desktop shell.</param>
+        /// <param name="window">The rendered viewport.</param>
+        /// <param name="model">The workspace that supplies the inspected song.</param>
+        private static void AssertDesktopMenuDestinations(MainView view, Window window, MainViewModel model)
+        {
+            var layout = view.FindControl<Grid>("DesktopLayout")!;
+            var menu = view.FindControl<SectionMenuButton>("DesktopMenuButton")!;
+            foreach (var section in new[] { 1, 2, 3, 4 })
+            {
+                view.NavigateToSection(section);
+                AssertTopRight();
+            }
+            var settings = view.FindControl<ScrollViewer>("DesktopSettingsScroll")!;
+            TestAssert.True(settings.TranslatePoint(default, layout)!.Value.Y >= menu.Bounds.Bottom + 6,
+                "The menu must have its own space above the settings scroller.");
+
+            view.NavigateToSection(0);
+            model.SelectedTrack = model.TransportTrack;
+            model.IsSongDetailsExpanded = true;
+            AssertTopRight();
+            var tools = view.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!
+                .FindControl<DetailPaneTransition>("DesktopToolsTransition")!;
+            var toolsRight = tools.TranslatePoint(default, layout)!.Value.X + tools.Bounds.Width;
+            TestAssert.True(toolsRight <= menu.Bounds.Left - 9,
+                "The same top-right menu must keep space to the song details toolbar.");
+            model.IsSongDetailsExpanded = false;
+
+            void AssertTopRight()
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                TestAssert.True(menu.IsEffectivelyVisible && menu.Bounds.Width == 44 && menu.Bounds.Height == 44,
+                    "The same complete 44-DIP menu button must remain available outside Home.");
+                Close(layout.Bounds.Width, menu.Bounds.Right, "Outside Home the menu must align to the desktop page's right edge.");
+                Close(0, menu.Bounds.Top, "Outside Home the menu must align to the desktop page's top edge.");
+            }
+        }
+
         /// <summary>Checks the closed search icon and expanded painted input share the menu's edges without changing its bounds.</summary>
         /// <param name="view">The production desktop view.</param>
         /// <param name="window">The actual scaled rendering window.</param>
@@ -147,6 +187,13 @@ namespace MajMusic.Tests
             var menuFrame = selector.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Frame");
             var menu = new Rect(menuFrame.TranslatePoint(default, view)!.Value, menuFrame.Bounds.Size);
             var panel = view.FindControl<SearchRevealPanel>("DesktopSearchReveal")!;
+            var navigation = view.FindControl<SectionMenuButton>("DesktopMenuButton")!;
+            var hamburger = new Rect(navigation.TranslatePoint(default, view)!.Value, navigation.Bounds.Size);
+            var searchLane = panel.TranslatePoint(default, view)!.Value;
+            Close(menu.Right + 10, hamburger.Left, "The hamburger must immediately follow the library segment.");
+            Close(hamburger.Right + 10, searchLane.X, "Search must begin after the hamburger's reserved lane.");
+            Close(menu.Top, hamburger.Top, "The hamburger and segments must share their top edge.");
+            Close(menu.Bottom, hamburger.Bottom, "The hamburger and segments must share their bottom edge.");
             var icon = view.FindControl<Button>("BeginSearchButton")!;
             var iconFrame = icon.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Frame");
             var collapsed = new Rect(iconFrame.TranslatePoint(default, view)!.Value, iconFrame.Bounds.Size);
@@ -169,7 +216,8 @@ namespace MajMusic.Tests
             Close(menu.Bottom, paint.Bottom, "The actual Arc input border must end at the menu's painted bottom edge.");
             Close(panel.Bounds.Width, expanded.Width, "Search must fill its available right-hand lane when fully expanded.");
             var after = new Rect(menuFrame.TranslatePoint(default, view)!.Value, menuFrame.Bounds.Size);
-            TestAssert.True(after == menu, "Opening search must leave the neighboring menu's complete rectangle unchanged.");
+            TestAssert.True(after == menu && new Rect(navigation.TranslatePoint(default, view)!.Value, navigation.Bounds.Size) == hamburger,
+                "Opening search must leave the mode selector and hamburger in place.");
             model.CancelSearchCommand.Execute(null);
             await model.HomeUpdate.WaitAsync(token);
             window.UpdateLayout();

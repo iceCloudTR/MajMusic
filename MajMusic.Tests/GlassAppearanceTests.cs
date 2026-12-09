@@ -16,7 +16,6 @@ using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 using MajMusic.Presentation.Views;
 using SkiaSharp;
-using GlidingIndicator = TKCode.Arc.Primitives.GlidingIndicator;
 using SegmentedOption = TKCode.Arc.SegmentedOption;
 using Button = Avalonia.Controls.Button;
 
@@ -165,19 +164,19 @@ namespace MajMusic.Tests
 
                 async Task CheckNavigationMaterialsAsync(string scene)
                 {
-                    var revealName = phone ? "MobileFooterReveal" : "DesktopNavigationReveal";
-                    var reveal = main.GetVisualDescendants().OfType<NavigationReveal>().Single(node => node.Name == revealName);
-                    main.IsNavigationExpanded = true;
+                    var trigger = Visible<SectionMenuButton>(main, phone ? "MobileMenuButton" : "DesktopMenuButton");
+                    var menu = trigger.Menu;
+                    Click(window, trigger);
                     try
                     {
-                        await UntilAsync(window, () => reveal.RevealProgress == 1 && reveal.Bounds.Height > 0, token);
-                        review.CheckMaterials(scene, Visible<Control>(main, phone ? "MobileNavigationBar" : "DesktopTopNavigation"));
+                        await UntilAsync(window, () => menu.IsOpen && menu.IsAttachedToVisualTree() && menu.Bounds.Height > 0, token);
+                        review.CheckMaterials(scene, menu);
                     }
                     finally
                     {
-                        main.IsNavigationExpanded = false;
+                        menu.Close(returnFocus: false);
                     }
-                    await UntilAsync(window, () => reveal.RevealProgress == 0, token);
+                    Pump(window);
                 }
             }
             finally
@@ -518,8 +517,8 @@ namespace MajMusic.Tests
                 }
             }
 
-            /// <summary>Checks the actual filled border, selected navigation lens and active blur effects.</summary>
-            public void CheckMaterials(string scene, Control navigation)
+            /// <summary>Checks the actual filled border, navigation popup and active blur effects.</summary>
+            public void CheckMaterials(string scene, TKCode.Arc.MenuSurface navigation)
             {
                 bool Uses(IBrush? brush, string key) => bar.TryFindResource(key, bar.ActualThemeVariant, out var token)
                     && token is IBrush && brush is not null && Equals(brush, token);
@@ -551,10 +550,10 @@ namespace MajMusic.Tests
                 {
                     findings.Add(scene + ": reading and settings panels must keep their matte faces and edges.");
                 }
-                var lenses = navigation.GetVisualDescendants().OfType<GlidingIndicator>().Where(lens => lens.IsEffectivelyVisible);
-                if (!lenses.Any(lens => Uses(lens.Fill, "MusicSelectionFace") && lens.StrokeThickness == 1 && (style == SurfaceStyle.LiquidGlass) == (lens.Stroke is IGradientBrush)))
+                if (!UsesGraphiteColor(navigation.Background, "#4B5363") || !UsesGraphiteColor(navigation.BorderBrush, "#6E7987")
+                    || !UsesGraphiteColor(navigation.Foreground, "#F7F3E8") || navigation.BorderThickness.Left != 1)
                 {
-                    findings.Add(scene + ": the selected navigation item must use the current optical face and rim.");
+                    findings.Add(scene + ": the navigation popup needs its opaque graphite face, edge and light text in every appearance.");
                 }
                 var blur = window.GetVisualDescendants().Where(visual => visual.IsEffectivelyVisible)
                     .FirstOrDefault(visual => visual is ExperimentalAcrylicBorder || visual.Effect is IBlurEffect { Radius: > 0 });
@@ -563,6 +562,9 @@ namespace MajMusic.Tests
                 {
                     findings.Add($"{scene}: an active backdrop or blur pass was requested at {blur?.GetType().Name ?? "the window"}.");
                 }
+
+                static bool UsesGraphiteColor(IBrush? brush, string color) =>
+                    brush is ISolidColorBrush { Opacity: 1 } solid && solid.Color == Color.Parse(color);
 
                 bool MatchesPlayerMaterial(PlaybackGlass glass) => style switch
                 {

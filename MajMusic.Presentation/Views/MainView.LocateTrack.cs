@@ -92,13 +92,12 @@ namespace MajMusic.Presentation.Views
             _locateRequest = request;
             var token = request.Token;
             var browseVersion = owner.BrowseNavigationVersion;
-            var sectionRequest = _desktopNavigationRequest;
             var modeRequest = _homeNavigationRequest;
             var navigating = false;
 
             bool IsCurrent() => !token.IsCancellationRequested && ReferenceEquals(owner, _locateOwner) && !IsMobileLayout
                 && owner.StillLocating(track) && browseVersion == owner.BrowseNavigationVersion
-                && sectionRequest == _desktopNavigationRequest && modeRequest == _homeNavigationRequest && CanNavigateDesktopShell(window, owner);
+                && modeRequest == _homeNavigationRequest && CanNavigateDesktopShell(window, owner);
 
             void OnSectionChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
             {
@@ -146,13 +145,11 @@ namespace MajMusic.Presentation.Views
                 }
 
                 navigating = true;
-                _desktopNavigationRequest++;
+                DesktopMenuButton.CloseMenu();
                 _homeNavigationRequest++;
                 NavigateToSection(0);
-                UpdateDesktopNavigation();
                 destination?.Execute(null);
                 browseVersion = owner.BrowseNavigationVersion;
-                sectionRequest = _desktopNavigationRequest;
                 modeRequest = _homeNavigationRequest;
                 navigating = false;
 

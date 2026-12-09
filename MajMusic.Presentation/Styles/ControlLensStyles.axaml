@@ -44,9 +44,7 @@
     <Style Selector="theme|PlaybackGlass.graphiteTransport :is(Button).lensPrimary:disabled Path.transportActionGlyph">
         <Setter Property="Fill" Value="{DynamicResource MusicPlayerSecondaryBrush}" />
     </Style>
-    <Style Selector="theme|PlaybackGlass.graphiteTransport arc|Button.navigationMenu.open,
-                     theme|PlaybackGlass.graphiteTransport arc|Button.navigationMenu:pointerover,
-                     theme|PlaybackGlass.graphiteTransport Button.locateTrack:enabled:pointerover,
+    <Style Selector="theme|PlaybackGlass.graphiteTransport Button.locateTrack:enabled:pointerover,
                      theme|PlaybackGlass.graphiteTransport Button.locateTrack:focus-visible,
                      theme|PlaybackGlass.graphiteTransport Button.locateTrack:enabled:pressed">
         <Setter Property="Background" Value="{DynamicResource MusicTransportHoverBrush}" />

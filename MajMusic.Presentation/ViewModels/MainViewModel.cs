@@ -289,7 +289,7 @@ namespace MajMusic.Presentation.ViewModels
                 }
             }
         }
-        /// <summary>Shows a successful synchronization briefly in the application header.</summary>
+        /// <summary>Shows a successful synchronization briefly beside the player.</summary>
         /// <param name="message">The confirmation to display.</param>
         private void ShowSyncConfirmation(string message)
         {

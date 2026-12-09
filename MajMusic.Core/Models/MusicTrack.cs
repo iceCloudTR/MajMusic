@@ -9,13 +9,25 @@ namespace MajMusic.Core.Models
         public required string Id { get; init; }
 
         /// <summary>Gets the music title.</summary>
-        public required string Title { get; init; }
+        public required string Title
+        {
+            get;
+            init => field = TrimMetadata(value);
+        }
 
         /// <summary>Gets the credited artist.</summary>
-        public string Artist { get; init; } = string.Empty;
+        public string Artist
+        {
+            get;
+            init => field = TrimMetadata(value);
+        } = string.Empty;
 
         /// <summary>Gets the credited chart designer, when supplied by the source.</summary>
-        public string Designer { get; init; } = string.Empty;
+        public string Designer
+        {
+            get;
+            init => field = TrimMetadata(value);
+        } = string.Empty;
 
         /// <summary>Gets the publishing account independently of the artist and chart designer.</summary>
         public string Uploader { get; init; } = string.Empty;
@@ -75,5 +87,9 @@ namespace MajMusic.Core.Models
         /// <summary>Gets the optional preview background video reference.</summary>
         public MediaResource? Video { get; init; }
 
+        /// <summary>Removes surrounding whitespace from imported song names and credits.</summary>
+        /// <param name="text">The metadata value supplied by a source or a cached entry.</param>
+        /// <returns>The trimmed metadata, including any deliberate internal line breaks.</returns>
+        private static string TrimMetadata(string? text) => text?.Trim() ?? string.Empty;
     }
 }

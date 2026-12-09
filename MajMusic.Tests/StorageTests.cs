@@ -7,6 +7,7 @@ using MajMusic.Infrastructure.Storage;
 using Microsoft.Data.Sqlite;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace MajMusic.Tests
 {
@@ -22,6 +23,7 @@ namespace MajMusic.Tests
             try
             {
                 await VerifyRepositoryAsync(temporaryRoot);
+                await VerifyLegacyTrackMetadataAsync(temporaryRoot);
                 await VerifySearchResponsivenessAsync(temporaryRoot);
                 await VerifySettingsAsync(temporaryRoot);
                 await VerifyImportAsync(temporaryRoot);
@@ -182,6 +184,52 @@ namespace MajMusic.Tests
             await TestAssert.ThrowsAsync<OperationCanceledException>(() => reopened.UpsertTracksAsync(
                 [CreateTrack("canceled", "Canceled", "local")], cancellation.Token));
             TestAssert.Equal(2, (await reopened.SearchAsync(null)).Count, "A canceled write publishes no new entry");
+        }
+
+        /// <summary>Reads legacy track JSON with line breaks around its display metadata.</summary>
+        /// <param name="root">The isolated storage fixture directory.</param>
+        /// <returns>A task representing the legacy metadata assertions.</returns>
+        private static async Task VerifyLegacyTrackMetadataAsync(string root)
+        {
+            var path = Path.Combine(root, "legacy-track.db");
+            var repository = new SqliteLibraryRepository(path);
+            await repository.InitializeAsync();
+
+            const string title = "歌曲标题\r\n第二行";
+            const string description = "\r\n  Original description\r\nSecond paragraph  \n";
+            // Serialize the old fields directly so the new model cannot clean the fixture on write.
+            var legacy = new
+            {
+                Id = "legacy:track",
+                Title = "\r\n" + title + " \r\n",
+                Artist = "\rArtist\n",
+                Designer = "\n谱师\r\n",
+                Description = description,
+                Audio = new { LocalPath = "not-opened.mp3" }
+            };
+            await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    INSERT INTO tracks (id, title, artist, description, tags, document)
+                    VALUES ($id, $title, $artist, $description, '', $document);
+                    """;
+                command.Parameters.AddWithValue("$id", legacy.Id);
+                command.Parameters.AddWithValue("$title", legacy.Title);
+                command.Parameters.AddWithValue("$artist", legacy.Artist);
+                command.Parameters.AddWithValue("$description", legacy.Description);
+                command.Parameters.AddWithValue("$document", JsonSerializer.Serialize(legacy));
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var reopened = new SqliteLibraryRepository(path);
+            var track = (await reopened.SearchAsync(null)).Single();
+            TestAssert.Equal(title, track.Title, "Reading a cached song trims its title while retaining the internal line break");
+            TestAssert.Equal("Artist", track.Artist, "Reading a cached song trims its credited artist");
+            TestAssert.Equal("谱师", track.Designer, "Reading a cached song trims its chart designer");
+            TestAssert.Equal(description, track.Description, "Reading a cached song preserves its description exactly");
+            TestAssert.Equal(track, await reopened.FindTrackAsync(legacy.Id), "The lookup and browse paths read the same normalized metadata");
         }
 
         /// <summary>Allows UI callbacks to advance while a real SQLite read waits for a deliberately held database lock.</summary>

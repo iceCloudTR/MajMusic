@@ -479,7 +479,8 @@ namespace MajMusic.Presentation.Views
         {
             var height = Math.Min(34, RowPitch);
             var radius = Math.Clamp(FocusCornerRadius, 0, height / 2);
-            context.DrawRectangle(_dark ? DarkFocus : LightFocus, null, new Rect(2, y - height / 2, width - 4, height), radius, radius);
+            var inset = IsSingleLine ? 0 : 2;
+            context.DrawRectangle(_dark ? DarkFocus : LightFocus, null, new Rect(inset, y - height / 2, width - inset * 2, height), radius, radius);
             context.DrawRectangle(_dark ? DarkAccent : LightAccent, null, new Rect(4, y - 7, 2, 14), 1, 1);
         }
 

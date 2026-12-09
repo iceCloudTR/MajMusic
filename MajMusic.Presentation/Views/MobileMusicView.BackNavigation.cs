@@ -14,30 +14,8 @@ namespace MajMusic.Presentation.Views
 {
     public partial class MobileMusicView
     {
-        /// <summary>Identifies whether the portrait header and navigation strip are expanded.</summary>
-        public static readonly StyledProperty<bool> IsNavigationExpandedProperty =
-            AvaloniaProperty.Register<MobileMusicView, bool>(nameof(IsNavigationExpanded));
-
-        /// <summary>Gets or sets whether the portrait navigation is exposed.</summary>
-        public bool IsNavigationExpanded
-        {
-            get => GetValue(IsNavigationExpandedProperty);
-            set => SetValue(IsNavigationExpandedProperty, value);
-        }
-
         private TopLevel? _backHost;
         private bool _ownsEscapePress;
-
-        private void OnToggleNavigationClicked(object? sender, RoutedEventArgs e) =>
-            SetCurrentValue(IsNavigationExpandedProperty, !IsNavigationExpanded);
-
-        internal void RestoreMenuFocus()
-        {
-            if (MobileNavigationBar.IsKeyboardFocusWithin)
-            {
-                MobileMenuButton.Focus();
-            }
-        }
 
         private void ConnectBackInput()
         {
@@ -129,13 +107,6 @@ namespace MajMusic.Presentation.Views
                 DismissForegroundPopup(popup);
                 return true;
             }
-            if (IsNavigationExpanded)
-            {
-                RestoreMenuFocus();
-                SetCurrentValue(IsNavigationExpandedProperty, false);
-                return true;
-            }
-
             if (_miniPlayerDragging)
             {
                 ReleaseMiniPlayerGesture();

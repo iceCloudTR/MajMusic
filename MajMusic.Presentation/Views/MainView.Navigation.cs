@@ -1,134 +1,18 @@
 #nullable enable
 
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 using Avalonia.Threading;
 using MajMusic.Presentation.ViewModels;
 using TKCode.Arc;
-using TKCode.Arc.Primitives;
 
 namespace MajMusic.Presentation.Views
 {
     /// <summary>Connects the desktop navigation controls to the existing music commands.</summary>
     public partial class MainView
     {
-        /// <summary>Identifies whether the navigation chrome is expanded in the active layout.</summary>
-        public static readonly StyledProperty<bool> IsNavigationExpandedProperty =
-            AvaloniaProperty.Register<MainView, bool>(nameof(IsNavigationExpanded));
-
-        /// <summary>Gets or sets the shared navigation state across portrait and landscape.</summary>
-        public bool IsNavigationExpanded
-        {
-            get => GetValue(IsNavigationExpandedProperty);
-            set => SetValue(IsNavigationExpandedProperty, value);
-        }
-
-        /// <summary>Defers name-scope lookups until the populated desktop navigation has loaded.</summary>
-        private bool _desktopNavigationLoaded;
-        /// <summary>Prevents a programmatic page synchronization from becoming another navigation request.</summary>
-        private bool _restoringDesktopNavigation;
-        /// <summary>Coalesces page clicks after the selector's own input and rendering feedback.</summary>
-        private long _desktopNavigationRequest;
         /// <summary>Coalesces mode clicks before starting snapshot capture and library preparation.</summary>
         private long _homeNavigationRequest;
-
-        private void OnToggleNavigationClicked(object? sender, RoutedEventArgs e) =>
-            SetCurrentValue(IsNavigationExpandedProperty, !IsNavigationExpanded);
-
-        /// <inheritdoc />
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            base.OnKeyDown(e);
-            if (!e.Handled && !IsMobileLayout && e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None
-                && TopLevel.GetTopLevel(this) is { } host && !ModalPresence.GetModals(host).Any(modal => modal.IsOpen)
-                && MobileMusicView.ForegroundPopup(host.OpenedPopups) is null)
-            {
-                e.Handled = TryCloseNavigation();
-            }
-        }
-
-        private bool TryCloseNavigation()
-        {
-            if (!IsNavigationExpanded)
-            {
-                return false;
-            }
-            if (IsMobileLayout)
-            {
-                _mobileContent?.RestoreMenuFocus();
-            }
-            else if (DesktopTopNavigation?.IsKeyboardFocusWithin == true)
-            {
-                DesktopMenuButton.Focus();
-            }
-            SetCurrentValue(IsNavigationExpandedProperty, false);
-            return true;
-        }
-
-        /// <summary>Highlights the page restored by the native page host.</summary>
-        /// <param name="sender">The desktop navigation bar.</param>
-        /// <param name="e">The completed loading notification.</param>
-        private void OnDesktopNavigationLoaded(object? sender, RoutedEventArgs e)
-        {
-            _desktopNavigationLoaded = true;
-            UpdateDesktopNavigation();
-        }
-
-        /// <summary>Keeps navigation highlighting in sync with explicit and programmatic page changes.</summary>
-        /// <param name="sender">The native page host.</param>
-        /// <param name="e">The changed page selection.</param>
-        private void OnDesktopSectionChanged(object? sender, SelectionChangedEventArgs e)
-        {
-            if (_desktopNavigationLoaded && ReferenceEquals(sender, e.Source))
-            {
-                UpdateDesktopNavigation();
-            }
-        }
-
-        /// <summary>Synchronizes the Arc navigation pill with native and programmatic page selection.</summary>
-        private void UpdateDesktopNavigation()
-        {
-            var selectedIndex = this.FindControl<TabControl>("MainTabs")?.SelectedIndex ?? 0;
-            var navigation = this.FindControl<SegmentedControl>("DesktopTopNavigation");
-            if (navigation is null || navigation.SelectedIndex == selectedIndex)
-            {
-                return;
-            }
-
-            _restoringDesktopNavigation = true;
-            try
-            {
-                navigation.SelectedIndex = selectedIndex;
-            }
-            finally
-            {
-                _restoringDesktopNavigation = false;
-            }
-        }
-
-        /// <summary>Changes the native page once when the person chooses another Arc navigation segment.</summary>
-        /// <param name="sender">The desktop navigation selector.</param>
-        /// <param name="e">The selected page segment.</param>
-        private void OnDesktopNavigationSelectionChanged(object? sender, SelectionChangedEventArgs e)
-        {
-            if (_desktopNavigationLoaded && !_restoringDesktopNavigation && ReferenceEquals(sender, e.Source)
-                && sender is SegmentedControl { SelectedIndex: >= 0 and < 5 } navigation
-                && navigation.SelectedIndex != SelectedSectionIndex)
-            {
-                var section = navigation.SelectedIndex;
-                var request = ++_desktopNavigationRequest;
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (request == _desktopNavigationRequest && IsLoaded && !IsMobileLayout
-                        && navigation.SelectedIndex == section && SelectedSectionIndex != section)
-                    {
-                        NavigateToSection(section);
-                    }
-                }, DispatcherPriority.Background);
-            }
-        }
 
         /// <summary>Runs the original browsing command for the newly selected home segment.</summary>
         /// <param name="sender">The home mode selector.</param>

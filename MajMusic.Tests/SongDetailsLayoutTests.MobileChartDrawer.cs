@@ -283,6 +283,16 @@ namespace MajMusic.Tests
                     && ((Decorator)Find(sheet, "PreviewSurface")).Child is NativeChartSurface loaded
                     && ReferenceEquals(loaded.Session, owner.NativeChartPreview) && workspace.PreviewRequests == beforeLoad + 1,
                     "The expanded drawer must replace the placeholder with one preview and keep its transport.");
+                var readerBounds = BoundsIn(line, window);
+                var playerBounds = BoundsIn(glass, window);
+                var seekBounds = BoundsIn(Find(mobile, "MobileSeekRow"), window);
+                var leftInset = readerBounds.Left - playerBounds.Left;
+                var pixel = 1 / window.RenderScaling;
+                TestAssert.True(line.IsEffectivelyVisible && Math.Abs(leftInset - 12) <= pixel && Math.Abs(readerBounds.Left - seekBounds.Left) <= pixel
+                    && Math.Abs(readerBounds.Right - seekBounds.Right) <= pixel
+                    && Math.Abs(playerBounds.Right - readerBounds.Right - leftInset) <= pixel
+                    && Math.Abs(playerBounds.Bottom - readerBounds.Bottom - leftInset) <= pixel,
+                    "The one-line timing frame aligns with the transport text and has equal insets on the left, right and bottom.");
                 var section = Find(mobile, "MobileSectionHost");
                 var browserBounds = new Rect(songBrowser.TranslatePoint(default, section)!.Value, songBrowser.Bounds.Size);
                 var coversBrowser = sheet.OpaqueBodyBounds(section, opaquePlayer: false).Contains(browserBounds);

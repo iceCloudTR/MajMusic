@@ -79,8 +79,8 @@ namespace MajMusic.Tests
             using var model = new SongCardViewModel(new MusicTrack
             {
                 Id = "typography",
-                Title = "Heavy Q\n汉字底部",
-                Artist = "gypQ汉字",
+                Title = "\rHeavy Q\n汉字底部\r\n",
+                Artist = "\r\ngypQ汉字",
                 SourceName = "底部 gypQ",
                 RemoteId = "typography",
                 Duration = TimeSpan.FromMinutes(3),
@@ -117,11 +117,13 @@ namespace MajMusic.Tests
                 var caption = new TransportCaption();
                 var captionTitle = caption.FindControl<TextBlock>("TransportCaptionTitle")!;
                 var captionArtist = caption.FindControl<TextBlock>("TransportCaptionArtist")!;
-                captionTitle.Text = "Heavy Q 汉字底部";
-                captionArtist.Text = "gypQ 汉字";
+                captionTitle.Text = "Heavy Q 汉字底部\n第二行";
+                captionArtist.Text = "gypQ 汉字\n备注";
                 var player = new Grid { Height = 44, ClipToBounds = true, Children = { caption } };
                 window.Content = player;
                 window.UpdateLayout();
+                TestAssert.Equal(1, captionTitle.TextLayout.TextLines.Count, "The transport should keep the title on one line.");
+                TestAssert.Equal(1, captionArtist.TextLayout.TextLines.Count, "The transport should keep the credit on one line.");
                 VerifyInkFits(captionTitle, player, "player caption");
                 VerifyInkFits(captionArtist, player, "player caption");
             }
