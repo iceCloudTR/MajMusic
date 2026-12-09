@@ -19,7 +19,6 @@ namespace MajMusicView
             TouchRing(4.1, 0), TouchRing(2.3, 0), new Point[8],
             TouchRing(4.1, -LaneAngle / 2), TouchRing(3, -LaneAngle / 2)
         ];
-        private static readonly StreamGeometry?[,] ChordArcs = CreateChordArcs();
 
         internal static double Angle(int lane) => FirstLaneAngle + (lane - 1) * LaneAngle;
 
@@ -49,7 +48,13 @@ namespace MajMusicView
             new(start.X + (end.X - start.X) * amount, start.Y + (end.Y - start.Y) * amount);
 
         internal static StreamGeometry? Connection(int firstLane, int secondLane) =>
-            ChordArcs[(firstLane - 1) & 7, (secondLane - 1) & 7];
+            ChordGuides.Paths[(firstLane - 1) & 7, (secondLane - 1) & 7];
+
+        // Numeric coordinate helpers also run during background preparation.
+        private static class ChordGuides
+        {
+            internal static readonly StreamGeometry?[,] Paths = CreateChordArcs();
+        }
 
         private static StreamGeometry?[,] CreateChordArcs()
         {

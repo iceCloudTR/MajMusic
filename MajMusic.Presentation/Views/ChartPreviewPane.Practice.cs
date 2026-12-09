@@ -334,7 +334,7 @@ namespace MajMusic.Presentation.Views
                 HasShadow = true,
                 IsModal = true
             };
-            menu.Content = new ChartPracticeDialog(owner, menu.Close);
+            menu.Content = new ChartPracticeDialog(owner, menu.Close, this.FindAncestorOfType<MobileMusicView>() is not null);
             Avalonia.Automation.AutomationProperties.SetName(menu, "谱面设置");
             SettingsPopover.SetAttach(PracticeSettings, menu);
             _settingsMenu = menu;

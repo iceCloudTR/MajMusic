@@ -8,14 +8,17 @@ namespace MajMusic.Core.Models
         /// <summary>The shared card density to use before a preference has been saved.</summary>
         public const SongCardLayout DefaultCardLayout = SongCardLayout.Small;
 
+        /// <summary>The visual style to use before a material preference has been saved.</summary>
+        public const SurfaceStyle DefaultMaterial = SurfaceStyle.Maji;
+
         /// <summary>Gets whether the user has explicitly enabled configured online sources.</summary>
         public bool OnlineEnabled { get; init; }
 
         /// <summary>Gets the saved light, dark or system appearance; existing installations retain dark mode.</summary>
         public AppearancePreference Appearance { get; init; } = AppearancePreference.Dark;
 
-        /// <summary>Gets the elevated-control material. Older settings retain the original glass treatment.</summary>
-        public SurfaceStyle Material { get; init; } = SurfaceStyle.LiquidGlass;
+        /// <summary>Gets the saved visual style, defaulting to MAJI when the setting is absent.</summary>
+        public SurfaceStyle Material { get; init; } = DefaultMaterial;
 
         /// <summary>Gets the saved music-list layout, defaulting to small cards when the setting is absent.</summary>
         public SongCardLayout CardLayout { get; init; } = DefaultCardLayout;

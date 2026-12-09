@@ -20,6 +20,9 @@ namespace MajMusic.Presentation.Views
         public static readonly StyledProperty<SongCardLayout> CardLayoutProperty = AvaloniaProperty.Register<SongCard, SongCardLayout>(nameof(CardLayout));
         /// <summary>Identifies whether the owning browse mode currently displays this presentation.</summary>
         public static readonly StyledProperty<bool> IsBrowsingActiveProperty = AvaloniaProperty.Register<SongCard, bool>(nameof(IsBrowsingActive), true);
+        /// <summary>Identifies the material that uses graphite selection and a stitched outline.</summary>
+        public static readonly StyledProperty<bool> IsMajiMaterialProperty =
+            AvaloniaProperty.Register<SongCard, bool>(nameof(IsMajiMaterial));
         /// <summary>Constrains Arc's animated label slot to the actual card content width.</summary>
         public static readonly DirectProperty<SongCard, double> CardContentWidthProperty = AvaloniaProperty.RegisterDirect<SongCard, double>(
             nameof(CardContentWidth), card => card.CardContentWidth);
@@ -86,6 +89,13 @@ namespace MajMusic.Presentation.Views
             set => SetValue(IsBrowsingActiveProperty, value);
         }
 
+        /// <summary>Gets or sets whether to use MAJI's graphite selection.</summary>
+        public bool IsMajiMaterial
+        {
+            get => GetValue(IsMajiMaterialProperty);
+            set => SetValue(IsMajiMaterialProperty, value);
+        }
+
         /// <summary>Gets the finite content width after the card's shared outline.</summary>
         public double CardContentWidth => _cardContentWidth;
         /// <summary>Gets the square artwork's share of the horizontal card.</summary>
@@ -98,6 +108,10 @@ namespace MajMusic.Presentation.Views
             if (change.Property == CardLayoutProperty || change.Property == IsCompactProperty)
             {
                 UpdateCardLayout();
+            }
+            else if (change.Property == IsMajiMaterialProperty)
+            {
+                Classes.Set("maji", IsMajiMaterial);
             }
 
             if ((change.Property == IsBrowsingActiveProperty || change.Property == IsVisibleProperty) && _attached)

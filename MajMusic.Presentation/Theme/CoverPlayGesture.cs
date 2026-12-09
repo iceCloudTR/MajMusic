@@ -10,6 +10,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Rendering;
 using Avalonia.VisualTree;
+using MajMusic.Core.Models;
 using MajMusic.Presentation.Views;
 using TKCode.Arc.Motion;
 
@@ -26,8 +27,9 @@ namespace MajMusic.Presentation.Theme
         public static readonly StyledProperty<IBrush?> SurfaceBrushProperty = AvaloniaProperty.Register<CoverPlayGesture, IBrush?>(nameof(SurfaceBrush), Brushes.Black);
         /// <summary>Identifies the already decoded cover shared with the image below the lens.</summary>
         public static readonly StyledProperty<IImage?> ArtworkProperty = AvaloniaProperty.Register<CoverPlayGesture, IImage?>(nameof(Artwork));
-        /// <summary>Chooses clear refraction or a diffused sample of the same underlying art.</summary>
-        public static readonly StyledProperty<bool> RefractsArtworkProperty = AvaloniaProperty.Register<CoverPlayGesture, bool>(nameof(RefractsArtwork), true);
+        /// <summary>Chooses the material painted over the album artwork.</summary>
+        public static readonly StyledProperty<SurfaceStyle> ArtworkMaterialProperty =
+            AvaloniaProperty.Register<CoverPlayGesture, SurfaceStyle>(nameof(ArtworkMaterial), SurfaceStyle.LiquidGlass);
         private Bitmap? _frostedCover;
         /// <summary>Identifies the directional edge highlight around the lens.</summary>
         public static readonly StyledProperty<IBrush?> RimBrushProperty = AvaloniaProperty.Register<CoverPlayGesture, IBrush?>(nameof(RimBrush));
@@ -134,11 +136,11 @@ namespace MajMusic.Presentation.Theme
             get => GetValue(SurfaceBrushProperty);
             set => SetValue(SurfaceBrushProperty, value);
         }
-        /// <summary>Gets or sets whether the material acts as a clear lens.</summary>
-        public bool RefractsArtwork
+        /// <summary>Gets or sets the active cover shortcut material.</summary>
+        public SurfaceStyle ArtworkMaterial
         {
-            get => GetValue(RefractsArtworkProperty);
-            set => SetValue(RefractsArtworkProperty, value);
+            get => GetValue(ArtworkMaterialProperty);
+            set => SetValue(ArtworkMaterialProperty, value);
         }
         /// <summary>Gets or sets the cached artwork painted underneath this control.</summary>
         public IImage? Artwork
@@ -217,11 +219,11 @@ namespace MajMusic.Presentation.Theme
                 ResetGesture();
             }
 
-            if (change.Property == ArtworkProperty || change.Property == RefractsArtworkProperty || change.Property == IsVisibleProperty)
+            if (change.Property == ArtworkProperty || change.Property == ArtworkMaterialProperty || change.Property == IsVisibleProperty)
             {
                 RefreshFrost();
             }
-            if (change.Property == RefractsArtworkProperty || change.Property == ArtworkProperty || change.Property == RimBrushProperty || change.Property == AccentProperty
+            if (change.Property == ArtworkMaterialProperty || change.Property == ArtworkProperty || change.Property == RimBrushProperty || change.Property == AccentProperty
                 || change.Property == SurfaceBrushProperty || change.Property == GlyphBrushProperty
                 || change.Property == CoverFractionProperty || change.Property == IsFocusedProperty)
             {
@@ -396,7 +398,11 @@ namespace MajMusic.Presentation.Theme
             {
                 var rect = new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2);
                 var shape = new RoundedRect(rect, radius * .56);
-                ArtworkLens.Draw(context, Artwork, _frostedCover, RefractsArtwork, cover, rect, radius * .56);
+                var material = ArtworkMaterial;
+                if (material != SurfaceStyle.Maji)
+                {
+                    ArtworkLens.Draw(context, Artwork, _frostedCover, material == SurfaceStyle.LiquidGlass, cover, rect, radius * .56);
+                }
                 context.DrawRectangle(SurfaceBrush, _edgePen, shape);
 
                 if (IsFocused && Classes.Contains(":focus-visible") && _progress == 0)
@@ -415,7 +421,7 @@ namespace MajMusic.Presentation.Theme
         private void RefreshFrost()
         {
             _frostedCover?.Dispose();
-            _frostedCover = _attached && IsVisible && !RefractsArtwork && Artwork is Bitmap bitmap
+            _frostedCover = _attached && IsVisible && ArtworkMaterial == SurfaceStyle.GaussianBlur && Artwork is Bitmap bitmap
                 ? FrostedArtwork.CreateImage(bitmap) : null;
         }
 

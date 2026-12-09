@@ -2,8 +2,11 @@
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -106,23 +109,41 @@ namespace MajMusic.Tests
             var navigation = new[] { "MobileHomeNav", "MobilePlaylistsNav", "MobileDirectoriesNav", "MobileAccountsNav", "MobileSettingsNav" };
             var navbar = Find<Control>(mobile, "MobileNavbar");
             var tabbar = Find<Control>(mobile, "MobileNavigationBar");
+            var toggleMenu = Find<Control>(mobile, "MobileMenuButton");
+            var headerReveal = Find<NavigationReveal>(mobile, "MobileHeaderReveal");
+            var footerReveal = Find<NavigationReveal>(mobile, "MobileFooterReveal");
+            AssertTouchTarget(toggleMenu, window);
+            TestAssert.True(!navbar.IsEffectivelyVisible && !tabbar.IsEffectivelyVisible
+                && headerReveal.DesiredSize.Height == 0 && footerReveal.DesiredSize.Height == 0,
+                "The portrait layout must start with its header and navigation out of the page's way.");
+            await OpenMenuAsync();
             TestAssert.True(navbar.TranslatePoint(default, window)!.Value.Y >= 28 - 1
                 && tabbar.TranslatePoint(new Point(0, tabbar.Bounds.Height), window)!.Value.Y <= window.ClientSize.Height - 24 + 1,
                 "The phone header and navigation must keep the configured top and bottom safe areas clear.");
-            for (var index = 0; index < navigation.Length; index++)
+            Tap(window, toggleMenu);
+            await AssertMenuClosedAsync();
+            foreach (var index in new[] { 1, 2, 3, 4, 0 })
             {
+                await OpenMenuAsync();
                 var item = Find<Control>(mobile, navigation[index]);
                 AssertTouchTarget(item, window);
                 Tap(window, item);
                 await WaitAsync(() => view.SelectedSectionIndex == index, token);
+                await AssertMenuClosedAsync();
                 Layout(window);
                 AssertHorizontalBounds(mobile, window);
                 SaveFrame(window, Path.Combine(output, $"ui-arc-phone-{window.Width:0}-{index}.png"));
+                if (index == 4)
+                {
+                    await OpenMenuAsync();
+                    var back = new RoutedEventArgs(TopLevel.BackRequestedEvent);
+                    window.RaiseEvent(back);
+                    await AssertMenuClosedAsync();
+                    TestAssert.True(back.Handled && view.SelectedSectionIndex == index,
+                        "Back must dismiss the portrait menu while leaving its page selected.");
+                }
             }
 
-            Tap(window, Find<Control>(mobile, "MobileHomeNav"));
-            await WaitAsync(() => view.SelectedSectionIndex == 0, token);
-            Layout(window);
             var picker = Find<TKCode.Arc.Select>(mobile, "MobileBrowseLayoutPicker");
             AssertTouchTarget(picker, window);
             TestAssert.Equal(SongCardLayout.Small, (picker.SelectedItem as CardLayoutOption)?.Value,
@@ -171,6 +192,29 @@ namespace MajMusic.Tests
                 "Tapping the selected library segment must clear the search and release the input.");
             var browser = Find<BrowseTracksView>(mobile, "MobileSongBrowser");
             var list = browser.ActiveList;
+            var viewer = ViewportOf(list);
+            var presenter = viewer.GetVisualDescendants().OfType<ScrollContentPresenter>()
+                .Single(control => ReferenceEquals(control.TemplatedParent, viewer));
+            TestAssert.True(Enum.GetValues<HomeBrowseMode>().All(mode =>
+                    ScrollViewer.GetVerticalScrollBarVisibility(browser.GetResidentList(mode)) == ScrollBarVisibility.Hidden)
+                && browser.FindControl<ScrollViewer>("BrowseSkeletonScroll")!.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden
+                && viewer.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden
+                && Math.Abs(presenter.Bounds.Width - viewer.Bounds.Width) <= 1
+                && !viewer.GetVisualDescendants().OfType<ScrollBar>().Any(bar => bar.Orientation == Avalonia.Layout.Orientation.Vertical && bar.IsEffectivelyVisible),
+                "Portrait browse pages and loading cards must share the full-width viewport without a vertical track.");
+            var firstRow = list.GetVisualDescendants().OfType<SongCardRowView>().First(row => row.Bounds.Height > 0 && row.IsEffectivelyVisible);
+            var firstCard = firstRow.Children[0];
+            var lastCard = firstRow.Children[model.BrowseColumns - 1];
+            var left = firstCard.TranslatePoint(default, presenter)!.Value.X;
+            var right = presenter.Bounds.Width - lastCard.TranslatePoint(new Point(lastCard.Bounds.Width, 0), presenter)!.Value.X;
+            TestAssert.True(Math.Abs(left - right) <= 1, $"The two portrait card columns must have equal outer margins. Left {left}, right {right}.");
+            viewer.Offset = default;
+            Layout(window);
+            var scrollPoint = viewer.TranslatePoint(new Point(viewer.Bounds.Width / 2, viewer.Bounds.Height / 2), window)!.Value;
+            window.MouseWheel(scrollPoint, new Vector(0, -3), RawInputModifiers.None);
+            await WaitAsync(() => viewer.Offset.Y > 0, token);
+            viewer.Offset = default;
+            Layout(window);
             var cards = list.GetVisualDescendants().OfType<SongCard>().Where(card => card.IsEffectivelyVisible && card.Bounds.Height > 0).ToArray();
             TestAssert.True(cards.Length > 0 && cards.Length < model.CardTracks.Count, "Phone artwork must remain virtualized instead of constructing the whole library.");
             var card = cards.First(item => ((SongCardViewModel)item.DataContext!).Track.Id != model.TransportTrack?.Id && item.TranslatePoint(default, list) is { Y: >= 0 } origin && origin.Y + item.Bounds.Height <= list.Bounds.Height + 1);
@@ -205,8 +249,8 @@ namespace MajMusic.Tests
             await WaitAsync(() => !model.IsBusy && model.IsSelectedFavorite != likedBefore, token);
             Layout(window);
             var notice = Find<TextBlock>(navbar, "MobileHeaderStatus");
-            TestAssert.True(notice.IsEffectivelyVisible && notice.Text == "我喜欢已更新",
-                "The touch header must display the operation notice after a favorite changes.");
+            TestAssert.True(notice.Text == "我喜欢已更新",
+                "The collapsed touch header must still receive the operation notice after a favorite changes.");
             Tap(window, play);
             await model.TransportUpdate.WaitAsync(token);
             await WaitAsync(() => model.IsPlaying, token);
@@ -237,6 +281,24 @@ namespace MajMusic.Tests
             await ValidateSelectedPlaybackAsync(window, mobile, model, playback, output, token);
             await ValidatePhoneSeekAsync(window, mobile, model, backend, token);
             AssertHorizontalBounds(mobile, window);
+
+            async Task OpenMenuAsync()
+            {
+                Tap(window, toggleMenu);
+                await Task.WhenAll(headerReveal.RevealUpdate, footerReveal.RevealUpdate).WaitAsync(token);
+                Layout(window);
+                TestAssert.True(view.IsNavigationExpanded && navbar.IsEffectivelyVisible && tabbar.IsEffectivelyVisible
+                    && headerReveal.Bounds.Height > 0 && footerReveal.Bounds.Height > 0,
+                    "The portrait hamburger must reveal both strips and their laid-out controls.");
+            }
+
+            async Task AssertMenuClosedAsync()
+            {
+                await Task.WhenAll(headerReveal.RevealUpdate, footerReveal.RevealUpdate).WaitAsync(token);
+                Layout(window);
+                TestAssert.True(!view.IsNavigationExpanded && !navbar.IsEffectivelyVisible && !tabbar.IsEffectivelyVisible,
+                    "The portrait strips must close on a second toggle and after choosing a section.");
+            }
         }
 
         /// <summary>Starts the inspected song explicitly while an earlier queue entry is paused.</summary>
@@ -394,6 +456,15 @@ namespace MajMusic.Tests
             TestAssert.Equal(0, transport.Requests, "Repeated shell transitions must not authenticate or synchronize implicitly.");
         }
 
+        private static void AssertLandscapeFadePosition(Window window, BrowseTracksView browser, Control player, double height)
+        {
+            var fade = browser.FindControl<Border>("BrowseBottomFade")!;
+            var fadeTop = fade.TranslatePoint(default, window)!.Value.Y;
+            var playerTop = player.TranslatePoint(default, window)!.Value.Y;
+            TestAssert.True(fade.Bounds.Height == height && Math.Abs(fadeTop + height - playerTop) <= 1,
+                $"The {window.Width}×{window.Height} touch viewport must anchor a {height}-DIP fade to the resting playback card.");
+        }
+
         /// <summary>Checks the phone and tablet layout policy with real shells and a single music workspace.</summary>
         private static async Task ValidateViewportAspectRatioAsync(Window window, MainViewModel model, CancellationToken token)
         {
@@ -408,15 +479,31 @@ namespace MajMusic.Tests
             Layout(window);
             TestAssert.True(!shell.IsMobileLayout && Find<Border>(shell, "LibraryListPanel").Bounds.Height >= 100,
                 "A short phone in landscape must keep the desktop library and reserve usable scrolling space.");
+            var browser = Find<BrowseTracksView>(shell, "SongBrowser");
+            TestAssert.Equal(ScrollBarVisibility.Visible, ViewportOf(browser.ActiveList).VerticalScrollBarVisibility,
+                "The landscape browser must retain its desktop scrollbar.");
+            var menuButton = Find<Control>(shell, "DesktopMenuButton");
+            var menu = Find<NavigationReveal>(shell, "DesktopNavigationReveal");
+            TestAssert.True(!menu.IsEffectivelyVisible && menu.DesiredSize.Height == 0 && menuButton.IsEffectivelyVisible,
+                "The landscape layout must start with only the compact menu control visible.");
+            Tap(window, menuButton);
+            await menu.RevealUpdate.WaitAsync(token);
+            Layout(window);
             var brand = Find<Control>(shell, "DesktopBrand");
-            var navigation = Find<Control>(shell, "DesktopTopNavigation");
+            var navigation = Find<TKCode.Arc.SegmentedControl>(shell, "DesktopTopNavigation");
             TestAssert.True(navigation.Bounds.Left >= brand.Bounds.Right && navigation.Bounds.Height > 0
                 && navigation.Bounds.Right <= Find<Grid>(shell, "DesktopHeader").Bounds.Width + 1,
                 "Landscape navigation must stay between the wordmark and the right edge of its header.");
+            Tap(window, menuButton);
+            await menu.RevealUpdate.WaitAsync(token);
+            Layout(window);
+            TestAssert.True(!menu.IsEffectivelyVisible, "The landscape toggle must close the same menu.");
             var player = Find<Control>(shell, "PlaybackBar");
             var pageBounds = Find<TabControl>(shell, "MainTabs").Bounds;
-            TestAssert.True(player.Bounds.Height <= 80 && (model.HasPlaybackHint || player.Bounds.Top - pageBounds.Bottom <= 8),
-                "A short landscape phone must keep empty status space out of the desktop playback area.");
+            TestAssert.True(player.Bounds.Height <= 80 && Math.Abs(player.Bounds.Top - pageBounds.Bottom) < 1
+                && Find<Border>(shell, "LibraryListPanel").BorderThickness == default && browser.BottomFadeBrush is not null,
+                "A short landscape phone must keep its list borderless and adjacent to the playback card.");
+            AssertLandscapeFadePosition(window, browser, player, 12);
             foreach (var name in new[] { "PlaybackBar", "TransportButton", "PlaybackTimeline" })
             {
                 var control = Find<Control>(shell, name);
@@ -427,15 +514,33 @@ namespace MajMusic.Tests
                     $"The desktop {name} must stay visible inside a 640×320 landscape viewport.");
             }
 
-            shell.NavigateToSection(2);
+            Tap(window, menuButton);
+            await menu.RevealUpdate.WaitAsync(token);
             Layout(window);
-            TestAssert.True(Find<ListBox>(shell, "DirectoryList").Bounds.Height > 25,
-                "The desktop directory editor must leave useful room for the list on a short phone.");
+            Tap(window, navigation.ContainerFromIndex(2)!);
+            await WaitAsync(() => shell.SelectedSectionIndex == 2, token);
+            await menu.RevealUpdate.WaitAsync(token);
+            Layout(window);
+            TestAssert.True(!menu.IsEffectivelyVisible && Find<ListBox>(shell, "DirectoryList").Bounds.Height > 25,
+                "Choosing a landscape section must close the menu and leave room for the directory list.");
+            Tap(window, menuButton);
+            await menu.RevealUpdate.WaitAsync(token);
+            var menuBack = new RoutedEventArgs(TopLevel.BackRequestedEvent);
+            window.RaiseEvent(menuBack);
+            await menu.RevealUpdate.WaitAsync(token);
+            Layout(window);
+            TestAssert.True(menuBack.Handled && !menu.IsEffectivelyVisible && shell.SelectedSectionIndex == 2,
+                "Back must dismiss the landscape menu while leaving its page selected.");
             var back = new RoutedEventArgs(TopLevel.BackRequestedEvent);
             window.RaiseEvent(back);
             Layout(window);
             TestAssert.True(back.Handled && shell.SelectedSectionIndex == 0,
                 "Back in the mobile host's landscape shell must return to Home from the directory page.");
+
+            window.Width = 1200;
+            window.Height = 900;
+            Layout(window);
+            AssertLandscapeFadePosition(window, browser, player, 24);
 
             const int section = 3;
             shell.NavigateToSection(section);
@@ -529,7 +634,7 @@ namespace MajMusic.Tests
             var shell = new MainView(useViewportAspectRatio: true) { DataContext = model };
             window.Content = shell;
             Layout(window);
-            var mobile = (MobileMusicView)shell.Content!;
+            var mobile = shell.GetVisualDescendants().OfType<MobileMusicView>().Single();
             var host = Find<MobileSectionDeck>(mobile, "MobileSectionHost");
             TestAssert.True(shell.IsMobileLayout && host.TransitionProgress == 1, "Cold mobile launch must paint home without transitioning from a blank page.");
             var browser = Find<BrowseTracksView>(mobile, "MobileSongBrowser");
@@ -577,8 +682,9 @@ namespace MajMusic.Tests
                 window.Height = height;
                 Layout(window);
             }
-            TestAssert.True(ReferenceEquals(shell.Content, mobile) && ReferenceEquals(host.ActivePage, pages[0])
+            TestAssert.True(mobile.IsEffectivelyVisible && ReferenceEquals(host.ActivePage, pages[0])
                 && ReferenceEquals(library, browser.ActiveList), "Rapid tablet rotation must reuse the prepared portrait library.");
+            TestAssert.Equal(0, detaches, "Rotation must keep the portrait library attached once it has been built.");
             TestAssert.True(Math.Abs(scroller.Offset.Y - scrollOffset) < 1,
                 $"Returning to the previous portrait size must preserve its scroll position ({scrollOffset} to {scroller.Offset.Y}).");
 
@@ -627,6 +733,17 @@ namespace MajMusic.Tests
             Layout(window);
             TestAssert.True(host.ActivePage is Control home && !ReferenceEquals(home, pages[0]) && ReferenceEquals(home.DataContext, model),
                 "A replacement workspace must get its own home controls.");
+            var replacementBrowser = Find<BrowseTracksView>(mobile, "MobileSongBrowser");
+            var replacementViewer = ViewportOf(replacementBrowser.ActiveList);
+            replacementViewer.Offset = default;
+            Layout(window);
+            var point = replacementViewer.TranslatePoint(new Point(replacementViewer.Bounds.Width / 2, replacementViewer.Bounds.Height / 2), window)!.Value;
+            using var contact = window.TouchBegin(point, RawInputModifiers.None);
+            window.TouchMove(contact, point - new Vector(0, 20), RawInputModifiers.None);
+            window.TouchMove(contact, point - new Vector(0, 70), RawInputModifiers.None);
+            Layout(window);
+            TestAssert.True(replacementViewer.Offset.Y > 0, "Dragging the portrait browser must still scroll while its vertical bar is hidden.");
+            window.TouchEnd(contact, point - new Vector(0, 70), RawInputModifiers.None);
         }
 
         /// <summary>Seeds generated local files, metadata and a remembered nonsecret account choice.</summary>
@@ -681,6 +798,12 @@ namespace MajMusic.Tests
         {
             return root.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
         }
+
+        /// <summary>Finds the native scroll viewer that owns a browse list's viewport.</summary>
+        /// <param name="list">The browser's active list.</param>
+        /// <returns>The viewer supplied by the list template.</returns>
+        private static ScrollViewer ViewportOf(ListBox list) => list.GetVisualDescendants().OfType<ScrollViewer>()
+            .Single(viewer => ReferenceEquals(viewer.TemplatedParent, list));
 
         /// <summary>Checks a visible phone action has a complete minimum-size touch region.</summary>
         /// <param name="control">The actual pointer target.</param>

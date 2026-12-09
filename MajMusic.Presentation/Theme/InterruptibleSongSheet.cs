@@ -51,11 +51,9 @@ namespace MajMusic.Presentation.Theme
         private static readonly Easing SettleEaseOut = new SplineEasing(0.16, 1, 0.3, 1);
         /// <summary>Applies the shared position to the official panel without changing its layout.</summary>
         private readonly TranslateTransform _translation = new();
-        /// <summary>Retains the template's dismissible background.</summary>
-        private DrawerScrim? _scrim;
         /// <summary>Retains the content-sized panel from the Arc template.</summary>
         private Border? _panel;
-        private Border? _surface;
+        private SongSheetFace? _surface;
 
         /// <summary>Updates the transport from the same position used for touch and release motion.</summary>
         internal event Action? PositionChanged;
@@ -74,33 +72,37 @@ namespace MajMusic.Presentation.Theme
             }
             _unreservedFooter = height;
             UpdateViewportClip();
-            RetargetLayout();
+            if (_motion is { } motion)
+            {
+                UpdatePanelOffset(motion.Value);
+                UpdateVisibleFace();
+                PositionChanged?.Invoke();
+            }
         }
 
         private double VisibleViewportHeight => Math.Max(0, Bounds.Height - _unreservedFooter);
 
         private void UpdateViewportClip()
         {
-            Clip = _unreservedFooter > 0 ? new RectangleGeometry(new Rect(0, 0, Bounds.Width, VisibleViewportHeight)) : null;
+            var bounds = new Rect(0, 0, Bounds.Width, VisibleViewportHeight);
+            if (_unreservedFooter <= 0)
+            {
+                Clip = null;
+            }
+            else if (Clip is not RectangleGeometry current || current.Rect != bounds)
+            {
+                Clip = new RectangleGeometry(bounds);
+            }
         }
 
-        /// <summary>Reveals the growing player behind the drawer controls without dimming its face.</summary>
-        internal void SetPlayerBackdrop(bool joined, double visibleHeight, double radius)
+        /// <summary>Uses the raised player's face as the drawer background when they share a card.</summary>
+        /// <param name="joined">Whether the drawer belongs to the playing track.</param>
+        internal void SetPlayerJoined(bool joined)
         {
-            if (_surface is null || _scrim is null)
+            if (_surface is not null)
             {
-                return;
+                _surface.Opacity = joined ? 0 : 1;
             }
-            _surface.Opacity = joined ? 0 : 1;
-            if (!joined || visibleHeight <= 0)
-            {
-                _scrim.ClearAperture();
-                return;
-            }
-            var viewport = new Rect(0, 0, Bounds.Width, VisibleViewportHeight);
-            var cutout = new Rect(PanelGutter.Left, viewport.Bottom - visibleHeight,
-                Math.Max(0, Bounds.Width - PanelGutter.Left - PanelGutter.Right), visibleHeight + 2 * radius);
-            _scrim.SetAperture(viewport, cutout, radius);
         }
         /// <summary>Retains the title and grabber gesture surface.</summary>
         private Control? _handle;
@@ -168,8 +170,6 @@ namespace MajMusic.Presentation.Theme
         }
         /// <summary>Supplies the content measured for the compact resting point before the template is applied.</summary>
         internal Control? CompactContent { get; set; }
-        /// <summary>Measures the footer space that returns to the sheet when the expanded rows disappear.</summary>
-        internal Func<double>? MeasureRevealedFooter { private get; set; }
         /// <summary>Gets whether a full-content preview is visible while dragging or expanded.</summary>
         public bool ShowsExpandedContent => _showsExpandedContent;
 
@@ -179,6 +179,23 @@ namespace MajMusic.Presentation.Theme
         internal bool IsDragging => _dragging;
         /// <summary>Gets whether the released sheet has reached the expanded resting edge.</summary>
         internal bool IsFullyExpanded => IsOpen && IsExpanded && !IsDragging && ExpansionProgress == 1 && PanelOffset <= .001;
+
+        /// <summary>Gets the opaque strip across the expanded sheet, excluding corners and the footer clip.</summary>
+        internal Rect OpaqueBodyBounds(Visual relativeTo, bool opaquePlayer)
+        {
+            if (!IsFullyExpanded || _surface is not { } surface
+                || !(opaquePlayer || surface is { Opacity: 1, Background: ISolidColorBrush { Opacity: 1, Color.A: 255 } })
+                || surface.TranslatePoint(surface.VisibleBounds.Position, relativeTo) is not { } bodyOrigin
+                || this.TranslatePoint(default, relativeTo) is not { } viewportOrigin)
+            {
+                return default;
+            }
+            var corners = surface.CornerRadius;
+            var inner = new Rect(bodyOrigin, surface.VisibleBounds.Size).Deflate(new Thickness(
+                0, Math.Max(corners.TopLeft, corners.TopRight) + 1,
+                0, Math.Max(corners.BottomLeft, corners.BottomRight) + 1));
+            return inner.Intersect(new Rect(viewportOrigin, new Size(Bounds.Width, VisibleViewportHeight)));
+        }
 
         /// <summary>Notifies the host before the first frame of a captured drag.</summary>
         internal event Action? DragStarted;
@@ -244,7 +261,7 @@ namespace MajMusic.Presentation.Theme
             _pendingDragOffset = null;
             // From full height the footer still contains chart information. Both lower stops are
             // measured against the viewport they will occupy after those rows have folded away.
-            var footer = (MeasureRevealedFooter?.Invoke() ?? 0) * Math.Clamp(MaxHeightFraction, 0.1, 1);
+            var footer = _unreservedFooter * Math.Clamp(MaxHeightFraction, 0.1, 1);
             _dragCompactOffset = CompactOffset + footer;
             _dragClosedOffset = ClosedOffset + footer;
             _releaseCorrection = 0;
@@ -363,9 +380,8 @@ namespace MajMusic.Presentation.Theme
             // Sheet's template hook installs its private spring and drag writers. ContentControl has no
             // template hook of its own; its presenter registers independently, so only that private engine is replaced.
             DisconnectTemplate();
-            _scrim = e.NameScope.Find<DrawerScrim>("PART_DrawerBackdrop");
             _panel = e.NameScope.Find<Border>("PART_Panel");
-            _surface = e.NameScope.Find<Border>("PART_Surface");
+            _surface = e.NameScope.Find<SongSheetFace>("PART_Surface");
             _handle = e.NameScope.Find<Control>("PART_Handle");
             if (_handle is not null)
             {
@@ -468,11 +484,6 @@ namespace MajMusic.Presentation.Theme
             _present = IsOpen;
             UpdatePanelSize();
             ApplyPosition(TargetPosition);
-            if (_scrim is not null)
-            {
-                _scrim.PointerPressed += OnScrimPressed;
-            }
-
             if (_handle is not null)
             {
                 _handle.SizeChanged += OnCompactLayoutChanged;
@@ -525,11 +536,6 @@ namespace MajMusic.Presentation.Theme
             if (_panel is not null)
             {
                 _panel.SizeChanged -= OnPanelSizeChanged;
-            }
-
-            if (_scrim is not null)
-            {
-                _scrim.PointerPressed -= OnScrimPressed;
             }
 
             _sheetUpdate = Task.FromResult(true);
@@ -612,26 +618,16 @@ namespace MajMusic.Presentation.Theme
             ? ClosedOffset - Math.Max(0, position) * (ClosedOffset - CompactOffset)
             : CompactOffset * (2 - Math.Min(position, 2));
 
-        /// <summary>Projects the same displayed position onto the drawer, its contents and its scrim.</summary>
+        /// <summary>Projects the same displayed position onto the drawer and its contents.</summary>
         /// <param name="position">The position along the closed (0), compact (1) and full (2) detents.</param>
         private void ApplyPosition(double position)
         {
             var expansion = Math.Clamp(position - 1, 0, 1);
-            // Footer rows reveal along with the sheet. Their rounded layout heights must not feed
-            // back into pointer progress; the finger keeps its own stationary coordinate system.
-            var remaining = TargetPosition != _releasePosition
-                ? Math.Clamp((TargetPosition - position) / (TargetPosition - _releasePosition), 0, 1) : 0;
-            var offset = _dragging ? _dragOffset : OffsetForPosition(position) + _releaseCorrection * remaining;
-            _translation.Y = Math.Clamp(offset, 0, ClosedOffset);
+            UpdatePanelOffset(position);
             SetAndRaise(ExpansionProgressProperty, ref _expansionProgress, expansion);
             SetAndRaise(ShowsExpandedContentProperty, ref _showsExpandedContent,
                 IsExpanded || expansion > 0);
             UpdateBodySize();
-            if (_scrim is not null)
-            {
-                _scrim.Opacity = TransitionProgress;
-            }
-
             if (!IsOpen && !_dragging && position <= 0)
             {
                 _present = false;
@@ -642,7 +638,28 @@ namespace MajMusic.Presentation.Theme
             {
                 _panel.IsVisible = IsOpen || _present;
             }
+            UpdateVisibleFace();
             PositionChanged?.Invoke();
+        }
+
+        /// <summary>Retargets the position after footer layout without republishing the reveal or detent.</summary>
+        private void UpdatePanelOffset(double position)
+        {
+            // Rounded footer heights do not feed back into the stationary pointer coordinate system.
+            var remaining = TargetPosition != _releasePosition
+                ? Math.Clamp((TargetPosition - position) / (TargetPosition - _releasePosition), 0, 1) : 0;
+            var offset = _dragging ? _dragOffset : OffsetForPosition(position) + _releaseCorrection * remaining;
+            _translation.Y = Math.Clamp(offset, 0, ClosedOffset);
+        }
+
+        /// <summary>Closes the rounded stroke at the viewport edge of the translated drawer.</summary>
+        private void UpdateVisibleFace()
+        {
+            var width = Math.Max(0, Bounds.Width - PanelGutter.Left - PanelGutter.Right);
+            var height = Math.Max(0, Bounds.Height - PanelGutter.Top - PanelGutter.Bottom);
+            var top = height - FullPanelHeight + PanelOffset;
+            var bottom = height - _unreservedFooter;
+            _surface?.SetVisibleBounds(new Rect(0, top, width, Math.Max(0, bottom - top)));
         }
 
         /// <summary>Keeps one full-size pane within the current page so translation alone defines its resting point.</summary>
@@ -666,7 +683,7 @@ namespace MajMusic.Presentation.Theme
             var height = ShowsExpandedContent ? FullPanelHeight : CompactPanelHeight;
             _body.Height = Math.Max(0, height - FrameHeight);
             _body.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top;
-            _body.VerticalScrollBarVisibility = ShowsExpandedContent ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+            _body.VerticalScrollBarVisibility = ShowsExpandedContent ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
         }
 
         /// <summary>Updates the compact resting point after the body or grabber has been measured.</summary>
@@ -740,18 +757,6 @@ namespace MajMusic.Presentation.Theme
         private void OnPanelSizeChanged(object? sender, SizeChangedEventArgs e)
         {
             RetargetLayout();
-        }
-
-        /// <summary>Dismisses a sheet immediately toward its closed target when the background is pressed.</summary>
-        /// <param name="sender">The template scrim.</param>
-        /// <param name="e">The background press.</param>
-        private void OnScrimPressed(object? sender, PointerPressedEventArgs e)
-        {
-            if (IsOpen && IsDismissible)
-            {
-                e.Handled = true;
-                SetCurrentValue(IsOpenProperty, false);
-            }
         }
 
         /// <summary>Creates the same axis-locked recognizer for the grip and non-interactive drawer content.</summary>

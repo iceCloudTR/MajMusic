@@ -47,6 +47,7 @@ namespace MajMusic.Presentation.Views
         private MotionValue<double>? _videoFade;
         private bool _hadVideo;
         private IImage? _videoFrame;
+        private double _videoOpacity;
         private double _exitOpacity;
 
         internal NativeChartSurface(MainViewModel owner, MajMusicPreviewSession session)
@@ -56,6 +57,7 @@ namespace MajMusic.Presentation.Views
             _applyUpdates = ApplyUpdates;
             _applyDeferredVideo = ApplyDeferredVideo;
             Child = new Grid { Children = { _playfield, _videoLoading } };
+            SetVideoOpacity(0);
             _videoLoadingDelay.Tick += (_, _) =>
             {
                 _videoLoadingDelay.Stop();
@@ -74,15 +76,23 @@ namespace MajMusic.Presentation.Views
             {
                 return;
             }
-            if (!enabled && _drawerVideo is { Enabled: true } && _videoFade is { } fade)
+            if (!enabled && _drawerVideo is { Enabled: true })
             {
-                _exitOpacity = fade.Value;
-                fade.Stop();
+                _exitOpacity = _videoOpacity;
+                _videoFade?.Stop();
             }
             _drawerVideo = (enabled, expansion);
             _playfield.EnablePausedNoteFrames(enabled);
-            UpdateDrawerBackground();
+            UpdateVideoBackground();
             UpdateVideoLoading();
+        }
+
+        /// <summary>Applies the new shell's policy to the background already on screen.</summary>
+        /// <param name="video">The expanded drawer's video state, or null for the desktop layout.</param>
+        internal void RestoreDrawerVideo((bool Enabled, double Expansion)? video)
+        {
+            _drawerVideo = video;
+            _playfield.EnablePausedNoteFrames(video?.Enabled ?? true);
         }
 
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -95,6 +105,7 @@ namespace MajMusic.Presentation.Views
             _owner.PropertyChanged += OnOwnerChanged;
             ApplySkin();
             ApplyVisual();
+            UpdateVideoBackground();
         }
 
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -106,20 +117,28 @@ namespace MajMusic.Presentation.Views
             Session.VideoFrameChanged -= OnVideoFrameChanged;
             _owner.TimelineCursor.PropertyChanged -= OnClockChanged;
             _owner.PropertyChanged -= OnOwnerChanged;
-            _skinPreset = null;
-            _skinLoad?.Cancel();
-            _skinLoad = null;
-            _skinSettled = false;
+            if (_skinLoad is { } loadingSkin)
+            {
+                _skinPreset = null;
+                _skinLoad = null;
+                loadingSkin.Cancel();
+            }
             _videoFade?.Dispose();
             _videoFade = null;
             _exitOpacity = 0;
-            _hadVideo = false;
-            Volatile.Write(ref _videoFrame, null);
             _videoLoadingDelay.Stop();
             _videoLoading.IsVisible = false;
-            _playfield.SetVideoFrame(null);
-            _playfield.SetChart(null);
-            _playfield.SetSkin(null);
+            if (!_owner.IsChangingResponsiveShell)
+            {
+                _skinPreset = null;
+                _skinSettled = false;
+                _hadVideo = false;
+                Volatile.Write(ref _videoFrame, null);
+                _playfield.SetVideoFrame(null);
+                SetVideoOpacity(0);
+                _playfield.SetChart(null);
+                _playfield.SetSkin(null);
+            }
             base.OnDetachedFromVisualTree(e);
         }
 
@@ -192,12 +211,16 @@ namespace MajMusic.Presentation.Views
         {
             _appliedVideoSequence = Volatile.Read(ref _videoSequence);
             var frame = Session.VideoFrame;
+            var previous = _videoFrame;
             _playfield.SetVideoFrame(frame);
-            if (!ReferenceEquals(_videoFrame, frame))
+            if (!ReferenceEquals(previous, frame))
             {
                 Volatile.Write(ref _videoFrame, frame);
                 _hadVideo |= frame is not null;
-                UpdateDrawerBackground();
+                if ((previous is null) != (frame is null))
+                {
+                    UpdateVideoBackground();
+                }
             }
         }
 
@@ -216,43 +239,48 @@ namespace MajMusic.Presentation.Views
             }
         }
 
-        private void UpdateDrawerBackground()
+        private void UpdateVideoBackground()
         {
-            if (_drawerVideo is not { } video)
-            {
-                return;
-            }
-            if (!video.Enabled)
+            if (_drawerVideo is { Enabled: false } video)
             {
                 // On the way down the last PV frame fades with the drawer itself.
-                var opacity = _exitOpacity * Math.Clamp((video.Expansion - .5) * 2, 0, 1);
-                _videoFade?.Jump(opacity);
-                _playfield.SetBackgroundVisibility(opacity, showCover: false);
+                SetVideoOpacity(_exitOpacity * Math.Clamp((video.Expansion - .5) * 2, 0, 1));
                 return;
             }
 
-            if (Session.VideoFrame is null || !_owner.ShowPreviewVideo)
+            if (_videoFrame is null || !_owner.ShowPreviewVideo)
             {
-                _videoFade?.Jump(0);
-                _playfield.SetBackgroundVisibility(0, showCover: !_hadVideo);
+                _videoFade?.Stop();
+                SetVideoOpacity(0);
+                return;
+            }
+            if (Volatile.Read(ref _attached) == 0)
+            {
+                return;
+            }
+            if (_videoOpacity >= 1 || ArcMotion.GetEffectiveLevel(this) == ArcMotionLevel.Off)
+            {
+                _videoFade?.Stop();
+                SetVideoOpacity(1);
                 return;
             }
             if (_videoFade is null)
             {
-                _videoFade = new MotionValue<double>(this, 0, MotionVectors.Double);
-                _videoFade.Changed += opacity => _playfield.SetBackgroundVisibility(opacity, showCover: false);
+                _videoFade = new MotionValue<double>(this, _videoOpacity, MotionVectors.Double);
+                _videoFade.Changed += SetVideoOpacity;
             }
-            if (!_videoFade.IsAnimating && _videoFade.Value < 1)
+            if (!_videoFade.IsAnimating)
             {
-                if (ArcMotion.GetEffectiveLevel(this) == ArcMotionLevel.Off)
-                {
-                    _videoFade.Jump(1);
-                }
-                else
-                {
-                    _ = _videoFade.AnimateTo(1, VideoReveal);
-                }
+                _videoFade.Jump(_videoOpacity);
+                _ = _videoFade.AnimateTo(1, VideoReveal);
             }
+        }
+
+        private void SetVideoOpacity(double opacity)
+        {
+            _videoOpacity = opacity;
+            _playfield.SetBackgroundVisibility(opacity,
+                showCover: _drawerVideo is null || (_drawerVideo is { Enabled: true } && !_hadVideo));
         }
 
         private void OnClockChanged(object? sender, PropertyChangedEventArgs e)
@@ -267,7 +295,7 @@ namespace MajMusic.Presentation.Views
         {
             if (e.PropertyName == nameof(MainViewModel.ShowPreviewVideo))
             {
-                UpdateDrawerBackground();
+                UpdateVideoBackground();
                 UpdateVideoLoading();
             }
             if (e.PropertyName == nameof(MainViewModel.ChartOptions))

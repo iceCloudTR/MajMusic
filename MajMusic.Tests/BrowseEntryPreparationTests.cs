@@ -342,6 +342,8 @@ namespace MajMusic.Tests
         /// <param name="view">The production desktop navigation host.</param>
         private static void ValidateTopNavigation(ManualFrameClock clock, Window window, MainView view)
         {
+            view.IsNavigationExpanded = true;
+            Advance(clock, window, 260);
             var navigation = view.FindControl<SegmentedControl>("DesktopTopNavigation")!;
             var indicator = navigation.GetVisualDescendants().OfType<GlidingIndicator>().Single(control => control.Name == "PART_Selection");
             var host = view.GetVisualDescendants().OfType<MusicSurfaceHost>().Single(control => control.Name == "PageSurfaceTransition");

@@ -6,6 +6,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -166,6 +167,7 @@ namespace MajMusic.Tests
                 Pump(window);
                 var list = browser.ActiveList;
                 var surface = browser.FindControl<MusicSurfaceHost>("BrowseSurfaceTransition")!;
+                var edgeFade = browser.FindControl<Border>("BrowseBottomFade")!;
                 var viewport = browser.Bounds;
                 var requests = workspace.RecommendationRequests.Count;
                 TestAssert.True(model.CardTracks.Count == Math.Min(50, songs) && model.RecommendationTotalCount == songs,
@@ -175,6 +177,7 @@ namespace MajMusic.Tests
                     TestAssert.True(!model.HasRecommendationPages && list.Items.Count == model.BrowseRows.Count
                         && !browser.GetVisualDescendants().OfType<Grid>().Any(item => item.Name == "RecommendationPagination"),
                         "An empty or single-page batch must have no pagination item or reserved footer space.");
+                    TestAssert.Equal(0d, edgeFade.Opacity, "A short or empty list must keep its last card fully visible.");
                     Save(window, $"ui-recommendation-pages-{width}-{songs}.png");
                     return;
                 }
@@ -185,10 +188,33 @@ namespace MajMusic.Tests
                 var scroll = list.GetVisualDescendants().OfType<ScrollViewer>().Single(item => ReferenceEquals(item.TemplatedParent, list));
                 var lane = browser.ContentViewport;
                 var cardSize = browser.GetVisualDescendants().OfType<SongCard>().First(card => card.IsEffectivelyVisible).Bounds.Size;
+                if (view.IsMobileLayout)
+                {
+                    var player = view.GetVisualDescendants().OfType<DrawerPlayerSlot>().Single();
+                    var fadeOrigin = edgeFade.TranslatePoint(default, window)!.Value;
+                    var playerTop = player.TranslatePoint(default, window)!.Value.Y;
+                    TestAssert.True(edgeFade.Opacity == 1 && !edgeFade.IsHitTestVisible
+                        && Math.Abs(fadeOrigin.Y - (playerTop - 24)) <= 1 && edgeFade.Bounds.Height == 24
+                        && edgeFade.Clip is RectangleGeometry clip && Math.Abs(clip.Rect.Width - lane.Width) <= 1 && clip.Rect.Height == 24
+                        && edgeFade.Background is ILinearGradientBrush gradient && gradient.GradientStops[0].Color.A == 0
+                        && gradient.GradientStops[1].Offset == .5 && gradient.GradientStops[1].Color == browser.BottomFadeBrush?.Color
+                        && gradient.GradientStops[^1].Color == browser.BottomFadeBrush?.Color,
+                        "The fixed portrait fade must begin two margins above the resting player and reach canvas color one margin above it.");
+                    scroll.Offset = new Vector(0, scroll.Extent.Height - scroll.Viewport.Height - edgeFade.Height / 2);
+                    Pump(window);
+                    TestAssert.True(edgeFade.Opacity is > 0 and < 1 && edgeFade.TranslatePoint(default, window) == fadeOrigin,
+                        "The fade must ease away in place as the last row approaches the viewport bottom.");
+                }
+                else
+                {
+                    TestAssert.True(edgeFade.Opacity == 0 && edgeFade.Height == 0 && edgeFade.Background is null,
+                        "The bordered desktop list must stay crisp while it scrolls.");
+                }
                 var footer = ScrollToFooter(window, browser, list);
                 AssertStableLane(browser, scroll, lane, cardSize, "The first full page and visible footer");
                 TestAssert.True(scroll.Offset.Y > 0 && browser.Bounds == viewport,
                     "Reaching the footer must scroll music content without reducing the browser viewport.");
+                TestAssert.Equal(0d, edgeFade.Opacity, "The final pagination controls must remain fully visible at the bottom.");
                 Save(window, $"ui-recommendation-pages-{width}-bottom.png");
                 Tap(window, PageButton(footer, 2));
                 TestAssert.True(model.RecommendationPageNumber == 2 && surface.TransitionProgress == 0 && surface.IncomingOffset > 0,
@@ -212,8 +238,16 @@ namespace MajMusic.Tests
                 {
                     var vertical = scroll.GetVisualDescendants().OfType<ScrollBar>()
                         .Single(bar => ReferenceEquals(bar.TemplatedParent, scroll) && bar.Orientation == Avalonia.Layout.Orientation.Vertical);
-                    TestAssert.True(vertical.IsVisible && vertical.Maximum == 0 && vertical.Opacity == 0 && !vertical.IsHitTestVisible,
-                        "A one-song last page must keep its empty scroll lane without painting or activating a useless scrollbar.");
+                    if (view.IsMobileLayout)
+                    {
+                        TestAssert.True(!vertical.IsVisible && Math.Abs(scroll.Bounds.Width - lane.Width) <= 1,
+                            "A one-song portrait page must keep the full lane without a vertical scrollbar.");
+                    }
+                    else
+                    {
+                        TestAssert.True(vertical.IsVisible && vertical.Maximum == 0 && vertical.Opacity == 0 && !vertical.IsHitTestVisible,
+                            "A one-song desktop page must keep its reserved scroll lane without painting an inactive scrollbar.");
+                    }
                 }
                 TestAssert.Equal(requests, workspace.RecommendationRequests.Count, "Selecting a cached recommendation page must send no new source request.");
                 footer = ScrollToFooter(window, browser, list);

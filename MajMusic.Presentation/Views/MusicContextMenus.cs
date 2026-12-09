@@ -186,7 +186,8 @@ namespace MajMusic.Presentation.Views
                 }, supportsRecycling: true)
             };
             ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
-            ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Auto);
+            ScrollViewer.SetVerticalScrollBarVisibility(list, target.FindAncestorOfType<MobileMusicView>() is null
+                ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden);
             TextSearch.SetTextBinding(list, new Binding(nameof(MusicPlaylist.Name)));
             Avalonia.Automation.AutomationProperties.SetName(list, "可编辑歌单");
             var dialog = new MusicMenuDialog { Title = "加入歌单", Content = list, BackdropBlur = 0 };

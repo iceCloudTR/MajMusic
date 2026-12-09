@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Media;
 using MajMusic.Core.Models;
+using SkiaSharp;
 using static MajMusicView.PlayfieldCoordinates;
 
 namespace MajMusicView
@@ -181,6 +182,7 @@ namespace MajMusicView
         {
             internal ArrowRun[] DrawRuns { get; } = BuildRuns(Template, Arrows.Length);
             internal Rect Bounds { get; } = CalculateBounds(Arrows);
+            internal SkiaArrow[] NativeArrows { get; } = IsWifi ? [] : Array.ConvertAll(Arrows, SkiaArrow.FromArrow);
 
             // A decoded skin usually provides every arrow. Only spend on vector paths when one is missing.
             private StreamGeometry?[]? _fallbackArrows;
@@ -247,6 +249,25 @@ namespace MajMusicView
         }
 
         internal readonly record struct ArrowRun(int First, int End, int Layer);
+
+        internal readonly record struct SkiaArrow(SKMatrix Transform, SKRect Destination)
+        {
+            internal static SkiaArrow FromArrow(Arrow arrow)
+            {
+                var matrix = arrow.Transform;
+                var bounds = arrow.Destination;
+                return new SkiaArrow(new SKMatrix
+                {
+                    ScaleX = (float)matrix.M11,
+                    SkewX = (float)matrix.M21,
+                    TransX = (float)matrix.M31,
+                    SkewY = (float)matrix.M12,
+                    ScaleY = (float)matrix.M22,
+                    TransY = (float)matrix.M32,
+                    Persp2 = 1
+                }, new SKRect((float)bounds.X, (float)bounds.Y, (float)bounds.Right, (float)bounds.Bottom));
+            }
+        }
 
         internal readonly record struct Arrow(Point Center, Size Size, double Rotation, double Facing, bool FlipX = false)
         {

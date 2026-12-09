@@ -106,37 +106,31 @@ namespace MajMusicView
         {
             private protected override void DrawSlices(ImmediateDrawingContext context, SKCanvas? canvas, SKPaint? paint)
             {
-                // The rail arrows share the same image and material. Preserve their order within one lease.
-                foreach (ref readonly var arrow in track.Arrows.AsSpan(first, end - first))
+                if (canvas is null)
                 {
-                    var slice = new SpriteSlice(Source, arrow.Destination);
-                    if (canvas is null)
+                    foreach (ref readonly var arrow in track.Arrows.AsSpan(first, end - first))
                     {
                         using var transform = context.PushPreTransform(arrow.Transform);
-                        DrawSlice(context, null, null, slice);
-                        continue;
+                        context.DrawBitmap(_texture.Bitmap, Source, arrow.Destination);
                     }
+                    return;
+                }
 
-                    var matrix = arrow.Transform;
-                    var save = canvas.Save();
-                    try
+                var sourcePixels = _texture.PixelRect(Source);
+                var projection = canvas.TotalMatrix;
+                var save = canvas.Save();
+                try
+                {
+                    // Arrows only change the matrix. Keep the clip and save state shared by the entire run.
+                    foreach (ref readonly var arrow in track.NativeArrows.AsSpan(first, end - first))
                     {
-                        canvas.Concat(new SKMatrix
-                        {
-                            ScaleX = (float)matrix.M11,
-                            SkewX = (float)matrix.M21,
-                            TransX = (float)matrix.M31,
-                            SkewY = (float)matrix.M12,
-                            ScaleY = (float)matrix.M22,
-                            TransY = (float)matrix.M32,
-                            Persp2 = 1
-                        });
-                        DrawSlice(context, canvas, paint, slice);
+                        canvas.SetMatrix(projection.PreConcat(arrow.Transform));
+                        canvas.DrawImage(_texture.Image, sourcePixels, arrow.Destination, Sampling, paint);
                     }
-                    finally
-                    {
-                        canvas.RestoreToCount(save);
-                    }
+                }
+                finally
+                {
+                    canvas.RestoreToCount(save);
                 }
             }
         }

@@ -9,6 +9,7 @@
              xmlns:theme="using:MajMusic.Presentation.Theme"
              xmlns:converters="using:MajMusic.Presentation.Converters"
              xmlns:data="using:Avalonia.Data.Converters"
+             xmlns:primitives="using:Avalonia.Controls.Primitives"
              xmlns:input="using:Avalonia.Input.TextInput"
              x:Class="MajMusic.Presentation.Views.MobileMusicView"
              x:Name="MobileRoot"
@@ -21,14 +22,21 @@
         <Style Selector="views|TransportCaption StackPanel#TransportCaptionLines">
             <Setter Property="Spacing" Value="2" />
         </Style>
+        <Style Selector="theme|PlaybackGlass.graphiteTransport ThemeVariantScope.transportNotation">
+            <Setter Property="RequestedThemeVariant" Value="Dark" />
+        </Style>
+        <Style Selector="theme|PlaybackGlass.graphiteTransport views|ChartSourceStrip">
+            <!-- Match the 20-DIP player radius after its 5-DIP bottom padding and 1-DIP border. -->
+            <Setter Property="FocusCornerRadius" Value="14" />
+        </Style>
+        <Style Selector="Border.songGrabber.majiGrabber">
+            <Setter Property="Background" Value="{DynamicResource MusicMajiGraphiteStitchBrush}" />
+        </Style>
     </UserControl.Styles>
     <UserControl.Resources>
+        <primitives:ScrollBarVisibility x:Key="MusicVerticalScrollBar">Hidden</primitives:ScrollBarVisibility>
+        <primitives:ScrollBarVisibility x:Key="MusicBrowseVerticalScrollBar">Hidden</primitives:ScrollBarVisibility>
         <converters:MusicDisplayConverter x:Key="MobileDisplay" />
-        <StreamGeometry x:Key="MobileHomeIcon">M 3,10 L 12,3 L 21,10 L 21,21 L 15,21 L 15,14 L 9,14 L 9,21 L 3,21 Z</StreamGeometry>
-        <StreamGeometry x:Key="MobilePlaylistIcon">M 4,5 L 16,5 M 4,10 L 16,10 M 4,15 L 11,15 M 17,13 L 17,21 M 13,17 L 21,17</StreamGeometry>
-        <StreamGeometry x:Key="MobileFolderIcon">M 3,7 L 9,7 L 11,5 L 21,5 L 21,20 L 3,20 Z</StreamGeometry>
-        <StreamGeometry x:Key="MobileAccountIcon">M 16,7 A 4,4 0 1 1 8,7 A 4,4 0 1 1 16,7 M 4,21 C 4,13 20,13 20,21</StreamGeometry>
-        <StreamGeometry x:Key="MobileSettingsIcon">M 4,6 L 20,6 M 4,12 L 20,12 M 4,18 L 20,18 M 8,3 L 8,9 M 16,9 L 16,15 M 10,15 L 10,21</StreamGeometry>
         <StreamGeometry x:Key="MobileSearchIcon">M 10,3 A 7,7 0 1 0 10,17 A 7,7 0 1 0 10,3 M 15,15 L 21,21</StreamGeometry>
         <StreamGeometry x:Key="MobileCloseIcon">M 5,5 L 19,19 M 19,5 L 5,19</StreamGeometry>
         <StreamGeometry x:Key="MobilePreviousIcon">M 6,5 L 6,19 M 18,5 L 8,12 L 18,19 Z</StreamGeometry>
@@ -36,7 +44,7 @@
         <StreamGeometry x:Key="MobileShuffleIcon">M 3,6 L 6,6 C 10,6 14,18 18,18 L 21,18 M 17,14 L 21,18 L 17,22 M 3,18 L 6,18 C 10,18 14,6 18,6 L 21,6 M 17,2 L 21,6 L 17,10</StreamGeometry>
         <StreamGeometry x:Key="MobileRepeatIcon">M 3,10 C 3,6 5,5 8,5 L 21,5 M 17,1 L 21,5 L 17,9 M 21,14 C 21,18 19,19 16,19 L 3,19 M 7,15 L 3,19 L 7,23</StreamGeometry>
         <DataTemplate x:Key="MobileHomeTemplate" x:DataType="vm:MainViewModel">
-            <Grid RowDefinitions="52,44,*,Auto" RowSpacing="8">
+            <Grid RowDefinitions="52,44,*" RowSpacing="8">
                 <arcm:Segmented x:Name="MobileHomeModes" SelectionChanged="OnHomeModeChanged"
                                 PointerReleased="OnHomeModePointerReleased" KeyDown="OnHomeModeKeyDown">
                     <arcm:SegmentedItem Content="推荐" />
@@ -64,18 +72,21 @@
                     <arcm:IconButton x:Name="MobileSearchButton" Classes="toolbarIcon" Icon="{StaticResource MobileSearchIcon}" Variant="Plain" RenderTransform="{x:Null}" Transitions="{x:Null}" Click="OnSearchClicked" AutomationProperties.Name="搜索音乐" />
                     <arcm:IconButton x:Name="MobileCancelSearchButton" Icon="{StaticResource MobileCloseIcon}" Variant="Plain" RenderTransform="{x:Null}" Transitions="{x:Null}" Click="OnSearchClicked" AutomationProperties.Name="关闭搜索" />
                 </theme:SearchRevealPanel>
-                <views:BrowseTracksView x:Name="MobileSongBrowser" Grid.Row="2" />
-                <views:LibrarySearchSuggestions x:Name="MobileSearchSuggestions" Grid.Row="2" ZIndex="1" Editor="{Binding #MobileSearchBox}" />
-                <theme:MetadataTransition x:Name="MobileBrowseFooterMotion" Grid.Row="3" MinHeight="36" ChangeKey="{Binding HomeMode}">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBlock Text="{Binding BrowseSummary}" Classes="mobileLabel" VerticalAlignment="Center" />
-                        <Panel Grid.Column="1" IsVisible="{Binding IsLibraryMode}">
-                            <arc:Button x:Name="MobileNewChart" Classes="quiet" MinHeight="36"
-                                        Content="{Binding NewChartActionText}" IsVisible="{Binding CanStartChartSource}"
-                                        Click="OnCreateChartFromLibrary" />
-                        </Panel>
-                    </Grid>
-                </theme:MetadataTransition>
+                <Grid Grid.Row="2" RowDefinitions="36,*">
+                    <theme:MetadataTransition x:Name="MobileBrowseSummaryMotion" ChangeKey="{Binding HomeMode}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="6,0">
+                            <TextBlock Text="{Binding BrowseSummary}" Classes="mobileLabel" VerticalAlignment="Center" />
+                            <Panel Grid.Column="1" IsVisible="{Binding IsLibraryMode}">
+                                <arc:Button x:Name="MobileNewChart" Classes="quiet" MinHeight="36"
+                                            Content="{Binding NewChartActionText}" IsVisible="{Binding CanStartChartSource}"
+                                            Click="OnCreateChartFromLibrary" />
+                            </Panel>
+                        </Grid>
+                    </theme:MetadataTransition>
+                    <views:BrowseTracksView x:Name="MobileSongBrowser" Grid.Row="1"
+                                            BottomFadeBrush="{DynamicResource MusicCanvasBrush}" BottomFadeHeight="24" />
+                    <views:LibrarySearchSuggestions x:Name="MobileSearchSuggestions" Grid.Row="1" ZIndex="1" Editor="{Binding #MobileSearchBox}" />
+                </Grid>
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="MobilePlaylistsTemplate" x:DataType="vm:MainViewModel">
@@ -90,7 +101,7 @@
                     <arc:Select Classes="mobilePicker" Size="Medium" Height="44" TextSelector="{x:Static converters:MusicSelectLabels.Endpoint}" ItemsSource="{Binding EndpointProfiles}" SelectedItem="{Binding SelectedEndpointProfile}" Placeholder="接入点" />
                     <arcm:Button Grid.Column="1" Content="刷新" Variant="Tinted" Command="{Binding RefreshCloudPlaylistsCommand}" />
                 </Grid>
-                <views:ResidentListBox x:Name="MobilePlaylistsList" Grid.Row="2" RowHeight="56" Classes="mobileList" ItemsSource="{Binding Playlists}" SelectedItem="{Binding SelectedPlaylist}" ContextRequested="OnPlaylistContextRequested" Loaded="OnPlaylistListLoaded" Holding="OnPlaylistHolding" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                <views:ResidentListBox x:Name="MobilePlaylistsList" Grid.Row="2" RowHeight="56" Classes="mobileList" ItemsSource="{Binding Playlists}" SelectedItem="{Binding SelectedPlaylist}" ContextRequested="OnPlaylistContextRequested" Loaded="OnPlaylistListLoaded" Holding="OnPlaylistHolding" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" />
                 <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <arcm:TextField Text="{Binding NewPlaylistName, Mode=TwoWay}" PlaceholderText="新歌单名称" />
                     <arcm:Button Grid.Column="1" Content="创建" Command="{Binding CreatePlaylistCommand}" />
@@ -98,7 +109,7 @@
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="MobileDirectoriesTemplate" x:DataType="vm:MainViewModel">
-            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="10">
                     <Border Classes="mobilePanel" Padding="9">
                         <StackPanel Spacing="8">
@@ -117,7 +128,7 @@
                         <arcm:Button Content="新增目录" Command="{Binding NewDirectoryCommand}" />
                         <arcm:Button Grid.Column="1" Content="读取全部" Variant="Tinted" Command="{Binding RescanCommand}" />
                     </Grid>
-                    <views:ResidentListBox x:Name="MobileDirectoriesList" Grid.Row="2" RowHeight="56" MinHeight="120" MaxHeight="220" Classes="mobileList" ItemsSource="{Binding DirectorySources}" SelectedItem="{Binding SelectedDirectory}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                    <views:ResidentListBox x:Name="MobileDirectoriesList" Grid.Row="2" RowHeight="56" MinHeight="120" MaxHeight="220" Classes="mobileList" ItemsSource="{Binding DirectorySources}" SelectedItem="{Binding SelectedDirectory}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" />
                     <Border Grid.Row="3" Classes="mobilePanel" Padding="9">
                         <theme:MetadataTransition x:Name="MobileDirectoryEditorMotion" ChangeKey="{Binding SelectedDirectory}">
                             <StackPanel Spacing="8">
@@ -151,7 +162,7 @@
                         </arcm:Switch>
                     </StackPanel>
                 </Grid>
-                <ScrollViewer x:Name="MobileEndpointCardsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="MobileEndpointCardsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
                     <StackPanel Spacing="12">
                         <arcm:Button Content="同步全部接入点" Variant="Tinted" Command="{Binding SynchronizeAllCommand}" />
                         <ItemsControl x:Name="MobileEndpointCardsList" ItemsSource="{Binding EndpointCards}">
@@ -213,14 +224,14 @@
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="MobileSettingsTemplate" x:DataType="vm:MainViewModel">
-            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
                 <StackPanel Spacing="14">
-                    <Border Classes="mobilePanel">
+                    <theme:InsetOutlineBorder Classes="mobilePanel" InsetOutlineBrush="{DynamicResource MusicMajiPaperStitchBrush}">
                         <StackPanel Spacing="12">
                             <TextBlock Text="外观" FontSize="17" FontWeight="SemiBold" />
                             <arc:Select Classes="mobilePicker" x:Name="MobileAppearancePicker" Size="Medium" Height="44" ItemsSource="{Binding AppearanceOptions}"
                                         TextSelector="{x:Static converters:MusicSelectLabels.Appearance}"
-                                        SelectedItem="{Binding SelectedAppearanceOption, Mode=TwoWay}" />
+                                        SelectedItem="{Binding SelectedAppearanceOption, Mode=TwoWay}" IsEnabled="{Binding CanChooseAppearance}" />
                             <TextBlock Text="视觉风格" FontSize="17" FontWeight="SemiBold" />
                             <views:MaterialPicker x:Name="MobileMaterialPicker" />
                             <TextBlock Text="列表格式" FontSize="17" FontWeight="SemiBold" />
@@ -233,8 +244,8 @@
                                          SelectedItem="{Binding SelectedSearchSourcePriorityOption, Mode=TwoWay}" />
                             <arc:Checkbox Content="谱面背景 PV" IsChecked="{Binding ShowPreviewVideo, Mode=TwoWay}" />
                         </StackPanel>
-                    </Border>
-                    <Border Classes="mobilePanel">
+                    </theme:InsetOutlineBorder>
+                    <theme:InsetOutlineBorder Classes="mobilePanel" InsetOutlineBrush="{DynamicResource MusicMajiPaperStitchBrush}">
                         <StackPanel Spacing="12">
                             <TextBlock Text="声音" FontSize="17" FontWeight="SemiBold" />
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -252,8 +263,8 @@
                             </Grid>
                             <TextBlock Text="{Binding AudioOutputNotice}" IsVisible="{Binding HasAudioOutputNotice}" Classes="mobileLabel" TextWrapping="Wrap" />
                         </StackPanel>
-                    </Border>
-                    <Border Classes="mobilePanel">
+                    </theme:InsetOutlineBorder>
+                    <theme:InsetOutlineBorder Classes="mobilePanel" InsetOutlineBrush="{DynamicResource MusicMajiPaperStitchBrush}">
                         <StackPanel Spacing="12">
                             <TextBlock Text="本地音乐" FontSize="17" FontWeight="SemiBold" />
                             <TextBlock Text="媒体目录" Classes="mobileLabel" />
@@ -265,7 +276,7 @@
                                         SelectedItem="{Binding SelectedLocalMediaCleanup, Mode=TwoWay}" />
                             <arcm:Button Content="清理本地音乐" Variant="Tinted" Command="{Binding CleanupLocalMediaCommand}" />
                         </StackPanel>
-                    </Border>
+                    </theme:InsetOutlineBorder>
                     <Border Classes="mobilePanel">
                         <views:AppUpdateSettings />
                     </Border>
@@ -312,42 +323,49 @@
     </UserControl.DataTemplates>
     <arcm:Page x:Name="MobilePage" IsScrollable="False" AvoidKeyboard="True">
         <arcm:Page.Header>
-            <arcm:Navbar x:Name="MobileNavbar" Classes="pageHeader" Title="MajMusic" IsVisible="{Binding !IsChartFullscreen}">
+            <theme:NavigationReveal x:Name="MobileHeaderReveal" IsExpanded="{Binding #MobileRoot.IsNavigationExpanded}">
+            <arcm:Navbar x:Name="MobileNavbar" Classes="pageHeader" Title="MajMusic">
                 <arcm:Navbar.Trailing>
                     <TextBlock x:Name="MobileHeaderStatus" Text="{Binding Status}" IsVisible="{Binding HasStatus}"
                                Classes="mobileLabel" FontSize="10" MaxWidth="100" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite" />
                 </arcm:Navbar.Trailing>
             </arcm:Navbar>
+            </theme:NavigationReveal>
         </arcm:Page.Header>
         <arcm:Page.Footer>
             <Grid RowDefinitions="Auto,Auto" IsVisible="{Binding !IsChartFullscreen}">
-                <theme:DrawerPlayerSlot x:Name="MobilePlayerSlot" Margin="12,6">
+                <theme:DrawerPlayerSlot x:Name="MobilePlayerSlot" Margin="12,0,12,12">
                     <Border CornerRadius="{Binding #MobileMiniPlayer.CornerRadius}"
                             Background="{DynamicResource MusicCanvasBrush}" IsHitTestVisible="False" />
-                    <theme:PlaybackGlass x:Name="MobileMiniPlayer" IsVisible="{Binding !IsChartFullscreen}" Track="{Binding #MobileRoot.DisplayedTransport.TransportTrack}" Material="{Binding MaterialPreference}" Body="{DynamicResource MusicFloatingBrush}"
-                                        BorderBrush="{DynamicResource MusicOpticalEdgeBrush}" BorderThickness="1" CornerRadius="20" Padding="11,9,11,5" RenderOptions.BitmapInterpolationMode="HighQuality">
+                    <theme:PlaybackGlass x:Name="MobileMiniPlayer" IsVisible="{Binding !IsChartFullscreen}" Track="{Binding #MobileRoot.DisplayedTransport.TransportTrack}" Material="{Binding MaterialPreference}"
+                                        BorderThickness="1" CornerRadius="20" Padding="11,9,11,5" RenderOptions.BitmapInterpolationMode="HighQuality">
                         <Grid x:Name="MobilePlayerRows" VerticalAlignment="Bottom" RowDefinitions="Auto,Auto,44,Auto,Auto">
-                            <Grid ColumnDefinitions="*,44,44,44" ColumnSpacing="2" MinHeight="44">
-                                <theme:MetadataTransition ChangeKey="{Binding #MobileRoot.DisplayedTransport.TransportTitle}" SecondaryKey="{Binding #MobileRoot.DisplayedTransport.TransportTrack, Converter={x:Static converters:MusicDisplayConverter.ChartCredit}}" VerticalAlignment="Center" HorizontalContentAlignment="Stretch">
+                            <Grid ColumnDefinitions="44,*,44,44,44" ColumnSpacing="2" MinHeight="44">
+                                <arc:Button x:Name="MobileMenuButton" Classes="icon navigationMenu" Classes.open="{Binding #MobileRoot.IsNavigationExpanded}"
+                                            Width="44" Height="44" VerticalAlignment="Center" CornerRadius="12"
+                                            LabelSwapMode="None" Click="OnToggleNavigationClicked" AutomationProperties.Name="导航菜单">
+                                    <theme:NavigationMenuGlyph Width="18" Height="18" Foreground="{DynamicResource MusicTransportInkBrush}" IsExpanded="{Binding #MobileRoot.IsNavigationExpanded}" />
+                                </arc:Button>
+                                <theme:MetadataTransition Grid.Column="1" ChangeKey="{Binding #MobileRoot.DisplayedTransport.TransportTitle}" SecondaryKey="{Binding #MobileRoot.DisplayedTransport.TransportTrack, Converter={x:Static converters:MusicDisplayConverter.ChartCredit}}" VerticalAlignment="Center" HorizontalContentAlignment="Stretch">
                                     <views:TransportCaption DataContext="{Binding #MobileRoot.DisplayedTransport}" />
                                 </theme:MetadataTransition>
-                                <arcm:IconButton Classes="lens lensLeading" x:Name="MobilePreviousButton" Grid.Column="1" Icon="{StaticResource MobilePreviousIcon}" Variant="Plain" RenderTransform="{x:Null}" Command="{Binding PreviousCommand}" AutomationProperties.Name="从头播放或上一首" />
-                                <arcm:Button Classes="lens lensPrimary" x:Name="MobilePlayPauseButton" Grid.Column="2" Height="44" VerticalAlignment="Center" CornerRadius="22" Command="{Binding TogglePlayPauseCommand}" Padding="0" RenderTransform="{x:Null}" AutomationProperties.Name="{Binding TransportButtonText}">
+                                <arcm:IconButton Classes="lens lensLeading" x:Name="MobilePreviousButton" Grid.Column="2" Icon="{StaticResource MobilePreviousIcon}" Variant="Plain" RenderTransform="{x:Null}" Command="{Binding PreviousCommand}" AutomationProperties.Name="从头播放或上一首" />
+                                <arcm:Button Classes="lens lensPrimary" x:Name="MobilePlayPauseButton" Grid.Column="3" Height="44" VerticalAlignment="Center" CornerRadius="22" Command="{Binding TogglePlayPauseCommand}" Padding="0" RenderTransform="{x:Null}" AutomationProperties.Name="{Binding TransportButtonText}">
                                     <theme:PlayPauseTransition x:Name="MobileTransportGlyphTransition" IsPlaying="{Binding #MobileRoot.DisplayedTransport.IsPlaying}" Width="20" Height="20">
                                         <Canvas DataContext="{Binding #MobileRoot.DisplayedTransport}" x:DataType="vm:ITransportReadout" Width="20" Height="20">
-                                            <Path Data="M 6,3 L 16,10 L 6,17 Z" Fill="{DynamicResource MusicActionInkBrush}" IsVisible="{Binding !IsPlaying}" />
-                                            <Path Data="M 5,3 L 8,3 L 8,17 L 5,17 Z M 12,3 L 15,3 L 15,17 L 12,17 Z" Fill="{DynamicResource MusicActionInkBrush}" IsVisible="{Binding IsPlaying}" />
+                                            <Path Classes="transportActionGlyph" Data="M 6,3 L 16,10 L 6,17 Z" IsVisible="{Binding !IsPlaying}" />
+                                            <Path Classes="transportActionGlyph" Data="M 5,3 L 8,3 L 8,17 L 5,17 Z M 12,3 L 15,3 L 15,17 L 12,17 Z" IsVisible="{Binding IsPlaying}" />
                                         </Canvas>
                                     </theme:PlayPauseTransition>
                                 </arcm:Button>
-                                <arcm:IconButton Classes="lens lensTrailing" x:Name="MobileNextButton" Grid.Column="3" Icon="{StaticResource MobileNextIcon}" Variant="Plain" RenderTransform="{x:Null}" Command="{Binding NextCommand}" AutomationProperties.Name="下一首" />
+                                <arcm:IconButton Classes="lens lensTrailing" x:Name="MobileNextButton" Grid.Column="4" Icon="{StaticResource MobileNextIcon}" Variant="Plain" RenderTransform="{x:Null}" Command="{Binding NextCommand}" AutomationProperties.Name="下一首" />
                             </Grid>
                             <theme:DrawerReveal x:Name="MobileAudioReveal" Grid.Row="1" Grid.ColumnSpan="2"
                                                 Progress="{Binding #MobileTrackSheet.ExpansionProgress}"
                                                 IsVisible="{Binding #MobileTrackSheet.ShowsExpandedContent}">
                                 <DockPanel x:Name="MobileDetailAudioInfo" Margin="0,2,0,0">
-                                    <TextBlock x:Name="MobileDetailCaption" DockPanel.Dock="Top" Margin="0,0,6,0" Classes="mobileLabel" FontSize="11"
+                                    <TextBlock x:Name="MobileDetailCaption" DockPanel.Dock="Left" Margin="0,0,6,0" Classes="mobileLabel transportReadout" FontSize="11" MaxWidth="150"
                                                IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static data:StringConverters.IsNotNullOrEmpty}}"
                                                TextTrimming="CharacterEllipsis">
                                         <TextBlock.Text>
@@ -356,7 +374,7 @@
                                             </MultiBinding>
                                         </TextBlock.Text>
                                     </TextBlock>
-                                    <TextBlock x:Name="MobileDetailDuration" DockPanel.Dock="Right" Margin="6,0,0,0" Classes="mobileLabel" FontSize="11"
+                                    <TextBlock x:Name="MobileDetailDuration" DockPanel.Dock="Right" Margin="6,0,0,0" Classes="mobileLabel transportReadout" FontSize="11"
                                                IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static data:StringConverters.IsNotNullOrEmpty}}">
                                         <TextBlock.Text>
                                             <MultiBinding Converter="{x:Static converters:MusicDisplayConverter.InspectedTrackDuration}">
@@ -364,49 +382,57 @@
                                             </MultiBinding>
                                         </TextBlock.Text>
                                     </TextBlock>
-                                    <TextBlock x:Name="MobileDetailEncoding" Classes="mobileLabel" FontSize="11"
+                                    <TextBlock x:Name="MobileDetailEncoding" Classes="mobileLabel transportReadout" FontSize="11"
                                                TextTrimming="PrefixCharacterEllipsis"
                                                Text="{Binding SelectedTrack, Converter={StaticResource MobileDisplay}, ConverterParameter=sourceAudio}" />
                                 </DockPanel>
                             </theme:DrawerReveal>
                             <Grid x:Name="MobileSeekRow" Grid.Row="2" ColumnDefinitions="36,*,36" ColumnSpacing="6" DataContext="{Binding #MobileRoot.DisplayedTransport}" x:DataType="vm:ITransportReadout">
-                                <TextBlock Text="{Binding PositionText}" Classes="mobileLabel" FontSize="10" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding PositionText}" Classes="mobileLabel transportReadout" FontSize="10" VerticalAlignment="Center" />
                                 <arc:Slider x:Name="MobilePlaybackTimeline" Grid.Column="1" IsVisible="{Binding !IsChartDurationPending}" Minimum="0" Maximum="{Binding DurationSeconds}" Value="{Binding TimelineCursor.Seconds, Mode=TwoWay}" IsEnabled="{Binding CanSeek}" Height="44" IsValueVisible="False" ThumbDiameter="14" TrackThickness="3" SmallChange="0.01" LargeChange="15" />
-                                <Border Grid.Column="1" IsVisible="{Binding IsChartDurationPending}" VerticalAlignment="Center" Height="3" CornerRadius="2" Background="{DynamicResource MusicLineBrush}" AutomationProperties.Name="正在读取歌曲时长" />
-                                <TextBlock Grid.Column="2" Text="{Binding DurationText}" Classes="mobileLabel" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                                <Border Grid.Column="1" Classes="transportPending" IsVisible="{Binding IsChartDurationPending}" VerticalAlignment="Center" Height="3" CornerRadius="2" AutomationProperties.Name="正在读取歌曲时长" />
+                                <TextBlock Grid.Column="2" Text="{Binding DurationText}" Classes="mobileLabel transportReadout" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right" />
                             </Grid>
                             <theme:DrawerReveal x:Name="MobileTimingReveal" Grid.Row="3" Grid.ColumnSpan="2"
                                                 Progress="{Binding #MobileTrackSheet.ExpansionProgress}">
-                                <views:ChartSourceStrip x:Name="MobileChartSourceStrip">
-                                    <views:ChartSourceStrip.IsVisible>
-                                        <MultiBinding Converter="{x:Static data:BoolConverters.And}">
-                                            <Binding Path="#MobileTrackSheet.ShowsExpandedContent" />
-                                            <Binding Path="#MobileSongDetails.IsChartPaneVisible" />
-                                            <Binding Path="!IsChartFullscreen" />
-                                            <Binding Path="!#MobileSongDetails.IsChartSourceOpen" />
-                                        </MultiBinding>
-                                    </views:ChartSourceStrip.IsVisible>
-                                </views:ChartSourceStrip>
+                                <ThemeVariantScope Classes="transportNotation">
+                                    <views:ChartSourceStrip x:Name="MobileChartSourceStrip">
+                                        <views:ChartSourceStrip.IsVisible>
+                                            <MultiBinding Converter="{x:Static data:BoolConverters.And}">
+                                                <Binding Path="#MobileTrackSheet.ShowsExpandedContent" />
+                                                <Binding Path="#MobileSongDetails.IsChartPaneVisible" />
+                                                <Binding Path="!IsChartFullscreen" />
+                                                <Binding Path="!#MobileSongDetails.IsChartSourceOpen" />
+                                            </MultiBinding>
+                                        </views:ChartSourceStrip.IsVisible>
+                                    </views:ChartSourceStrip>
+                                </ThemeVariantScope>
                             </theme:DrawerReveal>
                             <Grid x:Name="MobilePlayerStatus" Grid.Row="4">
-                                <TextBlock Text="{Binding PlaybackHint}" IsVisible="{Binding HasPlaybackHint}" Classes="mobileLabel" FontSize="10"
+                                <TextBlock Text="{Binding PlaybackHint}" IsVisible="{Binding HasPlaybackHint}" Classes="mobileLabel transportReadout" FontSize="10"
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding PlaybackHint}" />
                             </Grid>
                         </Grid>
                     </theme:PlaybackGlass>
                 </theme:DrawerPlayerSlot>
-                <arcm:Tabbar x:Name="MobileNavigationBar" Grid.Row="1" Height="60" SelectedIndex="{Binding #MobileRoot.SelectedSectionIndex, Mode=TwoWay}">
-                    <arcm:TabbarItem x:Name="MobileHomeNav" Content="主页" Icon="{StaticResource MobileHomeIcon}" />
-                    <arcm:TabbarItem x:Name="MobilePlaylistsNav" Content="歌单" Icon="{StaticResource MobilePlaylistIcon}" />
-                    <arcm:TabbarItem x:Name="MobileDirectoriesNav" Content="目录" Icon="{StaticResource MobileFolderIcon}" />
-                    <arcm:TabbarItem x:Name="MobileAccountsNav" Content="账号" Icon="{StaticResource MobileAccountIcon}" />
-                    <arcm:TabbarItem x:Name="MobileSettingsNav" Content="设置" Icon="{StaticResource MobileSettingsIcon}" />
-                </arcm:Tabbar>
+                <theme:NavigationReveal x:Name="MobileFooterReveal" Grid.Row="1" AnchorBottom="True" IsExpanded="{Binding #MobileRoot.IsNavigationExpanded}">
+                    <arcm:Tabbar x:Name="MobileNavigationBar" Height="52" SelectedIndex="{Binding #MobileRoot.SelectedSectionIndex, Mode=TwoWay}">
+                        <arcm:TabbarItem x:Name="MobileHomeNav" AutomationProperties.Name="主页" Icon="{DynamicResource NavigationHomeGlyph}" />
+                        <arcm:TabbarItem x:Name="MobilePlaylistsNav" AutomationProperties.Name="歌单" Icon="{DynamicResource NavigationPlaylistGlyph}" />
+                        <arcm:TabbarItem x:Name="MobileDirectoriesNav" AutomationProperties.Name="目录" Icon="{DynamicResource NavigationDirectoryGlyph}" />
+                        <arcm:TabbarItem x:Name="MobileAccountsNav" AutomationProperties.Name="账号" Icon="{DynamicResource NavigationAccountGlyph}" />
+                        <arcm:TabbarItem x:Name="MobileSettingsNav" AutomationProperties.Name="设置" Icon="{DynamicResource NavigationSettingsGlyph}" />
+                    </arcm:Tabbar>
+                </theme:NavigationReveal>
             </Grid>
         </arcm:Page.Footer>
         <arcm:Page.Overlay>
             <Panel x:Name="MobileDrawerOverlay">
+                <theme:DrawerScrim x:Name="MobileDrawerBackdrop" Background="#32000000" GapBackground="{DynamicResource MusicCanvasBrush}"
+                                  Opacity="0" IsHitTestVisible="False"
+                                  ClipToBounds="True" PointerPressed="OnDrawerBackdropPressed" />
                 <theme:InterruptibleSongSheet x:Name="MobileTrackSheet" MaxHeightFraction="1" Classes.practiceFull="{Binding IsChartFullscreen}">
+                  <ThemeVariantScope x:Name="MobileDrawerTheme">
                     <Grid RowDefinitions="Auto,*">
                         <StackPanel x:Name="MobileSongHeader" Spacing="6" Margin="8,0,8,8" VerticalAlignment="Top">
                             <StackPanel.IsVisible>
@@ -434,15 +460,17 @@
                                         </Panel>
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                        <TextBlock Text="{Binding SelectedTitle}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedTitle}" />
-                                        <TextBlock Text="{Binding SelectedTrack, Converter={x:Static converters:MusicDisplayConverter.ChartCredit}}" Classes="mobileLabel" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                        <TextBlock Text="{Binding SelectedTitle}" Foreground="{DynamicResource MusicTextBrush}" FontSize="16" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedTitle}" />
+                                        <TextBlock Text="{Binding SelectedTrack, Converter={x:Static converters:MusicDisplayConverter.ChartCredit}}" Foreground="{DynamicResource MusicMutedBrush}" FontSize="12"
+                                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                                     </StackPanel>
                                 </Grid>
                                 <arcm:IconButton x:Name="MobileDetailLikeButton" Grid.Column="1" Classes="sheetIcon favorite" Classes.active="{Binding IsSelectedFavorite}"
                                                  Icon="{x:Static arc:ArcIcons.Heart}" Command="{Binding ToggleFavoriteCommand}" />
                                 <arcm:IconButton x:Name="MobileDetailDownloadButton" Grid.Column="2" Classes="sheetIcon" Icon="{x:Static arc:ArcIcons.Download}"
                                                  Command="{Binding DownloadCommand}" ToolTip.Tip="下载音频" AutomationProperties.Name="下载音频" />
-                                <arcm:IconButton x:Name="MobileDetailAddButton" Grid.Column="3" Classes="sheetIcon" IsEnabled="{Binding IsIdle}" Icon="{StaticResource MobilePlaylistIcon}"
+                                <arcm:IconButton x:Name="MobileDetailAddButton" Grid.Column="3" Classes="sheetIcon" IsEnabled="{Binding IsIdle}" Icon="{DynamicResource NavigationPlaylistGlyph}"
                                                  Click="OnAddToPlaylistClicked" ToolTip.Tip="加入歌单" AutomationProperties.Name="加入歌单" />
                                 <arcm:IconButton x:Name="MobileDetailDetentButton" Grid.Column="4" Classes="sheetIcon detent"
                                                  Classes.expanded="{Binding #MobileTrackSheet.IsExpanded}" Click="OnToggleExpandedDetailsClicked" />
@@ -488,6 +516,7 @@
                                                    Opacity="{Binding ExpansionProgress, ElementName=MobileTrackSheet}" />
                         </theme:DrawerDetailsViewport>
                     </Grid>
+                  </ThemeVariantScope>
                 </theme:InterruptibleSongSheet>
                 <Border x:Name="MobilePlayerGrabber" Classes="songGrabber" VerticalAlignment="Top" Margin="0,8,0,0" IsVisible="False">
                     <Border.RenderTransform>

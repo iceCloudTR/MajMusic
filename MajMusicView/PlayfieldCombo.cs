@@ -84,10 +84,11 @@ namespace MajMusicView
                 var ink = shape.Bounds;
                 shape.Transform = new MatrixTransform(Matrix.CreateScale(DigitWidthScale, 1)
                     * Matrix.CreateTranslation(DigitGap / 2 - ink.Left * DigitWidthScale, 0));
-                digits[index] = new NumberGlyph(shape, ink.Width * DigitWidthScale + DigitGap);
+                digits[index] = new NumberGlyph(PrepareGlyph(shape, DigitPaint), ink.Width * DigitWidthScale + DigitGap);
             }
 
-            return new ComboFace(header, Matrix.CreateTranslation(-bounds.Center.X, -27.5 - bounds.Bottom), digits);
+            return new ComboFace(PrepareGlyph(header, HeaderPaint),
+                Matrix.CreateTranslation(-bounds.Center.X, -27.5 - bounds.Bottom), digits);
         }
 
         private static Geometry ReadHeader(SKFont font)
@@ -112,26 +113,31 @@ namespace MajMusicView
             return Geometry.Parse("F1 " + path.ToSvgPathData());
         }
 
-        private static void DrawGlyph(DrawingContext context, Geometry shape, GlyphPaint paint, Matrix placement)
+        private static GlyphShape PrepareGlyph(Geometry shape, GlyphPaint paint) =>
+            new(shape, shape.GetWidenedGeometry(paint.Rim));
+
+        private static void DrawGlyph(DrawingContext context, GlyphShape shape, GlyphPaint paint, Matrix placement)
         {
             using var transform = context.PushTransform(placement);
             using (context.PushTransform(paint.ShadowPlacement))
             {
-                context.DrawGeometry(Brushes.Black, paint.Shadow, shape);
+                context.DrawGeometry(Brushes.Black, null, shape.Fill);
+                context.DrawGeometry(Brushes.Black, null, shape.Stroke);
             }
-            context.DrawGeometry(Outline, paint.Rim, shape);
-            context.DrawGeometry(Ink, null, shape);
+            context.DrawGeometry(Outline, null, shape.Fill);
+            context.DrawGeometry(Outline, null, shape.Stroke);
+            context.DrawGeometry(Ink, null, shape.Fill);
         }
 
         private sealed class GlyphPaint(double thickness, Vector shadowOffset)
         {
             internal IPen Rim { get; } = new Pen(Outline, thickness, lineJoin: PenLineJoin.Round).ToImmutable();
-            internal IPen Shadow { get; } = new Pen(Brushes.Black, thickness, lineJoin: PenLineJoin.Round).ToImmutable();
             internal Matrix ShadowPlacement { get; } = Matrix.CreateTranslation(shadowOffset);
         }
 
-        private sealed record ComboFace(Geometry Header, Matrix HeaderPlacement, NumberGlyph[] Digits);
-        private readonly record struct NumberGlyph(Geometry Shape, double Advance);
-        private readonly record struct PlacedDigit(Geometry Shape, Matrix Placement);
+        private sealed record ComboFace(GlyphShape Header, Matrix HeaderPlacement, NumberGlyph[] Digits);
+        private readonly record struct GlyphShape(Geometry Fill, Geometry Stroke);
+        private readonly record struct NumberGlyph(GlyphShape Shape, double Advance);
+        private readonly record struct PlacedDigit(GlyphShape Shape, Matrix Placement);
     }
 }

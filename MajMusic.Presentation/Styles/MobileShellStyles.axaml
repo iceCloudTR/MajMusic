@@ -56,6 +56,9 @@
     <Style Selector="arcm|TabbarItem">
         <Setter Property="arc:ArcMotion.Level" Value="Reduced" />
     </Style>
+    <Style Selector="arcm|Tabbar#MobileNavigationBar arcm|TabbarItem /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
     <Style Selector="arcm|TabbarItem, arcm|SegmentedItem">
         <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
     </Style>
@@ -82,28 +85,29 @@
         <Setter Property="CornerRadius" Value="20" />
         <Setter Property="Template">
             <ControlTemplate TargetType="theme:InterruptibleSongSheet">
-                <Grid>
-                    <theme:DrawerScrim Name="PART_DrawerBackdrop" Background="{arcm:SheetTokenResource ScrimColor}" Opacity="0" />
-                    <Border Margin="{TemplateBinding PanelGutter}" CornerRadius="{TemplateBinding CornerRadius}" ClipToBounds="True">
+                <Border Margin="{TemplateBinding PanelGutter}" CornerRadius="{TemplateBinding CornerRadius}" ClipToBounds="True">
+                    <Panel>
+                        <theme:SongSheetFace Name="PART_Surface" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" IsHitTestVisible="False" />
                         <Border Name="PART_Panel" VerticalAlignment="Bottom" ClipToBounds="True" IsVisible="False"
                                 Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
-                            <Grid>
-                                <Border Name="PART_Surface" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
-                                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" IsHitTestVisible="False" />
-                                <DockPanel Margin="{TemplateBinding BorderThickness}">
-                                    <Border Name="PART_Handle" DockPanel.Dock="Top" Background="Transparent" MinHeight="28" />
-                                    <Border Name="PART_SafeArea" DockPanel.Dock="Bottom" Height="{TemplateBinding EffectiveSafeAreaBottom}" />
-                                    <ScrollViewer Name="PART_Body" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                                        <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
-                                                          ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" />
-                                    </ScrollViewer>
-                                </DockPanel>
-                            </Grid>
+                            <DockPanel Margin="{TemplateBinding BorderThickness}">
+                                <Border Name="PART_Handle" DockPanel.Dock="Top" Background="Transparent" MinHeight="28" />
+                                <Border Name="PART_SafeArea" DockPanel.Dock="Bottom" Height="{TemplateBinding EffectiveSafeAreaBottom}" />
+                                <ScrollViewer Name="PART_Body" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
+                                    <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                                      ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" />
+                                </ScrollViewer>
+                            </DockPanel>
                         </Border>
-                    </Border>
-                </Grid>
+                    </Panel>
+                </Border>
             </ControlTemplate>
         </Setter>
+    </Style>
+    <Style Selector=":is(arcm|Sheet)#MobileTrackSheet:not(.practiceFull) /template/ theme|SongSheetFace#PART_Surface">
+        <Setter Property="OuterOutlineBrush" Value="{DynamicResource MusicPanelCardBorderBrush}" />
+        <Setter Property="InsetOutlineBrush" Value="{DynamicResource MusicMajiPaperStitchBrush}" />
     </Style>
     <Style Selector=":is(arcm|Sheet)#MobileTrackSheet.practiceFull">
         <Setter Property="Background" Value="{DynamicResource MusicCanvasBrush}" />
@@ -115,9 +119,10 @@
 
     <Style Selector="Border.mobilePanel">
         <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
-        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicPanelCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="CornerRadius" Value="{DynamicResource MusicMobilePanelCardRadius}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource MusicPanelCardShadow}" />
         <Setter Property="Padding" Value="13" />
     </Style>
     <Style Selector="TextBlock.mobileLabel">

@@ -9,12 +9,16 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using MajMusic.Core.Models;
 using MajMusic.Presentation.ViewModels;
+using TKCode.Arc.DesignTokens;
 
 namespace MajMusic.Presentation.Theme
 {
     /// <summary>Paints a faint reflection of the playing cover inside the transport's frame.</summary>
-    public sealed class PlaybackGlass : Border
+    public sealed class PlaybackGlass : InsetOutlineBorder
     {
+        private static readonly IBrush GraphiteTrack = new SolidColorBrush(Color.Parse("#8997A9")).ToImmutable();
+        private static readonly IBrush GraphiteProgress = new SolidColorBrush(Color.Parse("#EEF3F7")).ToImmutable();
+
         /// <summary>Identifies the active music or chart independently of the song being inspected.</summary>
         public static readonly StyledProperty<MusicTrack?> TrackProperty = AvaloniaProperty.Register<PlaybackGlass, MusicTrack?>(nameof(Track));
         /// <summary>Identifies the neutral pane color used when there is no artwork.</summary>
@@ -66,6 +70,9 @@ namespace MajMusic.Presentation.Theme
         public Bitmap? Artwork => _artwork;
 
         /// <inheritdoc />
+        protected override Type StyleKeyOverride => typeof(PlaybackGlass);
+
+        /// <inheritdoc />
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnAttachedToVisualTree(e);
@@ -85,6 +92,21 @@ namespace MajMusic.Presentation.Theme
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
             base.OnPropertyChanged(change);
+            if (change.Property == MaterialProperty)
+            {
+                var graphite = Material == SurfaceStyle.Maji;
+                Classes.Set("graphiteTransport", graphite);
+                if (graphite)
+                {
+                    Resources[ArcDesignTokenKind.ControlTrack] = GraphiteTrack;
+                    Resources[ArcDesignTokenKind.ControlFill] = GraphiteProgress;
+                }
+                else
+                {
+                    Resources.Remove(ArcDesignTokenKind.ControlTrack);
+                    Resources.Remove(ArcDesignTokenKind.ControlFill);
+                }
+            }
             if (change.Property == BodyProperty || change.Property == MaterialProperty)
             {
                 UpdateFace();
@@ -268,6 +290,12 @@ namespace MajMusic.Presentation.Theme
         {
             var oldFace = _faceTexture;
             _faceTexture = null;
+            if (Material == SurfaceStyle.Maji)
+            {
+                Background = Body;
+                oldFace?.Dispose();
+                return;
+            }
             if (Material == SurfaceStyle.GaussianBlur && Body is { } frost && Artwork is { } cover)
             {
                 _faceTexture = FrostedArtwork.CreateImage(cover, frost.Color);

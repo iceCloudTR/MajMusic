@@ -1,6 +1,9 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:primitives="using:Avalonia.Controls.Primitives">
     <Styles.Resources>
+        <primitives:ScrollBarVisibility x:Key="MusicVerticalScrollBar">Auto</primitives:ScrollBarVisibility>
+        <primitives:ScrollBarVisibility x:Key="MusicBrowseVerticalScrollBar">Visible</primitives:ScrollBarVisibility>
         <ControlTheme x:Key="QuietScrollPage" TargetType="RepeatButton">
             <Setter Property="Focusable" Value="False" />
             <Setter Property="Template"><ControlTemplate><Border Background="Transparent" /></ControlTemplate></Setter>

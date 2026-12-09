@@ -920,7 +920,8 @@ namespace MajMusic.Tests
         {
             var cards = list.GetVisualDescendants().OfType<SongCommentRow>().Where(row => row.IsEffectivelyVisible)
                 .Select(row => row.FindControl<Border>("CommentCard")!).ToArray();
-            TestAssert.True(cards.Length > 0 && cards.All(card => card.CornerRadius == new CornerRadius(12)
+            TestAssert.True(cards.Length > 0 && cards.All(card => card.TryFindResource("MusicPanelCardRadius", card.ActualThemeVariant, out var radius)
+                && radius is CornerRadius corner && card.CornerRadius == corner
                 && card.BorderThickness == MusicGeometry.OutlineThickness && card.Background is ISolidColorBrush { Color.A: > 0 }),
                 "The shared comment row must render a filled card with a uniform rounded outline.");
             return cards;

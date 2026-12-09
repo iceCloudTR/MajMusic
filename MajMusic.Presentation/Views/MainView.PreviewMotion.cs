@@ -31,6 +31,7 @@ namespace MajMusic.Presentation.Views
 
         private async Task WaitForChartViewportAsync(TimeSpan quietPeriod, CancellationToken token)
         {
+            var owner = _chartViewportOwner!;
             while (true)
             {
                 // A command can set the detail state before its layout and flight have been posted.
@@ -43,7 +44,7 @@ namespace MajMusic.Presentation.Views
                 {
                     continue;
                 }
-                await Task.Delay(quietPeriod, token);
+                await owner.WaitForChartQuietIntervalAsync(quietPeriod, token);
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 token.ThrowIfCancellationRequested();
                 if (motion == ReadChartMotion())

@@ -20,10 +20,33 @@ namespace MajMusic.Android
     {
         private MainViewModel? _player;
         private ScreenOrientation? _beforePractice;
+        private ChartDisplayRefresh? _chartDisplayRefresh;
+        private bool _resumed;
 
         private void OnPracticeChanged(object? sender, PropertyChangedEventArgs args)
         {
             if (args.PropertyName == nameof(MainViewModel.IsChartFullscreen)) ApplyPracticeOrientation();
+            if (args.PropertyName is nameof(MainViewModel.IsPlaying) or nameof(MainViewModel.IsSongChartPreviewSelected))
+            {
+                RunOnUiThread(UpdateChartRefresh);
+            }
+        }
+
+        private void UpdateChartRefresh()
+        {
+            var active = _resumed && HasWindowFocus && _player is { IsSongChartPreviewSelected: true, IsPlaying: true };
+            if (active)
+            {
+                _chartDisplayRefresh ??= new ChartDisplayRefresh(this);
+            }
+            _chartDisplayRefresh?.Update(active);
+        }
+
+        /// <inheritdoc />
+        public override void OnWindowFocusChanged(bool hasFocus)
+        {
+            base.OnWindowFocusChanged(hasFocus);
+            UpdateChartRefresh();
         }
 
         private void ApplyPracticeOrientation()
@@ -56,6 +79,7 @@ namespace MajMusic.Android
         protected override void OnResume()
         {
             base.OnResume();
+            _resumed = true;
             var application = Avalonia.Application.Current as MobileApplication;
             application?.Diagnostics?.RecordEvent(DiagnosticArea.Application, DiagnosticAction.Foreground, DiagnosticResult.Changed);
             if (_player is null && application?.Player is { } player)
@@ -64,12 +88,15 @@ namespace MajMusic.Android
                 player.PropertyChanged += OnPracticeChanged;
                 ApplyPracticeOrientation();
             }
+            UpdateChartRefresh();
             AndroidStorageAccess.Instance.OnActivityResumed(this);
         }
 
         /// <summary>Records departure to the system storage page without starting another permission request.</summary>
         protected override void OnPause()
         {
+            _resumed = false;
+            UpdateChartRefresh();
             base.OnPause();
             AndroidStorageAccess.Instance.OnActivityPaused(this);
         }

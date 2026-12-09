@@ -189,6 +189,7 @@ namespace MajMusic.Tests
                     TestAssert.True(cue.Reveal == 1 && cue.GlyphScale == 1 && cue.MotionUpdate.IsCompleted,
                         "A recycled card with an existing cached download must show its completed check immediately without replaying another song's response.");
                     AssertGeometry(card, button, bounds, paneBounds);
+                    AssertMajiSelection(window, card, cached, feedback);
                 }
                 finally
                 {
@@ -197,6 +198,65 @@ namespace MajMusic.Tests
 
                 return true;
             }, timeout.Token);
+        }
+
+        private static void AssertMajiSelection(Window window, SongCard card, SongCardViewModel model, CardFeedbackBorder feedback)
+        {
+            MajMusicTheme.ApplyMaterial(SurfaceStyle.Maji);
+            model.IsSelected = true;
+            Pump(window);
+
+            var info = card.FindControl<Grid>("CardInformationPane")!;
+            var download = card.FindControl<Border>("CardDownloadFill")!;
+            var label = info.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Classes.Contains("cardTitle"));
+            var cue = card.FindControl<DownloadCompletionCue>("CardCompletionCue")!;
+            TestAssert.True(info.Background is ISolidColorBrush { Color: var background } && background == Color.Parse("#4B5363")
+                && download.Background is ISolidColorBrush { Color: var cached } && cached == Color.Parse("#435857"),
+                "MAJI selection must retain a distinct dark download fill over the graphite information pane.");
+            TestAssert.True(label.Foreground is ISolidColorBrush { Color: var title } && title == Color.Parse("#F7F3E8")
+                && cue.Accent is ISolidColorBrush { Color: var check } && check == Color.Parse("#E3E8ED"),
+                "MAJI's selected card title and download check must stay legible over graphite.");
+            TestAssert.True(feedback.SelectionOutline?.DashStyle?.Dashes?.Count == 2,
+                "The selected outline reuses the existing feedback surface's dashed pen.");
+            TestAssert.True(HasPaintedStitches(window, card),
+                "The compositor must draw repeated light stitches and gaps along the selected card.");
+
+            model.IsSelected = false;
+            Pump(window);
+            TestAssert.True(info.Background is ISolidColorBrush { Color: var idle } && idle == Color.Parse("#FFFEFB")
+                && download.Background is ISolidColorBrush { Color: var available } && available == Color.Parse("#E6EEEB"),
+                "Deselecting must restore the paper card and its original download fill.");
+            TestAssert.True(!HasPaintedStitches(window, card),
+                "A deselected card cannot retain another song's stitched outline.");
+        }
+
+        private static bool HasPaintedStitches(Window window, SongCard card)
+        {
+            var origin = card.TranslatePoint(default, window)!.Value;
+            using var frame = window.CaptureRenderedFrame()!;
+            using var encoded = new MemoryStream();
+            frame.Save(encoded, PngBitmapEncoderOptions.Default);
+            using var pixels = SKBitmap.Decode(encoded.ToArray());
+            for (var row = 3; row <= 4; row++)
+            {
+                var runs = 0;
+                var previousIsStitch = false;
+                for (var x = (int)(origin.X + card.Bounds.Width * .55); x < origin.X + card.Bounds.Width * .9; x++)
+                {
+                    var pixel = pixels.GetPixel(x, (int)origin.Y + row);
+                    var isStitch = pixel.Red is > 110 and < 180 && pixel.Green > 128 && pixel.Blue > 135;
+                    if (isStitch && !previousIsStitch)
+                    {
+                        runs++;
+                    }
+                    previousIsStitch = isStitch;
+                }
+                if (runs >= 8)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Requires confirmation ink and complete artwork below the former animated label clip.</summary>

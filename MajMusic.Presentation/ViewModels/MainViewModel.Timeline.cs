@@ -79,7 +79,7 @@ namespace MajMusic.Presentation.ViewModels
                 {
                     return _chartPosition;
                 }
-                return PendingMusic?.Position ?? _committedSeek?.Seconds ?? ClampPosition(_playbackSnapshot.Position.TotalSeconds);
+                return PendingMusic?.Position ?? _committedSeek?.Seconds ?? ClampPosition(ReturningMusicPosition ?? _playbackSnapshot.Position.TotalSeconds);
             }
             set
             {
@@ -102,6 +102,16 @@ namespace MajMusic.Presentation.ViewModels
                 }
 
                 NotifyPositionChanged();
+            }
+        }
+
+        /// <summary>Preserves the chart's last position until the matching music transport confirms its seek.</summary>
+        private double? ReturningMusicPosition
+        {
+            get
+            {
+                var cursor = Volatile.Read(ref _returningSong);
+                return cursor is not null && SamePreviewTrack(cursor.Track, _playbackSnapshot.Track) ? cursor.Position : null;
             }
         }
         /// <summary>Gets the formatted backend position or current user preview.</summary>

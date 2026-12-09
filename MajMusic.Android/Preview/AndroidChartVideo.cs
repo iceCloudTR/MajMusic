@@ -27,7 +27,25 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
 
     internal void Start(Context context, string path, Func<double> clock, Func<bool> playing, Func<bool> active, Action onUnavailable)
     {
-        _worker = Task.Run(() => DecodeAsync(context, path, clock, playing, active, onUnavailable, _lifetime.Token));
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                Decode(context, path, clock, playing, active, onUnavailable, _lifetime.Token);
+                completion.SetResult();
+            }
+            catch (Exception exception)
+            {
+                completion.SetException(exception);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "MajMusic PV"
+        };
+        _worker = completion.Task;
+        worker.Start();
     }
 
     internal void Refresh()
@@ -36,18 +54,28 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
         catch (SemaphoreFullException) { }
     }
 
-    private async Task DecodeAsync(Context context, string path, Func<double> clock, Func<bool> playing, Func<bool> active,
+    private void Decode(Context context, string path, Func<double> clock, Func<bool> playing, Func<bool> active,
         Action onUnavailable, CancellationToken token)
     {
+        try
+        {
+            // Keep the synchronous codec and frame pacing on one worker, slightly below UI and render priority.
+            global::Android.OS.Process.SetThreadPriority(global::Android.OS.ThreadPriority.LessFavorable);
+        }
+        catch (Java.Lang.SecurityException)
+        {
+            // Some devices keep app-owned threads at their default priority.
+        }
+
         try
         {
             do
             {
                 if (active())
                 {
-                    await DecodeWhileActiveAsync(context, path, clock, playing, active, token).ConfigureAwait(false);
+                    DecodeWhileActive(context, path, clock, playing, active, token);
                 }
-                await _updated.WaitAsync(token).ConfigureAwait(false);
+                _updated.Wait(token);
             } while (!token.IsCancellationRequested);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -62,7 +90,7 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
     }
 
     // Retain the displayed bitmap during pauses, and give the hardware codec back while idle.
-    private async Task DecodeWhileActiveAsync(Context context, string path, Func<double> clock, Func<bool> playing,
+    private void DecodeWhileActive(Context context, string path, Func<double> clock, Func<bool> playing,
         Func<bool> active, CancellationToken token)
     {
         using var decoder = new AndroidChartDecoder(context, path, video: true);
@@ -116,7 +144,7 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
                 }
                 else
                 {
-                    await PublishReplacementAsync(token).ConfigureAwait(false);
+                    PublishReplacement(token);
                 }
                 // The chart surface coalesces these notifications before invalidating on the UI thread.
                 if (!token.IsCancellationRequested && active())
@@ -131,7 +159,10 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
             var advancing = playing() && !decoder.Ended && target < decoder.DurationUs - 2 * decoder.HalfFrameUs;
             // Keep the video period inclusive of decoding and bitmap updates.
             var delay = advancing ? Math.Max(0, FrameIntervalMs - (int)Stopwatch.GetElapsedTime(frameStarted).TotalMilliseconds) : 5_000;
-            if (!await _updated.WaitAsync(delay, token).ConfigureAwait(false) && !advancing) return;
+            if (!_updated.Wait(delay, token) && !advancing)
+            {
+                return;
+            }
         }
     }
 
@@ -170,13 +201,13 @@ internal sealed class AndroidChartVideo : IAsyncDisposable
 
     /// <summary>Installs a fully prepared bitmap on the UI thread when its dimensions change.</summary>
     /// <param name="token">Cancels publishing when the preview closes.</param>
-    private async Task PublishReplacementAsync(CancellationToken token)
+    private void PublishReplacement(CancellationToken token)
     {
         var next = new WriteableBitmap(_size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
         try
         {
             CopyPixels(next);
-            await Dispatcher.UIThread.InvokeAsync(() => Interlocked.Exchange(ref _frame, next)?.Dispose(),
+            Dispatcher.UIThread.Invoke(() => Interlocked.Exchange(ref _frame, next)?.Dispose(),
                 DispatcherPriority.Render, token);
         }
         finally

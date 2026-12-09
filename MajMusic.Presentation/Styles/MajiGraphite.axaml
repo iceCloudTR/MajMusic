@@ -1,0 +1,31 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:arcTokens="using:TKCode.Arc.DesignTokens">
+    <SolidColorBrush x:Key="MusicPanelBrush" Color="#4B5363" />
+    <SolidColorBrush x:Key="MusicPanelCardBorderBrush" Color="#6E7987" />
+    <SolidColorBrush x:Key="MusicMajiPaperStitchBrush" Color="#9EA9B5" />
+    <SolidColorBrush x:Key="MusicFloatingBrush" Color="#525E71" />
+    <SolidColorBrush x:Key="MusicRaisedBrush" Color="#536074" />
+    <SolidColorBrush x:Key="MusicWellBrush" Color="#424B5A" />
+    <SolidColorBrush x:Key="MusicTextBrush" Color="#F7F3E8" />
+    <SolidColorBrush x:Key="MusicMutedBrush" Color="#E3E8ED" />
+    <SolidColorBrush x:Key="MusicAccentBrush" Color="#D2E0EB" />
+    <SolidColorBrush x:Key="MusicAccentTextBrush" Color="#303944" />
+    <SolidColorBrush x:Key="MusicSelectionBrush" Color="#586579" />
+    <SolidColorBrush x:Key="MusicSelectionFace" Color="#586579" />
+    <SolidColorBrush x:Key="MusicHairlineBrush" Color="#8591A2" />
+    <SolidColorBrush x:Key="MusicOpticalEdgeBrush" Color="#8591A2" />
+    <SolidColorBrush x:Key="MusicRimLeading" Color="#8591A2" />
+    <SolidColorBrush x:Key="MusicRimTrailing" Color="#8591A2" />
+    <SolidColorBrush x:Key="MusicRimLowerLeading" Color="#8591A2" />
+    <SolidColorBrush x:Key="MusicRimLowerTrailing" Color="#8591A2" />
+    <SolidColorBrush x:Key="MusicControlFace" Color="#525E71" />
+    <SolidColorBrush x:Key="MusicPrimaryFace" Color="#F3F0E9" />
+    <SolidColorBrush x:Key="MusicActionBrush" Color="#F3F0E9" />
+    <SolidColorBrush x:Key="MusicActionInkBrush" Color="#303944" />
+    <SolidColorBrush x:Key="{x:Static arcTokens:ArcDesignTokenKind.Foreground}" Color="#F7F3E8" />
+    <SolidColorBrush x:Key="{x:Static arcTokens:ArcDesignTokenKind.TextSecondary}" Color="#E3E8ED" />
+    <SolidColorBrush x:Key="{x:Static arcTokens:ArcDesignTokenKind.TextMuted}" Color="#C9D3DF" />
+    <SolidColorBrush x:Key="{x:Static arcTokens:ArcDesignTokenKind.Surface}" Color="#4B5363" />
+    <SolidColorBrush x:Key="{x:Static arcTokens:ArcDesignTokenKind.SurfaceMuted}" Color="#424B5A" />
+</ResourceDictionary>

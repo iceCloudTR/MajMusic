@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MajMusic.Core.Models;
@@ -77,6 +78,26 @@ namespace MajMusic.Tests
                     model.SelectedTrack = selected;
                     Layout(window);
                     CheckSingleGrabber(window, mobile, grabber, player);
+                    mobile.OpenTrackDetails();
+                    await ((InterruptibleSongSheet)sheet).SheetUpdate.WaitAsync(timeout.Token);
+                    Layout(window);
+                    var separateFace = sheet.GetVisualDescendants().OfType<SongSheetFace>().Single();
+                    TestAssert.True(separateFace.Opacity == 1 && separateFace.Background is ISolidColorBrush faceBrush
+                        && faceBrush.Color == Color.Parse("#FFFEFB")
+                        && mobile.FindControl<ThemeVariantScope>("MobileDrawerTheme")!.ActualThemeVariant == ThemeVariant.Light,
+                        "Inspecting another song keeps a separate light card above the existing player.");
+                    CheckBackdropAcrossSeam(window, mobile);
+                    var separatePlayer = player.TranslatePoint(default, window)!.Value;
+                    CheckDetachedBottomOutline(window, separateFace, separatePlayer.Y);
+                    var lowerGutter = new Point(separatePlayer.X / 2, separatePlayer.Y + player.Bounds.Height / 2);
+                    var backdrop = mobile.FindControl<DrawerScrim>("MobileDrawerBackdrop")!;
+                    TestAssert.True(ReferenceEquals(window.InputHitTest(lowerGutter), backdrop),
+                        "The full backdrop must accept dismissal next to the lower player card.");
+                    Swipe(window, lowerGutter, default);
+                    await ((InterruptibleSongSheet)sheet).SheetUpdate.WaitAsync(timeout.Token);
+                    Layout(window);
+                    TestAssert.True(!sheet.IsOpen && model.PlaybackTrack?.Id == playing.Id,
+                        "Dismissing the independent details from the lower gutter must preserve the active track.");
                     await CheckPlayerPullAsync(window, mobile, player, (InterruptibleSongSheet)sheet, timeout.Token);
                     model.SelectedTrack = selected;
                     Swipe(window, CenterInWindow(grabber, window), new Vector(0, -90));
@@ -113,8 +134,9 @@ namespace MajMusic.Tests
                     Layout(window);
                     TestAssert.True(((InterruptibleSongSheet)sheet).IsExpanded && model.IsSongDetailsExpanded,
                         "A single pull from the player into the upper half must reach expanded details.");
-                    var footerTop = mobile.FindControl<Control>("MobilePlayerSlot")!.TranslatePoint(default, window)!.Value.Y;
-                    var sheetBottom = sheet.TranslatePoint(new Point(0, sheet.Bounds.Height), window)!.Value.Y;
+                    var footer = mobile.FindControl<DrawerPlayerSlot>("MobilePlayerSlot")!;
+                    var footerTop = footer.TranslatePoint(new Point(0, -footer.UnreservedReveal), window)!.Value.Y;
+                    var sheetBottom = sheet.TranslatePoint(new Point(0, sheet.Clip?.Bounds.Bottom ?? sheet.Bounds.Height), window)!.Value.Y;
                     var playButton = mobile.FindControl<Control>("MobilePlayPauseButton")!;
                     TestAssert.True(sheetBottom <= footerTop + 1 && playButton.IsEffectivelyVisible && CenterInWindow(playButton, window).Y > sheetBottom,
                         "The expanded content must stop above the transport controls inside the shared card.");
@@ -197,7 +219,7 @@ namespace MajMusic.Tests
             var glass = mobile.FindControl<Border>("MobileMiniPlayer")!;
             var slot = mobile.FindControl<Control>("MobilePlayerSlot")!;
             var handle = sheet.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "PART_Handle");
-            var scrim = sheet.GetVisualDescendants().OfType<DrawerScrim>().Single();
+            var scrim = mobile.FindControl<DrawerScrim>("MobileDrawerBackdrop")!;
             foreach (var scale in new[] { 1.25, 1.5 })
             {
                 sheet.IsOpen = false;
@@ -216,7 +238,7 @@ namespace MajMusic.Tests
                         Layout(window);
                         TestAssert.True(sheet.TransitionProgress is > 0 and < 1 && Math.Abs(slot.Bounds.Height - restingHeight) < .01,
                             $"A partial glass reveal must leave the measured footer unchanged: {scale}x, pull {dy:F2}, slot {restingHeight:F3} -> {slot.Bounds.Height:F3}.");
-                        CheckScrimCutout(sheet, scrim, slot.Margin.Top, glass.CornerRadius.TopLeft);
+                        CheckScrimCutout(glass, scrim);
                     }
                     window.TouchEnd(finger, contactPoint - new Vector(0, 47.35), RawInputModifiers.None);
                 }
@@ -243,30 +265,24 @@ namespace MajMusic.Tests
             }
         }
 
-        /// <summary>Compares the efficient outline with the rounded subtraction along the visible corners.</summary>
-        private static void CheckScrimCutout(InterruptibleSongSheet sheet, DrawerScrim scrim, double gap, double radius)
+        /// <summary>Checks the scrim hit-test at each rounded corner against the arranged player.</summary>
+        private static void CheckScrimCutout(Border player, DrawerScrim scrim)
         {
-            var visible = sheet.VisiblePanelHeight;
-            var cutoutHeight = visible + gap * Math.Clamp(visible / 12, 0, 1) - gap;
-            if (cutoutHeight <= 0)
-            {
-                return;
-            }
-            var viewport = new Rect(sheet.Bounds.Size);
-            var cutout = new Rect(sheet.PanelGutter.Left, viewport.Bottom - cutoutHeight,
-                viewport.Width - sheet.PanelGutter.Left - sheet.PanelGutter.Right, cutoutHeight + 2 * radius);
+            var viewport = new Rect(scrim.Bounds.Size);
+            var cutout = new Rect(player.TranslatePoint(default, scrim)!.Value, player.Bounds.Size);
+            var radius = player.CornerRadius.TopLeft;
             var expected = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(viewport),
                 new RectangleGeometry(cutout, radius, radius));
             foreach (var x in new[] { cutout.Left - 1, cutout.Left + 1, cutout.Left + radius, cutout.Center.X,
                 cutout.Right - radius, cutout.Right - 1, cutout.Right + 1 })
             {
-                foreach (var y in new[] { cutout.Top - 1, cutout.Top + 1, viewport.Bottom - .5 })
+                foreach (var y in new[] { cutout.Top - 1, cutout.Top + 1, cutout.Bottom - 1, cutout.Bottom + 1 })
                 {
                     var point = new Point(x, y);
                     if (viewport.Contains(point))
                     {
                         TestAssert.Equal(expected.FillContains(point), scrim.HitTest(point),
-                            $"The scrim should follow the original rounded cutout at {point}.");
+                            $"The page scrim must follow the rounded player cutout at {point}.");
                     }
                 }
             }
@@ -278,10 +294,10 @@ namespace MajMusic.Tests
             var pixels = new PixelSize(244, 310);
             var viewport = new Rect(0, 0, pixels.Width, pixels.Height);
             var brush = new SolidColorBrush(Color.FromArgb(136, 0, 0, 0));
-            foreach (var top in new[] { 21.35, 103.2, 198.65, 306.4 })
+            foreach (var top in new[] { 21.35, 103.2, 198.65, 275.4 })
             {
                 const double radius = 21;
-                var player = new Rect(12.3, top, viewport.Width - 24.8, viewport.Height - top + 2 * radius);
+                var player = new Rect(12.3, top, viewport.Width - 24.8, viewport.Height - top - 12);
                 var masked = new Border { Background = brush, Opacity = .76, Clip = DrawerScrim.MakeOutline(viewport, player, radius) };
                 var direct = new DrawerScrim { Background = brush, Opacity = .76 };
                 direct.SetAperture(viewport, player, radius);
@@ -414,7 +430,7 @@ namespace MajMusic.Tests
             var player = mobile.FindControl<Control>("MobileMiniPlayer")!;
             var slot = mobile.FindControl<Control>("MobilePlayerSlot")!;
             var details = mobile.FindControl<Control>("MobileSongDetails")!;
-            var face = sheet.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Surface");
+            var face = sheet.GetVisualDescendants().OfType<SongSheetFace>().Single();
             var compactBounds = new Rect(player.TranslatePoint(default, window)!.Value, player.Bounds.Size);
             void CheckJoinedGlass()
             {
@@ -424,11 +440,27 @@ namespace MajMusic.Tests
                 TestAssert.True(Math.Abs(glassTop - handleTop) <= 2 && Math.Abs(glassBottom - compactBounds.Bottom) <= 1 && face.Opacity == 0,
                     $"One glass must run from the grabber to the fixed player bottom at expansion {sheet.ExpansionProgress:F2}: glass {glassTop:F1}..{glassBottom:F1}, handle {handleTop:F1}, bottom {compactBounds.Bottom:F1}, sheet face {face.Opacity:F2}.");
             }
+            void CheckJoinedColor()
+            {
+                TestAssert.True(mobile.FindControl<ThemeVariantScope>("MobileDrawerTheme")!.ActualThemeVariant == ThemeVariant.Dark
+                    && ((Border)player).Background is ISolidColorBrush brush && brush.Color == Color.Parse("#4B5363"),
+                    "Both resting positions must show the shared graphite face with the dark text palette.");
+                var playerTop = slot.TranslatePoint(default, window)!.Value;
+                using var frame = HeadlessFrames.Capture(window);
+                var scale = window.RenderScaling;
+                var x = (int)Math.Round((playerTop.X + 9) * scale);
+                var seam = (int)Math.Round(playerTop.Y * scale);
+                var graphite = new SKColor(0x4B, 0x53, 0x63);
+                TestAssert.True(frame.GetPixel(x, seam - 5) == graphite && frame.GetPixel(x, seam + 5) == graphite,
+                    "The drawer and player must paint the same graphite pixels above and below the original footer seam.");
+            }
             var compactOffset = sheet.PanelOffset;
             TestAssert.True(sheet.IsOpen && !sheet.IsExpanded && compactOffset > 100,
                 "A player pull must begin at the compact song-details resting point.");
             ArcMotion.SetLevel(sheet, ArcMotionLevel.Full);
             CheckJoinedGlass();
+            CheckJoinedColor();
+            CheckBackdropAcrossSeam(window, mobile);
             await TraceHandleReversalAsync(window, handle, details, -compactOffset, CheckJoinedGlass, token);
             Layout(window);
             await sheet.SheetUpdate.WaitAsync(token);
@@ -455,6 +487,8 @@ namespace MajMusic.Tests
             TestAssert.True(sheet.IsOpen && sheet.IsExpanded && model.IsSongDetailsExpanded && sheet.PanelOffset < 1,
                 "An upward drag on the compact song information must expand the same drawer without aiming for the grabber.");
             CheckJoinedGlass();
+            CheckJoinedColor();
+            CheckBackdropAcrossSeam(window, mobile);
             await TraceHandleReversalAsync(window, handle, details, compactOffset, CheckJoinedGlass, token);
             Layout(window);
             await sheet.SheetUpdate.WaitAsync(token);
@@ -482,6 +516,51 @@ namespace MajMusic.Tests
                 $"The restored player must paint one continuous surface across its previous top edge: {above} above, {below} below.");
             ArcMotion.SetLevel(sheet, ArcMotionLevel.Off);
             await CheckContinuousTravelAsync(window, mobile, sheet, model, token);
+        }
+
+        /// <summary>Samples the empty page gutters on both sides of the former drawer clipping edge.</summary>
+        private static void CheckBackdropAcrossSeam(Window window, MobileMusicView mobile)
+        {
+            var slot = mobile.FindControl<DrawerPlayerSlot>("MobilePlayerSlot")!;
+            var origin = slot.TranslatePoint(default, window)!.Value;
+            var oldBoundary = origin.Y - slot.UnreservedReveal - slot.Margin.Top;
+            var rightEdge = origin.X + slot.Bounds.Width;
+            var scale = window.RenderScaling;
+            using var frame = HeadlessFrames.Capture(window);
+            foreach (var gutter in new[] { origin.X / 2, (rightEdge + window.ClientSize.Width) / 2 })
+            {
+                var x = (int)Math.Round(gutter * scale);
+                var above = frame.GetPixel(x, (int)Math.Round((oldBoundary - 3) * scale));
+                var below = frame.GetPixel(x, (int)Math.Round((oldBoundary + 3) * scale));
+                TestAssert.True(above == below && above.Red < 240,
+                    $"The page backdrop must cover both sides of the former clipping edge at x={x}: {above}, {below}.");
+            }
+        }
+
+        /// <summary>Checks that the compact song sheet paints its curved lower edge before the separate player.</summary>
+        private static void CheckDetachedBottomOutline(Window window, SongSheetFace face, double playerTop)
+        {
+            var origin = face.TranslatePoint(face.VisibleBounds.Position, window)!.Value;
+            var scale = window.RenderScaling;
+            var bottom = origin.Y + face.VisibleBounds.Height;
+            TestAssert.True(Math.Abs(playerTop - bottom - 6) <= 1,
+                $"The detached song sheet must end 6 DIP before the player, actual gap {playerTop - bottom:F2}.");
+
+            using var frame = HeadlessFrames.Capture(window);
+            var center = (int)Math.Round((origin.X + face.VisibleBounds.Width / 2) * scale);
+            var edge = (int)Math.Round(bottom * scale) - 1;
+            var corner = (int)Math.Round((origin.X + 2) * scale);
+            var outside = frame.GetPixel(center, edge + 2);
+            var cornerOutside = frame.GetPixel(corner, edge);
+            var stroke = frame.GetPixel(center, edge);
+            var fill = frame.GetPixel(center, edge - 8);
+            TestAssert.True(stroke == SKColor.Parse("#D3D7D8") && stroke != fill && stroke != outside
+                && Math.Abs(cornerOutside.Red - outside.Red) <= 2 && Math.Abs(cornerOutside.Green - outside.Green) <= 2
+                && Math.Abs(cornerOutside.Blue - outside.Blue) <= 2,
+                $"The detached sheet must paint a lower stroke and a rounded corner. Edge {stroke}, fill {fill}, gap {outside}, corner {cornerOutside}.");
+            var stitch = Enumerable.Range(center - 24, 48).Select(x => frame.GetPixel(x, edge - 3)).ToArray();
+            TestAssert.True(stitch.Contains(fill) && stitch.Contains(SKColor.Parse("#C8CFD3")),
+                "The dashed inset must continue across the lower edge with visible gaps.");
         }
 
         /// <summary>Follows the same painted mark from compact to full and back through compact to closed in a single downward contact.</summary>
@@ -586,7 +665,8 @@ namespace MajMusic.Tests
         /// <returns>A point away from transport buttons and the seek slider.</returns>
         private static Point PlayerPoint(Border player, Window window)
         {
-            return player.TranslatePoint(new Point(26, 25), window)!.Value;
+            var caption = player.GetVisualDescendants().OfType<TransportCaption>().Single();
+            return CenterInWindow(caption, window);
         }
 
         /// <summary>Sends an actual touch gesture, including movement beyond the initially pressed panel.</summary>

@@ -32,6 +32,7 @@ namespace MajMusic.Tests
             await session.Dispatch<bool>(async () =>
             {
                 await CheckPreviewBackgroundAsync(timeout.Token);
+                await CheckRenderedVideoRevealAsync(timeout.Token);
                 await CheckDrawerVideoTransferAsync(timeout.Token);
                 await CheckResponsivePreviewTransferAsync(timeout.Token);
                 var workspace = new NativeEntryWorkspace();
@@ -208,7 +209,7 @@ namespace MajMusic.Tests
                     var mobilePane = (ChartPreviewPane)mobileSlot.Child!;
                     var mobileHost = FindPreviewSurface(mobileSlot)!;
                     TestAssert.True(!mobileMotion.HasSnapshot, "The mobile chart only attaches after its tab settles.");
-                    clock.Advance(TimeSpan.FromMilliseconds(175), TimeSpan.FromMilliseconds(5));
+                    clock.Advance(TimeSpan.FromMilliseconds(240), TimeSpan.FromMilliseconds(5));
                     TestAssert.Equal(1d, mobileHost.Opacity, "The mobile preview fades in over the settled placeholder.");
                     ArcMotion.SetLevel(window, ArcMotionLevel.Off);
                     var mobileStage = mobilePane.FindControl<PracticeStage>("Stage")!;
@@ -244,9 +245,10 @@ namespace MajMusic.Tests
                         var player = BoundsIn(Find(mobile, "MobileMiniPlayer"), window);
                         var playerSlot = BoundsIn(Find(mobile, "MobilePlayerSlot"), window);
                         var handle = BoundsIn(Find(sheet, "PART_Handle"), window);
-                        TestAssert.True(Math.Abs(player.Top - handle.Top) <= 2 && Math.Abs(player.Bottom - playerSlot.Bottom) <= 1
-                            && Find(sheet, "PART_Surface").Opacity == 0,
-                            $"The pending song must still use one glass during chart preview at {size}.");
+                        TestAssert.True(Math.Abs(player.Top - handle.Top) <= 2 && Math.Abs(player.Bottom - playerSlot.Bottom) <= 1,
+                            $"The pending song's player must extend from the chart drawer handle to the transport slot at {size}.");
+                        TestAssert.Equal(0d, Find(sheet, "PART_Surface").Opacity,
+                            $"The preview drawer must expose the joined player face down to its footer at {size}.");
                         var workspaceBounds = BoundsIn(chartWorkspace, window);
                         TestAssert.True(chart.Width > 180 && chart.Height > 180 && chart == workspaceBounds
                             && ReferenceEquals(mobileHost.Child, phoneSurface),
@@ -422,6 +424,8 @@ namespace MajMusic.Tests
                 }
                 var opens = workspace.Media.OpenCount;
                 var position = owner.PositionSeconds;
+                var renderer = main.GetVisualDescendants().OfType<NativeChartSurface>()
+                    .Single(surface => surface.IsEffectivelyVisible && ReferenceEquals(surface.Session, preview));
                 foreach (var (width, height) in new[] { (1160, 920), (920, 1160), (1160, 920), (920, 1160) })
                 {
                     window.Width = width;
@@ -433,8 +437,8 @@ namespace MajMusic.Tests
                         && workspace.Media.VideoActive && workspace.Media.VideoStarts == 1,
                         "Rotation must preserve the live chart, PV, playback and cursor while adapting the shell.");
                     TestAssert.True(main.GetVisualDescendants().OfType<NativeChartSurface>()
-                        .Any(surface => surface.IsEffectivelyVisible && ReferenceEquals(surface.Session, preview)),
-                        "The new shell must immediately attach the retained chart preview.");
+                        .Any(surface => surface.IsEffectivelyVisible && ReferenceEquals(surface, renderer)),
+                        "The new shell must immediately attach the retained playfield renderer.");
                 }
                 owner.IsSongDetailsExpanded = false;
                 TestAssert.True(owner.NativeChartPreview is null, "Explicitly closing rotated details must release the preview.");
@@ -535,6 +539,7 @@ namespace MajMusic.Tests
             await Task.Delay(550, token);
             TestAssert.True(tabs.HasSnapshot && tabs.TransitionProgress is > 0 and < 1
                 && previewSlot.IsEffectivelyVisible && FindPreviewSurface(previewSlot)?.Child is null
+                && !previewSlot.GetVisualDescendants().OfType<ChartLoadIndicator>().Any(indicator => indicator.IsEffectivelyVisible)
                 && workspace.PreviewRequests == requests && workspace.PreviewPreparations == preparations,
                 "A tab held mid-transition still presents only its placeholder after 500 ms.");
             clock.Advance(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(5));
@@ -557,6 +562,16 @@ namespace MajMusic.Tests
             TestAssert.True(workspace.PreviewRequests == requests && workspace.PreviewPreparations == preparations
                 && FindPreviewSurface(previewSlot)?.Child is null,
                 "Reopening starts a fresh delay with the same placeholder.");
+            var progress = previewSlot.GetVisualDescendants().OfType<ChartLoadIndicator>().Single();
+            while (!progress.IsEffectivelyVisible)
+            {
+                await Task.Delay(5, token);
+                Layout(window);
+            }
+            clock.Advance(TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(5));
+            Layout(window);
+            TestAssert.True(progress.Progress is > 0 and < 1 && workspace.PreviewRequests == requests,
+                "The centered ring must advance during the actual wait before starting preview work.");
             while (workspace.PreviewRequests == requests && workspace.PreviewPreparations == preparations)
             {
                 await Task.Delay(5, token);
@@ -572,12 +587,17 @@ namespace MajMusic.Tests
             }
             var pane = (ChartPreviewPane)previewSlot.Child!;
             var slot = FindPreviewSurface(previewSlot)!;
-            TestAssert.True(slot.Opacity == 0 && pane.FindControl<PracticeStage>("Stage")!.Opacity == 1,
-                "A late surface enters at zero opacity while practice controls stay painted.");
-            clock.Advance(TimeSpan.FromMilliseconds(75), TimeSpan.FromMilliseconds(5));
-            TestAssert.True(slot.Opacity is > 0 and < 1, "Late chart pixels must pass through an intermediate opacity.");
-            clock.Advance(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(5));
-            TestAssert.Equal(1d, slot.Opacity, "The revealed playfield must settle at full opacity.");
+            TestAssert.True(slot.Opacity == 0 && slot.Clip is EllipseGeometry && pane.FindControl<PracticeStage>("Stage")!.Opacity == 1,
+                "A late surface starts behind a small circular aperture while practice controls stay painted.");
+            clock.Advance(TimeSpan.FromMilliseconds(110), TimeSpan.FromMilliseconds(5));
+            Layout(window);
+            var aperture = ((EllipseGeometry)slot.Clip!).Rect;
+            TestAssert.True(slot.Opacity is > 0 and < 1 && aperture.Width > 24 && aperture.Width < slot.Bounds.Width
+                && Math.Abs(aperture.Center.X - slot.Bounds.Width / 2) < .1
+                && Math.Abs(aperture.Center.Y - slot.Bounds.Height / 2) < .1,
+                "The playfield aperture must expand from its center without moving the controls.");
+            clock.Advance(TimeSpan.FromMilliseconds(130), TimeSpan.FromMilliseconds(5));
+            TestAssert.True(slot.Opacity == 1 && slot.Clip is null, "The revealed playfield must settle at full size and opacity.");
         }
 
         private static async Task CheckPreviewBackgroundAsync(CancellationToken token)

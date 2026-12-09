@@ -8,22 +8,25 @@
              xmlns:views="using:MajMusic.Presentation.Views"
              x:Class="MajMusic.Presentation.Views.SongCard"
              x:Name="CardRoot"
+             IsMajiMaterial="{DynamicResource MusicIsMaji}"
              x:DataType="vm:SongCardViewModel">
     <UserControl.Resources>
         <converters:MusicDisplayConverter x:Key="CardDisplay" />
     </UserControl.Resources>
     <UserControl.Styles>
         <Style Selector="theme|CoverPlayGesture">
-            <Setter Property="RefractsArtwork" Value="{DynamicResource MusicRefractsArtwork}" />
+            <Setter Property="ArtworkMaterial" Value="{DynamicResource MusicArtworkMaterial}" />
             <Setter Property="SurfaceBrush" Value="{DynamicResource MusicWellBrush}" />
+            <Setter Property="GlyphBrush" Value="{DynamicResource MusicTextBrush}" />
         </Style>
         <Style Selector="theme|CoverPlayGesture.onArtwork">
             <Setter Property="SurfaceBrush" Value="{DynamicResource MusicCoverLensBrush}" />
             <Setter Property="RimBrush" Value="{DynamicResource MusicOpticalEdgeBrush}" />
+            <Setter Property="GlyphBrush" Value="{DynamicResource MusicCoverLensInkBrush}" />
         </Style>
         <Style Selector="arc|Button.songTile">
             <Setter Property="Padding" Value="0" />
-            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="CornerRadius" Value="{DynamicResource MusicTrackCardRadius}" />
             <Setter Property="BorderThickness" Value="{x:Static theme:MusicGeometry.OutlineThickness}" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="VerticalAlignment" Value="Stretch" />
@@ -34,7 +37,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource MusicLineBrush}" />
         </Style>
         <Style Selector="arc|Button.songTile /template/ Border#PART_Frame">
-            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="CornerRadius" Value="{DynamicResource MusicTrackCardRadius}" />
             <Setter Property="ClipToBounds" Value="True" />
         </Style>
         <Style Selector="arc|Button.songTile /template/ arc|SpringSizeDecorator#PART_LabelSlot">
@@ -52,6 +55,43 @@
         </Style>
         <Style Selector="arc|Button.songTile TextBlock.secondary">
             <Setter Property="Foreground" Value="{DynamicResource MusicMutedBrush}" />
+        </Style>
+        <Style Selector="Grid#CardInformationPane">
+            <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
+        </Style>
+        <Style Selector="Border#CardDownloadFill">
+            <Setter Property="Background" Value="{DynamicResource MusicDownloadBrush}" />
+        </Style>
+        <Style Selector="Border#CardArtwork">
+            <Setter Property="Background" Value="{DynamicResource MusicRaisedBrush}" />
+        </Style>
+        <Style Selector="Path#CardCoverPlaceholder">
+            <Setter Property="Fill" Value="{DynamicResource MusicMutedBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji arc|Button.songTile.selected">
+            <Setter Property="Background" Value="{DynamicResource MusicTransportBodyBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource MusicMajiGraphiteEdgeBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji arc|Button.songTile.selected Grid#CardInformationPane">
+            <Setter Property="Background" Value="{DynamicResource MusicTransportBodyBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji arc|Button.songTile.selected Border#CardArtwork">
+            <Setter Property="Background" Value="{DynamicResource MusicTransportBodyBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji arc|Button.songTile.selected Border#CardDownloadFill">
+            <Setter Property="Background" Value="{DynamicResource MusicMajiSelectedDownloadBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji arc|Button.songTile.selected TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource MusicTransportInkBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji arc|Button.songTile.selected TextBlock.secondary">
+            <Setter Property="Foreground" Value="{DynamicResource MusicPlayerSecondaryBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji arc|Button.songTile.selected Path#CardCoverPlaceholder">
+            <Setter Property="Fill" Value="{DynamicResource MusicPlayerSecondaryBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji theme|CardFeedbackBorder">
+            <Setter Property="SelectionOutline" Value="{DynamicResource MusicMajiTrackStitchPen}" />
         </Style>
         <Style Selector="Path.cardPlaybackGlyph">
             <Setter Property="Data" Value="M 2,6 L 2,10 M 6,2 L 6,12 M 10,4 L 10,10" />
@@ -87,6 +127,10 @@
         <Style Selector="theme|DownloadCompletionCue.cardDownloadCue">
             <Setter Property="Width" Value="14" />
             <Setter Property="Height" Value="14" />
+            <Setter Property="Accent" Value="{DynamicResource MusicAccentBrush}" />
+        </Style>
+        <Style Selector="views|SongCard.maji arc|Button.songTile.selected theme|DownloadCompletionCue.cardDownloadCue">
+            <Setter Property="Accent" Value="{DynamicResource MusicPlayerSecondaryBrush}" />
         </Style>
         <Style Selector="Grid.cardAudio">
             <Setter Property="ClipToBounds" Value="True" />
@@ -200,13 +244,13 @@
     <Grid ClipToBounds="True">
         <arc:Button x:Name="SongTile" Variant="Ghost" IsPressScaleEnabled="False" Classes="songTile" Classes.selected="{Binding IsSelected}" Click="OnSelectClicked"
                 ToolTip.Tip="{Binding Track.Title}" AutomationProperties.Name="{Binding Track.Title}" AutomationProperties.ItemStatus="{Binding PlaybackStatus}">
-            <Border Width="{Binding CardContentWidth, ElementName=CardRoot}" CornerRadius="10.75" ClipToBounds="True">
+            <Border Width="{Binding CardContentWidth, ElementName=CardRoot}" CornerRadius="{DynamicResource MusicTrackCardInnerRadius}" ClipToBounds="True">
                 <Grid ClipToBounds="True">
                     <Grid x:Name="CardArtGrid" ColumnDefinitions="*,*">
-                        <Border Background="{DynamicResource MusicRaisedBrush}" ClipToBounds="True">
+                        <Border x:Name="CardArtwork" ClipToBounds="True">
                             <Grid>
-                                <Path Data="M 7,6 L 7,17 C 7,21 2,21 2,18 C 2,16 4,15 6,16 L 6,7 L 15,5 L 15,14 C 15,18 10,18 10,15 C 10,13 12,12 14,13 L 14,8 Z"
-                                      Fill="{DynamicResource MusicMutedBrush}" Width="28" Height="30" Stretch="Uniform"
+                                <Path x:Name="CardCoverPlaceholder" Data="M 7,6 L 7,17 C 7,21 2,21 2,18 C 2,16 4,15 6,16 L 6,7 L 15,5 L 15,14 C 15,18 10,18 10,15 C 10,13 12,12 14,13 L 14,8 Z"
+                                      Width="28" Height="30" Stretch="Uniform"
                                       IsVisible="{Binding Cover, Converter={x:Static ac:ObjectConverters.IsNull}}" />
                                 <Image Source="{Binding Cover}" Stretch="UniformToFill" />
                                 <Border x:Name="CardPlaybackBadge" IsVisible="{Binding HasPlaybackBadge}" IsHitTestVisible="False"
@@ -218,14 +262,14 @@
                                 </Border>
                             </Grid>
                         </Border>
-                        <Grid x:Name="CardInformationPane" Grid.Column="1" Background="{DynamicResource MusicPanelBrush}">
+                        <Grid x:Name="CardInformationPane" Grid.Column="1">
                             <Border IsHitTestVisible="False" Background="{DynamicResource MusicAccentBrush}" Opacity="{Binding InformationOpacity, ElementName=CardFeedback}" />
                             <Grid IsHitTestVisible="False">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="{Binding DownloadEmptyHeight}" />
                                     <RowDefinition Height="{Binding DownloadFillHeight}" />
                                 </Grid.RowDefinitions>
-                                <Border x:Name="CardDownloadFill" Grid.Row="1" Background="{DynamicResource MusicDownloadBrush}" />
+                                <Border x:Name="CardDownloadFill" Grid.Row="1" />
                             </Grid>
                             <Grid Classes="cardMetadata" Classes.downloading="{Binding IsDownloading}" RowDefinitions="*,Auto,Auto,Auto">
                                 <Grid Classes="cardIdentity" RowDefinitions="*,Auto" VerticalAlignment="Top">
@@ -234,7 +278,7 @@
                                 </Grid>
                                 <Grid Grid.Row="1" Classes="cardDownloadRow" ColumnDefinitions="Auto,*" IsVisible="{Binding HasDownloadStatus}" VerticalAlignment="Bottom">
                                     <theme:DownloadCompletionCue x:Name="CardCompletionCue" Classes="cardDownloadCue" IsCompleted="{Binding IsDownloaded}"
-                                                                 IsDownloading="{Binding IsDownloading}" Accent="{DynamicResource MusicAccentBrush}" />
+                                                                 IsDownloading="{Binding IsDownloading}" />
                                     <TextBlock x:Name="CardDownloadStatus" Classes="cardDownloadStatus" Grid.Column="1" Text="{Binding DownloadStatus}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                                 <Grid Grid.Row="2" Classes="cardAudio">
@@ -252,11 +296,11 @@
             </Border>
         </arc:Button>
         <theme:CardFeedbackBorder x:Name="CardFeedback" IsHovered="{Binding IsPointerOver, ElementName=CardRoot}" IsSelected="{Binding IsSelected}"
-                                  HasDownloadStatus="{Binding HasDownloadStatus}" Accent="{DynamicResource MusicAccentBrush}" />
+                                  HasDownloadStatus="{Binding HasDownloadStatus}" Accent="{DynamicResource MusicAccentBrush}"
+                                  CornerRadius="{DynamicResource MusicTrackCardRadius}" />
         <theme:CoverPlayGesture x:Name="CardQuickPlay" CoverFraction="{Binding CoverFraction, ElementName=CardRoot}"
                                 Accent="{DynamicResource MusicAccentBrush}" Artwork="{Binding Cover}"
                                 Classes.onArtwork="{Binding Cover, Converter={x:Static ac:ObjectConverters.IsNotNull}}"
-                                GlyphBrush="{DynamicResource MusicTextBrush}"
                                 IsEnabled="{Binding IsBrowsingActive, ElementName=CardRoot}"
                                 PlayRequested="OnCoverPlayRequested" AutomationProperties.Name="播放这首" />
     </Grid>

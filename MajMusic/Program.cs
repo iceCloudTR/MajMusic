@@ -1,5 +1,6 @@
 using Avalonia;
 using System;
+using MajMusic.Core.Models;
 using MajMusic.Presentation.Theme;
 
 #nullable enable
@@ -27,7 +28,7 @@ namespace MajMusic
                 .WithDeveloperTools()
 #endif
                 .WithInterFont()
-                .UseMajMusicArc()
+                .UseMajMusicArc(material: AppSettings.DefaultMaterial)
                 .LogToTrace();
 
             if (OperatingSystem.IsWindows())

@@ -22,6 +22,9 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Chooses forward motion with a positive value, backward motion with a negative value, or automatic version ordering with zero.</summary>
         public static readonly StyledProperty<int> SlideDirectionProperty =
             AvaloniaProperty.Register<MusicSurfaceHost, int>(nameof(SlideDirection));
+        /// <summary>Allows a larger snapshot area for the desktop library.</summary>
+        public static readonly StyledProperty<bool> UseDesktopSnapshotBudgetProperty =
+            AvaloniaProperty.Register<MusicSurfaceHost, bool>(nameof(UseDesktopSnapshotBudget));
         /// <summary>Identifies the current eased transition progress.</summary>
         public static readonly DirectProperty<MusicSurfaceHost, double> TransitionProgressProperty =
             AvaloniaProperty.RegisterDirect<MusicSurfaceHost, double>(nameof(TransitionProgress), host => host.TransitionProgress);
@@ -33,6 +36,7 @@ namespace MajMusic.Presentation.Theme
         private const int MaximumSnapshotEdge = 1920;
         /// <summary>Bounds transient rasterization and allocation by area as well as its longest edge.</summary>
         private const int MaximumSnapshotPixels = 2 * 1024 * 1024;
+        private const int DesktopSnapshotPixels = MaximumSnapshotEdge * 1200;
         /// <summary>Contains the two paint surfaces without changing their layout size.</summary>
         private SurfacePanel? _surface;
         /// <summary>Contains only the latest live page and its interactive controls.</summary>
@@ -106,6 +110,12 @@ namespace MajMusic.Presentation.Theme
         {
             get => GetValue(SlideDirectionProperty);
             set => SetValue(SlideDirectionProperty, value);
+        }
+        /// <summary>Gets or sets whether to use the larger desktop snapshot area.</summary>
+        public bool UseDesktopSnapshotBudget
+        {
+            get => GetValue(UseDesktopSnapshotBudgetProperty);
+            set => SetValue(UseDesktopSnapshotBudgetProperty, value);
         }
         /// <summary>Gets the actual eased progress from zero to one.</summary>
         public double TransitionProgress => _transitionProgress;
@@ -247,7 +257,8 @@ namespace MajMusic.Presentation.Theme
             var scale = Math.Min(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1,
                 MaximumSnapshotEdge / Math.Max(size.Width, size.Height));
             // Leave room for the final ceil in both dimensions without exceeding the area budget.
-            scale = Math.Min(scale, Math.Sqrt((MaximumSnapshotPixels - MaximumSnapshotEdge * 2 - 1d)
+            var pixelBudget = UseDesktopSnapshotBudget ? DesktopSnapshotPixels : MaximumSnapshotPixels;
+            scale = Math.Min(scale, Math.Sqrt((pixelBudget - MaximumSnapshotEdge * 2 - 1d)
                 / (size.Width * size.Height)));
             var bitmap = new RenderTargetBitmap(new PixelSize(Math.Max(1, (int)Math.Ceiling(size.Width * scale)),
                 Math.Max(1, (int)Math.Ceiling(size.Height * scale))), new Vector(96 * scale, 96 * scale));

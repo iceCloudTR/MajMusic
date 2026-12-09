@@ -19,6 +19,18 @@
         <Style Selector="Border#DesktopDiscussionPane.preview">
             <Setter Property="Padding" Value="3" />
         </Style>
+        <Style Selector="Border#DesktopDiscussionPane.maji.preview:not(.practiceFull)">
+            <Setter Property="Padding" Value="6" />
+        </Style>
+        <Style Selector="Border#DesktopDiscussionPane.maji:not(.practiceFull)">
+            <Setter Property="theme:InsetOutlineBorder.InsetOutlineBrush" Value="{DynamicResource MusicMajiPaperStitchBrush}" />
+        </Style>
+        <Style Selector="Border#DesktopDiscussionPane:not(.preview)">
+            <Setter Property="Padding" Value="12" />
+        </Style>
+        <Style Selector="Border#DesktopDiscussionPane:not(.preview):not(.maji)">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
         <Style Selector="Border#DesktopDiscussionPane.preview.practiceFull">
             <Setter Property="Padding" Value="0" /><Setter Property="BorderThickness" Value="0" /><Setter Property="CornerRadius" Value="0" />
         </Style>
@@ -33,6 +45,9 @@
         <Style Selector="TextBox.commentComposer:focus /template/ Border#PART_BorderElement">
             <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />
             <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="TextBox.commentComposer">
+            <Setter Property="PlaceholderForeground" Value="{DynamicResource MusicMutedBrush}" />
         </Style>
         <Style Selector="Border.detailGrip">
             <Setter Property="Background" Value="Transparent" />
@@ -75,17 +90,11 @@
         </theme:DetailPaneTransition>
         <ContentControl x:Name="DesktopSongSummarySlot" IsVisible="{Binding !IsChartFullscreen}" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
         <theme:DetailPaneTransition x:Name="DesktopDiscussionTransition" Classes.practiceFull="{Binding IsChartFullscreen}">
-            <Border x:Name="DesktopDiscussionPane" Classes.practiceFull="{Binding IsChartFullscreen}" Classes="card" Classes.preview="{Binding IsSongChartPreviewSelected}">
-                <Border.Styles>
-                    <Style Selector="Border#DesktopDiscussionPane:not(.preview)">
-                        <Setter Property="Padding" Value="12" />
-                        <Setter Property="Background" Value="Transparent" />
-                    </Style>
-                </Border.Styles>
+            <theme:InsetOutlineBorder x:Name="DesktopDiscussionPane" Classes.practiceFull="{Binding IsChartFullscreen}" Classes="card" Classes.preview="{Binding IsSongChartPreviewSelected}">
                 <Grid>
                     <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6" IsVisible="{Binding !IsSongChartPreviewSelected}">
                         <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Text="{Binding SongCommentCountText}" FontWeight="SemiBold" FontSize="17" IsVisible="{Binding IsSongSocialVisible}" />
+                            <TextBlock Text="{Binding SongCommentCountText}" Foreground="{DynamicResource MusicTextBrush}" FontWeight="SemiBold" FontSize="17" IsVisible="{Binding IsSongSocialVisible}" />
                             <TextBlock Grid.Column="1" Text="加载中" Classes="detailMuted" IsVisible="{Binding IsSongSocialLoading}" />
                         </Grid>
                         <TextBlock Grid.Row="1" Text="{Binding SongSocialStatus}" Classes="detailMuted" IsVisible="{Binding HasSongSocialStatus}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
@@ -97,9 +106,10 @@
                     <views:ChartPreviewSlot x:Name="ChartPreviewHost" IsVisible="{Binding IsSongChartPreviewSelected}"
                                             Background="Transparent" CornerRadius="12" ClipToBounds="True" />
                 </Grid>
-            </Border>
+            </theme:InsetOutlineBorder>
         </theme:DetailPaneTransition>
-        <Border x:Name="DesktopComposerPane" Grid.Row="1" Grid.Column="4" Classes="card" Padding="12">
+        <theme:InsetOutlineBorder x:Name="DesktopComposerPane" Grid.Row="1" Grid.Column="4" Classes="card" Padding="12"
+                                  InsetOutlineBrush="{DynamicResource MusicMajiPaperStitchBrush}">
             <theme:DetailPaneTransition x:Name="DesktopComposerTransition">
                 <DockPanel ClipToBounds="True">
                     <ScrollViewer x:Name="DesktopComposerScroll" DockPanel.Dock="Top" HorizontalScrollBarVisibility="Disabled">
@@ -124,11 +134,13 @@
                     </ScrollViewer>
                     <Grid>
                         <views:XxlbCompanion x:Name="DesktopChartCompanion" IsVisible="False" />
-                        <views:ChartSourcePane x:Name="DesktopChartSourcePane" IsVisible="False" />
+                        <ThemeVariantScope x:Name="DesktopNotationTheme">
+                            <views:ChartSourcePane x:Name="DesktopChartSourcePane" IsVisible="False" />
+                        </ThemeVariantScope>
                     </Grid>
                 </DockPanel>
             </theme:DetailPaneTransition>
-        </Border>
+        </theme:InsetOutlineBorder>
         <Border x:Name="DesktopLeftDetailsGrip" Grid.Row="1" Grid.Column="1" Classes="detailGrip" IsVisible="False"
                 PointerPressed="OnGripPressed" PointerMoved="OnGripMoved" PointerReleased="OnGripReleased" PointerCaptureLost="OnGripCaptureLost"
                 KeyDown="OnGripKeyDown" AutomationProperties.Name="调整歌曲信息栏宽度" ToolTip.Tip="调整歌曲信息栏宽度">

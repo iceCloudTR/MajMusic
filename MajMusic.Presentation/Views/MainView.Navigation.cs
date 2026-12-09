@@ -1,17 +1,30 @@
 #nullable enable
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using MajMusic.Presentation.ViewModels;
 using TKCode.Arc;
+using TKCode.Arc.Primitives;
 
 namespace MajMusic.Presentation.Views
 {
     /// <summary>Connects the desktop navigation controls to the existing music commands.</summary>
     public partial class MainView
     {
+        /// <summary>Identifies whether the navigation chrome is expanded in the active layout.</summary>
+        public static readonly StyledProperty<bool> IsNavigationExpandedProperty =
+            AvaloniaProperty.Register<MainView, bool>(nameof(IsNavigationExpanded));
+
+        /// <summary>Gets or sets the shared navigation state across portrait and landscape.</summary>
+        public bool IsNavigationExpanded
+        {
+            get => GetValue(IsNavigationExpandedProperty);
+            set => SetValue(IsNavigationExpandedProperty, value);
+        }
+
         /// <summary>Defers name-scope lookups until the populated desktop navigation has loaded.</summary>
         private bool _desktopNavigationLoaded;
         /// <summary>Prevents a programmatic page synchronization from becoming another navigation request.</summary>
@@ -20,6 +33,39 @@ namespace MajMusic.Presentation.Views
         private long _desktopNavigationRequest;
         /// <summary>Coalesces mode clicks before starting snapshot capture and library preparation.</summary>
         private long _homeNavigationRequest;
+
+        private void OnToggleNavigationClicked(object? sender, RoutedEventArgs e) =>
+            SetCurrentValue(IsNavigationExpandedProperty, !IsNavigationExpanded);
+
+        /// <inheritdoc />
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (!e.Handled && !IsMobileLayout && e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None
+                && TopLevel.GetTopLevel(this) is { } host && !ModalPresence.GetModals(host).Any(modal => modal.IsOpen)
+                && MobileMusicView.ForegroundPopup(host.OpenedPopups) is null)
+            {
+                e.Handled = TryCloseNavigation();
+            }
+        }
+
+        private bool TryCloseNavigation()
+        {
+            if (!IsNavigationExpanded)
+            {
+                return false;
+            }
+            if (IsMobileLayout)
+            {
+                _mobileContent?.RestoreMenuFocus();
+            }
+            else if (DesktopTopNavigation?.IsKeyboardFocusWithin == true)
+            {
+                DesktopMenuButton.Focus();
+            }
+            SetCurrentValue(IsNavigationExpandedProperty, false);
+            return true;
+        }
 
         /// <summary>Highlights the page restored by the native page host.</summary>
         /// <param name="sender">The desktop navigation bar.</param>

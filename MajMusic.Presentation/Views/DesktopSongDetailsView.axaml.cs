@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using MajMusic.Presentation.ViewModels;
 
@@ -32,6 +33,15 @@ namespace MajMusic.Presentation.Views
         }
 
         internal void SetCompactWidth(double width) => DesktopDetailsColumns.SetCompactWidth(width);
+
+        /// <summary>Uses a full card behind MAJI comments and picks the matching syntax colors.</summary>
+        /// <param name="maji">Whether MAJI is the active material.</param>
+        /// <param name="graphite">Whether the selected song is in the music player.</param>
+        internal void SetCardAppearance(bool maji, bool graphite)
+        {
+            DesktopDiscussionPane.Classes.Set("maji", maji);
+            DesktopNotationTheme.RequestedThemeVariant = graphite ? ThemeVariant.Dark : ThemeVariant.Default;
+        }
 
         internal (Task Center, Task Side, Task Tools, Task Difficulty, Task Reader) ChartPaneMotion =>
             (DesktopDiscussionTransition.TransitionUpdate, DesktopComposerTransition.TransitionUpdate,

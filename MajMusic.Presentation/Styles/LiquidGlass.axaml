@@ -1,8 +1,10 @@
-<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:models="using:MajMusic.Core.Models">
     <ResourceDictionary.MergedDictionaries>
         <ResourceInclude Source="avares://MajMusic.Presentation/Styles/LiquidGlassRims.axaml" />
     </ResourceDictionary.MergedDictionaries>
     <x:Boolean x:Key="MusicRefractsArtwork">true</x:Boolean>
+    <models:SurfaceStyle x:Key="MusicArtworkMaterial">LiquidGlass</models:SurfaceStyle>
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Dark">
             <LinearGradientBrush x:Key="MusicControlFace" StartPoint="24%,0%" EndPoint="74%,100%">
@@ -22,6 +24,7 @@
             </LinearGradientBrush>
             <SolidColorBrush x:Key="MusicFloatingBrush" Color="#ED27272B" />
             <SolidColorBrush x:Key="MusicPopupBrush" Color="#F82A2A2E" />
+            <SolidColorBrush x:Key="MusicCoverLensInkBrush" Color="#F4F4F5" />
             <LinearGradientBrush x:Key="MusicCoverLensBrush" StartPoint="15%,0%" EndPoint="85%,100%">
                 <GradientStop Offset="0" Color="#853B3B40" />
                 <GradientStop Offset="0.48" Color="#A51B1B20" />
@@ -46,6 +49,7 @@
             </LinearGradientBrush>
             <SolidColorBrush x:Key="MusicFloatingBrush" Color="#EFFFFFFF" />
             <SolidColorBrush x:Key="MusicPopupBrush" Color="#FCFEFEFF" />
+            <SolidColorBrush x:Key="MusicCoverLensInkBrush" Color="#202024" />
             <LinearGradientBrush x:Key="MusicCoverLensBrush" StartPoint="15%,0%" EndPoint="85%,100%">
                 <GradientStop Offset="0" Color="#B3FFFFFF" />
                 <GradientStop Offset="0.48" Color="#A5FAFAFC" />

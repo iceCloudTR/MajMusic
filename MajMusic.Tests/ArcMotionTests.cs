@@ -246,6 +246,8 @@ namespace MajMusic.Tests
         {
             var tabs = view.FindControl<TabControl>("MainTabs")!;
             var page = tabs.GetVisualDescendants().OfType<MusicSurfaceHost>().Single(host => host.Name == "PageSurfaceTransition");
+            view.IsNavigationExpanded = true;
+            await SampleAsync(window, static () => 0, 260, token);
             Tap(window, view.FindControl<SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(3)!);
             var pageFrames = await SampleAsync(window, () => ReadSlideProgress(page), 110, token,
                 () => SaveFrame(window, Path.Combine(output, "ui-arc-motion-page-middle.png")));
@@ -253,10 +255,10 @@ namespace MajMusic.Tests
             TestAssert.True(pageFrames.Any(value => value > 0 && value < 0.99),
                 "A page change must paint intermediate whole-surface Arc frames. Page=" + tabs.SelectedIndex + "; frames=" + string.Join(",", pageFrames.Select(value => value.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture))));
             TestAssert.True(tabs.SelectedIndex == 3 && Math.Abs(page.TransitionProgress - 1) < 0.001 && !page.HasSnapshot && Math.Abs(page.IncomingOffset) < 0.001, "The selected page must settle fully visible.");
-            Tap(window, view.FindControl<SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(4)!);
+            view.NavigateToSection(4);
             await SampleAsync(window, () => ReadSlideProgress(page), 20, token);
-            Tap(window, view.FindControl<SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(2)!);
-            Tap(window, view.FindControl<SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(0)!);
+            view.NavigateToSection(2);
+            view.NavigateToSection(0);
             await SampleAsync(window, () => ReadSlideProgress(page), 420, token);
             TestAssert.True(tabs.SelectedIndex == 0 && Math.Abs(page.TransitionProgress - 1) < 0.001 && !page.HasSnapshot, "Rapid page changes must cancel older slides without retaining an outgoing page.");
             await ValidateSearchExtensionAsync(window, view, model, output, token);
@@ -499,6 +501,8 @@ namespace MajMusic.Tests
         {
             var tabs = view.FindControl<TabControl>("MainTabs")!;
             var page = tabs.GetVisualDescendants().OfType<MusicSurfaceHost>().Single(host => host.Name == "PageSurfaceTransition");
+            view.IsNavigationExpanded = true;
+            await SampleAsync(window, static () => 0, 260, token);
             Tap(window, view.FindControl<SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(3)!);
             await SampleAsync(window, () => ReadSlideProgress(page), 25, token);
             window.Width = 390;
@@ -553,12 +557,18 @@ namespace MajMusic.Tests
                 "Closing phone search must retract continuously to its icon without moving the browser.");
             var mobileModes = (TKCode.Arc.Mobile.Segmented)modes;
             var tools = (MetadataTransition)mobileSearch.Children[0];
-            var footer = mobile.GetVisualDescendants().OfType<MetadataTransition>().Single(region => region.Name == "MobileBrowseFooterMotion");
+            var summary = mobile.GetVisualDescendants().OfType<MetadataTransition>().Single(region => region.Name == "MobileBrowseSummaryMotion");
             var expectedBrowser = BoundsIn(browser, window);
+            var player = BoundsIn(mobile.FindControl<Control>("MobilePlayerSlot")!, window);
+            var playerGap = player.Top - expectedBrowser.Bottom;
+            TestAssert.True(BoundsIn(summary, window).Bottom <= expectedBrowser.Top + 1 && Math.Abs(playerGap) <= 1
+                && Math.Abs(player.Left - expectedBrowser.Left) <= 1 && Math.Abs(player.Right - expectedBrowser.Right) <= 1
+                && browser.BottomFadeBrush is not null,
+                "The portrait list fades directly into the aligned player, with the count above the cards.");
             Tap(window, mobileModes.ContainerFromIndex(mobileModes.SelectedIndex == 1 ? 2 : 1)!);
-            var homeFrames = await SampleAsync(window, () => Math.Min(tools.TransitionProgress, footer.TransitionProgress), 220, token);
+            var homeFrames = await SampleAsync(window, () => Math.Min(tools.TransitionProgress, summary.TransitionProgress), 220, token);
             TestAssert.True(homeFrames.Any(progress => progress is > 0 and < 1)
-                && tools.TransitionProgress == 1 && footer.TransitionProgress == 1 && BoundsIn(browser, window) == expectedBrowser,
+                && tools.TransitionProgress == 1 && summary.TransitionProgress == 1 && BoundsIn(browser, window) == expectedBrowser,
                 "Changing phone browse modes animates their tools and reserves the same browser viewport.");
             view.NavigateToSection(2);
             await SampleAsync(window, () => host.TransitionProgress, 25, token);

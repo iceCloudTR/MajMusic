@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using MajMusic.Core.Models;
 using MajMusic.Core.Playback;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
@@ -22,8 +23,11 @@ namespace MajMusic.Tests
         {
             ValidateStaticIconContents(clock);
             var workspace = new SocialPresentationTests.SocialWorkspace();
-            await using var model = new MainViewModel(workspace, new PlaybackService(new UnavailablePlaybackBackend()));
+            var playback = new PlaybackService(new LibraryExperienceTests.ExperienceBackend(),
+                resolveAudioPath: (track, token) => workspace.ResolveAudioAsync(track, false, token));
+            await using var model = new MainViewModel(workspace, playback);
             await model.InitializeAsync();
+            model.MaterialPreference = SurfaceStyle.Maji;
             model.ShowLibraryModeCommand.Execute(null);
             await model.HomeUpdate;
             model.SelectedTrack = workspace.Library[0];
@@ -34,15 +38,24 @@ namespace MajMusic.Tests
                 window.Show();
                 Pump(window);
                 var source = main.FindControl<ContentControl>("DesktopSidebarDetailsSlot")!;
-                var destination = main.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!
-                    .FindControl<ContentControl>("DesktopSongSummarySlot")!;
+                var details = main.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!;
+                var destination = details.FindControl<ContentControl>("DesktopSongSummarySlot")!;
                 var flight = main.FindControl<SharedSongCardFlight>("DesktopSongCardFlight")!;
-                var card = main.FindControl<Border>("LibraryDetails")!;
+                var card = main.FindControl<InsetOutlineBorder>("LibraryDetails")!;
+                var metadata = main.FindControl<StackPanel>("DesktopSongMetadata")!;
                 var original = BoundsIn(card, window);
                 var originalWidth = card.Width;
                 var originalHeight = card.Height;
                 var originalTransform = card.RenderTransform;
                 TestAssert.True(ReferenceEquals(source.Content, card), "The real sidebar must initially own the only information card.");
+                TestAssert.True(metadata.GetVisualAncestors().Contains(card), "The song metadata must belong to the shared card.");
+                AssertDetailCardFinish(false, card);
+                await playback.SetQueueAsync(workspace.Library.ToArray());
+                Pump(window);
+                AssertDetailCardFinish(true, card);
+                await playback.PauseAsync();
+                Pump(window);
+                AssertDetailCardFinish(true, card);
 
                 model.OpenExpandedSongDetailsCommand.Execute(null);
                 var firstOpening = flight.MoveUpdate;
@@ -57,8 +70,9 @@ namespace MajMusic.Tests
                     $"sourceOwns={ReferenceEquals(source.Content, card)}, destinationOwns={ReferenceEquals(destination.Content, card)}, " +
                     $"original={original}, card={BoundsIn(card, window)}, source={source.Bounds}, destination={destination.Bounds}, " +
                     $"flight={flight.Bounds}, visible={flight.IsEffectivelyVisible}, level={ArcMotion.GetEffectiveLevel(flight)}.");
-                TestAssert.True(targetBounds.Width > original.Width + 20 && targetBounds.Height > original.Height + 20,
-                    "The real expanded layout must provide a wider, taller left slot instead of forcing the original sidebar size.");
+                AssertDetailCardFinish(true, card);
+                TestAssert.True(targetBounds.Width > original.Width + 20 && Math.Abs(targetBounds.Height - original.Height) < 1,
+                    "The expanded slot must be wider while sharing the home sidebar's top and bottom edges.");
                 clock.Advance(TimeSpan.FromMilliseconds(180), TimeSpan.FromMilliseconds(5));
                 Pump(window);
                 var middle = BoundsIn(card, window);
@@ -66,9 +80,9 @@ namespace MajMusic.Tests
                 TestAssert.True(!opening.IsCompleted && middle.X < original.X - 40 && middle.X > destination.TranslatePoint(default, window)!.Value.X
                     && Math.Abs(middle.Y - original.Y) < .1
                     && middle.Width > original.Width && middle.Width < targetBounds.Width
-                    && middle.Height > original.Height && middle.Height < targetBounds.Height
+                    && Math.Abs(middle.Height - original.Height) < 1
                     && matrix.M11 == 1 && matrix.M22 == 1 && matrix.M12 == 0 && matrix.M21 == 0,
-                    "The real mid-flight card must move left at its original Y while laying out an intermediate width and height, without rotating or scaling text.");
+                    "The card must move left and lay out an intermediate width while retaining its top and bottom edges without scaling text.");
                 TestAssert.Equal(1, main.GetVisualDescendants().OfType<Border>().Count(control => control.Name == "LibraryDetails"),
                     "The flight must move the existing card rather than introduce a duplicate interactive tree.");
 
@@ -119,6 +133,18 @@ namespace MajMusic.Tests
                     && ReferenceEquals(card.Parent, destination) && source.Content is null && flight.Children.Count == 0
                     && BoundsIn(card, window) == BoundsIn(destination, window) && Math.Abs(BoundsIn(card, window).Y - original.Y) < .1,
                     "A complete expansion must land the original card flush with the wider, taller left slot without leaving an overlay child.");
+                TestAssert.True(metadata.GetVisualAncestors().Contains(destination)
+                    && ReferenceEquals(main.FindControl<StackPanel>("DesktopSongMetadata"), metadata),
+                    "The song metadata must land with the shared card after reparenting.");
+                var discussion = details.FindControl<InsetOutlineBorder>("DesktopDiscussionPane")!;
+                var composer = details.FindControl<InsetOutlineBorder>("DesktopComposerPane")!;
+                AssertDetailCardFinish(true, card, discussion, composer);
+                model.SelectedTrack = workspace.Library[1];
+                Pump(window);
+                AssertDetailCardFinish(false, card, discussion, composer);
+                model.SelectedTrack = workspace.Library[0];
+                Pump(window);
+                AssertDetailCardFinish(true, card, discussion, composer);
 
                 ArcMotion.SetLevel(flight, ArcMotionLevel.Off);
                 model.CloseExpandedSongDetailsCommand.Execute(null);
@@ -144,6 +170,22 @@ namespace MajMusic.Tests
             finally
             {
                 window.Close();
+            }
+        }
+
+        private static void AssertDetailCardFinish(bool graphite, params InsetOutlineBorder[] cards)
+        {
+            var fill = Color.Parse(graphite ? "#4B5363" : "#FFFEFB");
+            var edge = Color.Parse(graphite ? "#6E7987" : "#D3D7D8");
+            var stitch = Color.Parse(graphite ? "#9EA9B5" : "#C8CFD3");
+            foreach (var card in cards)
+            {
+                TestAssert.True(card.Background is ISolidColorBrush background && background.Color == fill
+                    && card.BorderBrush is ISolidColorBrush border && border.Color == edge
+                    && card.InsetOutlineBrush is ISolidColorBrush outline && outline.Color == stitch
+                    && card.CornerRadius == new CornerRadius(19) && card.BorderThickness == MusicGeometry.OutlineThickness,
+                    $"{card.Name} must use the shared {(graphite ? "graphite" : "paper")} fill, edge, stitch and radius. " +
+                    $"Fill={card.Background}, edge={card.BorderBrush}, stitch={card.InsetOutlineBrush}, radius={card.CornerRadius}.");
             }
         }
 

@@ -15,6 +15,10 @@ namespace MajMusic.Presentation.Theme
         /// <summary>Identifies the shared expanded-details state.</summary>
         public static readonly StyledProperty<bool> IsOpenProperty = AvaloniaProperty.Register<SongDetailsOverlay, bool>(
             nameof(IsOpen), defaultBindingMode: BindingMode.TwoWay);
+        /// <summary>Indicates that the opaque details cover the desktop content viewport.</summary>
+        public static readonly DirectProperty<SongDetailsOverlay, bool> IsFullyOpenProperty =
+            AvaloniaProperty.RegisterDirect<SongDetailsOverlay, bool>(nameof(IsFullyOpen), overlay => overlay.IsFullyOpen);
+        private bool _isFullyOpen;
         /// <summary>Owns the one reversible entry and exit animation.</summary>
         private MotionValue<double>? _motion;
         /// <summary>Retains the current global or inherited motion policy.</summary>
@@ -41,6 +45,9 @@ namespace MajMusic.Presentation.Theme
         }
         /// <summary>Gets completion of the active reveal; false indicates a newer request interrupted it.</summary>
         public Task<bool> OverlayUpdate => _overlayUpdate;
+
+        /// <summary>Gets whether the underlying content can stop drawing while preserving its layout.</summary>
+        public bool IsFullyOpen => _isFullyOpen;
 
         /// <inheritdoc />
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -123,6 +130,7 @@ namespace MajMusic.Presentation.Theme
             Opacity = progress;
             IsVisible = IsOpen || progress > 0;
             IsHitTestVisible = IsOpen;
+            SetAndRaise(IsFullyOpenProperty, ref _isFullyOpen, IsOpen && progress == 1);
         }
 
         /// <summary>Settles immediately if motion is reduced or disabled during an active reveal.</summary>

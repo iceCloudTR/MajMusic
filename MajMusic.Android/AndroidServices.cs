@@ -62,8 +62,7 @@ namespace MajMusic.Android
             try
             {
                 var settings = _workspace.LoadSettingsAsync().GetAwaiter().GetResult();
-                MajMusicTheme.ApplyAppearance(settings.Appearance);
-                MajMusicTheme.ApplyMaterial(settings.Material);
+                MajMusicTheme.ApplyPreferences(settings.Appearance, settings.Material);
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
             {

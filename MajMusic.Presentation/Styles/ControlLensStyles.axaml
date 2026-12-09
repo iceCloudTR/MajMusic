@@ -1,4 +1,5 @@
-<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:arc="https://github.com/AIDotNet/TKCode.Arc" xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile">
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:arc="https://github.com/AIDotNet/TKCode.Arc" xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+        xmlns:theme="using:MajMusic.Presentation.Theme">
     <!-- Apply these materials only to explicit actions. All fills are neutral theme brushes. -->
     <Style Selector=":is(Button).lens:not(:disabled)">
         <Setter Property="Background" Value="{DynamicResource MusicControlFace}" />
@@ -12,6 +13,46 @@
     <Style Selector=":is(Button).lensLowerTrailing:not(:disabled)"><Setter Property="BorderBrush" Value="{DynamicResource MusicRimLowerTrailing}" /></Style>
     <Style Selector=":is(Button).lensPrimary:not(:disabled)">
         <Setter Property="Background" Value="{DynamicResource MusicPrimaryFace}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass">
+        <Setter Property="Body" Value="{DynamicResource MusicFloatingBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicOpticalEdgeBrush}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass.graphiteTransport">
+        <Setter Property="Body" Value="{DynamicResource MusicTransportBodyBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicMajiGraphiteEdgeBrush}" />
+        <Setter Property="InsetOutlineBrush" Value="{DynamicResource MusicMajiGraphiteStitchBrush}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass.graphiteTransport TextBlock.transportReadout">
+        <Setter Property="Foreground" Value="{DynamicResource MusicPlayerSecondaryBrush}" />
+    </Style>
+    <Style Selector="Border.transportPending">
+        <Setter Property="Background" Value="{DynamicResource MusicLineBrush}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass.graphiteTransport Border.transportPending">
+        <Setter Property="Background" Value="{DynamicResource MusicMajiGraphiteStitchBrush}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass.graphiteTransport :is(Button).lensPrimary:not(:disabled)">
+        <Setter Property="Background" Value="{DynamicResource MusicTransportPlayFace}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass.graphiteTransport :is(Button).lensPrimary:disabled">
+        <Setter Property="Background" Value="{DynamicResource MusicTransportHoverBrush}" />
+    </Style>
+    <Style Selector="Path.transportActionGlyph">
+        <Setter Property="Fill" Value="{DynamicResource MusicTransportPlayInkBrush}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass.graphiteTransport :is(Button).lensPrimary:disabled Path.transportActionGlyph">
+        <Setter Property="Fill" Value="{DynamicResource MusicPlayerSecondaryBrush}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass.graphiteTransport arc|Button.navigationMenu.open,
+                     theme|PlaybackGlass.graphiteTransport arc|Button.navigationMenu:pointerover,
+                     theme|PlaybackGlass.graphiteTransport Button.locateTrack:enabled:pointerover,
+                     theme|PlaybackGlass.graphiteTransport Button.locateTrack:focus-visible,
+                     theme|PlaybackGlass.graphiteTransport Button.locateTrack:enabled:pressed">
+        <Setter Property="Background" Value="{DynamicResource MusicTransportHoverBrush}" />
+    </Style>
+    <Style Selector="theme|PlaybackGlass.graphiteTransport arc|Checkbox.transportMute">
+        <Setter Property="Foreground" Value="{DynamicResource MusicTransportInkBrush}" />
     </Style>
     <Style Selector=":is(Button).lens:not(:disabled):pointerover, :is(Button).lens:focus-visible, :is(Button).lens:not(:disabled):pressed">
         <Setter Property="BorderBrush" Value="{DynamicResource MusicAccentBrush}" />

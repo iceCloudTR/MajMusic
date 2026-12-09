@@ -37,7 +37,7 @@
         <Border Padding="5" Background="{DynamicResource MusicPopupBrush}" BorderBrush="{DynamicResource MusicOpticalEdgeBrush}"
                 BorderThickness="1" CornerRadius="13">
             <ListBox x:Name="SuggestionsList" Focusable="False" AutoScrollToSelectedItem="True" Tapped="OnSuggestionTapped"
-                     AutomationProperties.Name="搜索联想" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                     AutomationProperties.Name="搜索联想" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="{DynamicResource MusicVerticalScrollBar}">
                 <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
                 <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="views:SearchSuggestionRow">

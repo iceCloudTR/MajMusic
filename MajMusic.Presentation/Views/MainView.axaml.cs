@@ -19,7 +19,6 @@ namespace MajMusic.Presentation.Views
     public partial class MainView : UserControl
     {
         private GlassLighting? _glassLighting;
-        private StyleInclude? _portraitStartupStyles;
 
         /// <summary>Gets or sets a platform-specific directory grant resolver; null uses the standard storage-provider bookmark flow.</summary>
         public Func<IStorageFolder, Task<string>>? DirectoryReferenceResolver { get; set; }
@@ -41,34 +40,24 @@ namespace MajMusic.Presentation.Views
             };
             InitializeTimelineFrames();
             InitializeResponsiveShell(useViewportAspectRatio);
+            var sharedStyles = new Uri("avares://MajMusic.Presentation/Styles/MusicStyles.axaml");
+            Styles.Add(new StyleInclude(sharedStyles) { Source = sharedStyles });
             if (useViewportAspectRatio)
             {
                 // The first measured viewport determines which shell to construct.
                 SetValue(IsMobileLayoutProperty, true);
+                this[!BackgroundProperty] = new DynamicResourceExtension("MusicCanvasBrush");
             }
             else
             {
                 InitializeDesktopShell();
+                Content = DesktopContent;
             }
-        }
-
-        private void InitializePortraitStyles()
-        {
-            var sharedStyles = new Uri("avares://MajMusic.Presentation/Styles/MusicStyles.axaml");
-            _portraitStartupStyles = new StyleInclude(sharedStyles) { Source = sharedStyles };
-            Styles.Add(_portraitStartupStyles);
-            this[!BackgroundProperty] = new DynamicResourceExtension("MusicCanvasBrush");
         }
 
         private void InitializeDesktopShell()
         {
             InitializeComponent();
-            if (_portraitStartupStyles is { } styles)
-            {
-                Styles.Remove(styles);
-                _portraitStartupStyles = null;
-            }
-
             var timeline = this.FindControl<TKCode.Arc.Slider>("PlaybackTimeline")!;
             timeline.AddHandler(PointerPressedEvent, OnTimelinePointerPressed, RoutingStrategies.Tunnel, true);
             timeline.AddHandler(PointerReleasedEvent, OnTimelinePointerReleased, RoutingStrategies.Bubble, true);

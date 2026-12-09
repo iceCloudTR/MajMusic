@@ -83,6 +83,7 @@
                 <theme:DetailPaneTransition x:Name="DifficultyMotion" IsHitTestVisible="False">
                     <Decorator x:Name="PreviewSurface" IsVisible="False" />
                 </theme:DetailPaneTransition>
+                <views:ChartLoadIndicator x:Name="ChartQuietProgress" />
             </Grid>
             <StackPanel x:Name="PracticeNavigation" views:PracticeStage.Slot="Navigation" Orientation="Vertical" Spacing="4">
                 <Button x:Name="PracticeBack" Classes="lens lensLeading practiceTool" IsVisible="{Binding IsChartFullscreen}" Click="OnFullscreenClick"

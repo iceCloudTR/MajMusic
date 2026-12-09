@@ -2,6 +2,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
         xmlns:theme="using:MajMusic.Presentation.Theme">
+    <Styles.Resources>
+        <StreamGeometry x:Key="NavigationHomeGlyph">M 3,10 L 12,3 L 21,10 L 21,21 L 15,21 L 15,14 L 9,14 L 9,21 L 3,21 Z</StreamGeometry>
+        <StreamGeometry x:Key="NavigationPlaylistGlyph">M 4,5 L 16,5 M 4,10 L 16,10 M 4,15 L 11,15 M 17,13 L 17,21 M 13,17 L 21,17</StreamGeometry>
+        <StreamGeometry x:Key="NavigationDirectoryGlyph">M 3,7 L 9,7 L 11,5 L 21,5 L 21,20 L 3,20 Z</StreamGeometry>
+        <StreamGeometry x:Key="NavigationAccountGlyph">M 16,7 A 4,4 0 1 1 8,7 A 4,4 0 1 1 16,7 M 4,21 C 4,13 20,13 20,21</StreamGeometry>
+        <StreamGeometry x:Key="NavigationSettingsGlyph">M 4,6 L 20,6 M 4,12 L 20,12 M 4,18 L 20,18 M 8,3 L 8,9 M 16,9 L 16,15 M 10,15 L 10,21</StreamGeometry>
+    </Styles.Resources>
     <Style Selector="Border">
         <Setter Property="BackgroundSizing" Value="OuterBorderEdge" />
         <Setter Property="UseLayoutRounding" Value="False" />
@@ -56,6 +63,10 @@
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="MinHeight" Value="0" />
         <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="arc|Button.navigationMenu.open">
+        <Setter Property="Background" Value="{DynamicResource MusicSelectionFace}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicRimLeading}" />
     </Style>
     <Style Selector="arc|Button.iconSmall, arc|Button.page">
         <Setter Property="Variant" Value="Ghost" />
@@ -166,10 +177,13 @@
     <Style Selector="Border.card">
         <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="Background" Value="{DynamicResource MusicPanelBrush}" />
-        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{DynamicResource MusicPanelCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="{x:Static theme:MusicGeometry.OutlineThickness}" />
-        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="CornerRadius" Value="{DynamicResource MusicPanelCardRadius}" />
         <Setter Property="Padding" Value="16" />
+    </Style>
+    <Style Selector="Border.card:not(#LibraryListPanel):not(#CommentCard):not(.practiceFull)">
+        <Setter Property="BoxShadow" Value="{DynamicResource MusicPanelCardShadow}" />
     </Style>
     <Style Selector="arc|SegmentedControl#DesktopTopNavigation">
         <Setter Property="Background" Value="Transparent" />
@@ -177,6 +191,7 @@
     </Style>
     <Style Selector="Border#LibraryListPanel">
         <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
     <Style Selector="ListBox">
         <Setter Property="Background" Value="Transparent" />

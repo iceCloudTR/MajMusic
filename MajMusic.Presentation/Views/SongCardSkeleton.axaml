@@ -13,7 +13,7 @@
             <Setter Property="Margin" Value="4" />
         </Style>
     </UserControl.Styles>
-    <Border CornerRadius="12" ClipToBounds="True" BorderThickness="{x:Static theme:MusicGeometry.OutlineThickness}"
+    <Border CornerRadius="{DynamicResource MusicTrackCardRadius}" ClipToBounds="True" BorderThickness="{x:Static theme:MusicGeometry.OutlineThickness}"
             BorderBrush="{DynamicResource MusicLineBrush}" Background="{DynamicResource MusicPanelBrush}">
         <Grid x:Name="SkeletonArtworkGrid" ColumnDefinitions="*,*">
             <Border x:Name="SkeletonCover" Background="{arc:SkeletonTokenResource BlockColor}" />

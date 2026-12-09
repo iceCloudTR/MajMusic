@@ -95,6 +95,7 @@
         </Style>
         <Style Selector="TextBox.commentComposer">
             <Setter Property="PlaceholderText" Value="写下评论" />
+            <Setter Property="PlaceholderForeground" Value="{DynamicResource MusicMutedBrush}" />
         </Style>
         <Style Selector="views|SongDetailsView.compactComposer TextBox.commentComposer.replying">
             <Setter Property="PlaceholderText" Value="{Binding ReplyingToText}" />
@@ -111,7 +112,7 @@
         </Grid>
         <theme:DetailPaneTransition x:Name="MobileDetailsPaneMotion" Grid.Row="1">
           <Grid ClipToBounds="True">
-            <ScrollViewer x:Name="SongOverviewPane" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="SongOverviewPane" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="16" Margin="0,12,0,8">
                     <TextBlock Text="{Binding SelectedTrack.Description}" TextWrapping="Wrap" FontSize="13" />
                     <ItemsControl ItemsSource="{Binding SelectedTrack.Tags}">
@@ -150,7 +151,7 @@
                     </arc:Button>
                 </Grid>
                 <TextBlock x:Name="SongCommentsStatus" Grid.Row="1" Text="{Binding SongSocialStatus}" IsVisible="{Binding HasSongSocialStatus}" Classes="detailMuted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SongSocialStatus}" />
-                <views:SongCommentListBox x:Name="SongCommentsList" Classes="songComments mobileActions" Grid.Row="2" ItemsSource="{Binding SongComments}" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <views:SongCommentListBox x:Name="SongCommentsList" Classes="songComments mobileActions" Grid.Row="2" ItemsSource="{Binding SongComments}" ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <views:SongCommentListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></views:SongCommentListBox.ItemsPanel>
                 </views:SongCommentListBox>
                 <Grid Grid.Row="3" Classes="commentReplyHeader">
@@ -162,7 +163,7 @@
                     </Grid>
                 </Grid>
                 <Grid Grid.Row="4" Classes="commentInputRow" ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding CanComposeSongComment}">
-                    <TextBox x:Name="SongCommentInput" Classes="commentComposer" Classes.replying="{Binding HasSongReplyTarget}" Text="{Binding SongCommentDraft, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="10000" Padding="12,10" CornerRadius="10" VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{DynamicResource MusicWellBrush}" Foreground="{DynamicResource MusicTextBrush}" BorderBrush="{DynamicResource MusicHairlineBrush}" BorderThickness="1" FontSize="13" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" IsEnabled="{Binding !IsSongCommentSending}" />
+                    <TextBox x:Name="SongCommentInput" Classes="commentComposer" Classes.replying="{Binding HasSongReplyTarget}" Text="{Binding SongCommentDraft, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="10000" Padding="12,10" CornerRadius="10" VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{DynamicResource MusicWellBrush}" Foreground="{DynamicResource MusicTextBrush}" BorderBrush="{DynamicResource MusicHairlineBrush}" BorderThickness="1" FontSize="13" ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Disabled" IsEnabled="{Binding !IsSongCommentSending}" />
                     <Panel Grid.Column="1" Classes="inlineReplyCancel">
                         <arc:Button Classes="icon sheetIcon" IsVisible="{Binding HasSongReplyTarget}" Width="44" Command="{Binding CancelSongReplyCommand}" ToolTip.Tip="取消回复" AutomationProperties.Name="取消回复">
                             <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}" Size="18" />

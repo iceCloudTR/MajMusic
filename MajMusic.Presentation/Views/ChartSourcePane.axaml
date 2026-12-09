@@ -12,7 +12,7 @@
             <edit:TextEditor FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="12"
                              Background="Transparent" Foreground="{DynamicResource MusicTextBrush}"
                              LineNumbersForeground="{DynamicResource MusicMutedBrush}" ShowLineNumbers="True"
-                             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="{DynamicResource MusicVerticalScrollBar}"
                              IsEnabled="{Binding !IsChartSourceSaving}" AutomationProperties.Name="Simai 谱面源码">
                 <edit:TextEditor.Styles>
                     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />

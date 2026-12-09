@@ -14,8 +14,8 @@
                             Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}">
                         <Grid>
                             <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" HorizontalContentAlignment="Stretch" />
-                            <Border Name="Check" Width="15" Height="15" CornerRadius="8" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                    Margin="0,0,3,1" Background="{DynamicResource MusicAccentBrush}" IsVisible="False">
+                            <Border Name="Check" Width="15" Height="15" CornerRadius="8" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="0,3,3,0" Background="{DynamicResource MusicAccentBrush}" IsVisible="False">
                                 <Path Data="M 1,4 L 3.3,6.3 L 8,1.4" Stroke="{DynamicResource MusicAccentTextBrush}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                         </Grid>
@@ -28,7 +28,7 @@
             <Style Selector="^:focus-visible /template/ Border#Frame"><Setter Property="BorderBrush" Value="{DynamicResource MusicTextBrush}" /></Style>
         </ControlTheme>
     </UserControl.Resources>
-    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
         <RadioButton x:Name="GaussianOption" Grid.Column="0" Theme="{StaticResource MaterialOption}" AutomationProperties.Name="高斯模糊"
                      IsChecked="{Binding MaterialPreference, Mode=TwoWay, Converter={StaticResource MaterialSelected}, ConverterParameter={x:Static models:SurfaceStyle.GaussianBlur}}">
             <StackPanel Spacing="6">
@@ -38,7 +38,7 @@
                         <ResourceInclude Source="avares://MajMusic.Presentation/Styles/GaussianBlur.axaml" />
                     </ResourceDictionary.MergedDictionaries></ResourceDictionary></theme:MaterialSample.Resources>
                 </theme:MaterialSample>
-                <TextBlock Margin="3,0,21,0" Text="高斯模糊" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource MusicTextBrush}" />
+                <TextBlock Margin="3,0" Text="高斯模糊" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource MusicTextBrush}" />
             </StackPanel>
         </RadioButton>
         <RadioButton x:Name="GlassOption" Grid.Column="1" Theme="{StaticResource MaterialOption}" AutomationProperties.Name="液态玻璃"
@@ -50,7 +50,14 @@
                         <ResourceInclude Source="avares://MajMusic.Presentation/Styles/LiquidGlass.axaml" />
                     </ResourceDictionary.MergedDictionaries></ResourceDictionary></theme:MaterialSample.Resources>
                 </theme:MaterialSample>
-                <TextBlock Margin="3,0,21,0" Text="液态玻璃" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource MusicTextBrush}" />
+                <TextBlock Margin="3,0" Text="液态玻璃" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource MusicTextBrush}" />
+            </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="MajiOption" Grid.Column="2" Theme="{StaticResource MaterialOption}" AutomationProperties.Name="MAJI"
+                     IsChecked="{Binding MaterialPreference, Mode=TwoWay, Converter={StaticResource MaterialSelected}, ConverterParameter={x:Static models:SurfaceStyle.Maji}}">
+            <StackPanel Spacing="6">
+                <theme:MaterialSample Height="47" IsHitTestVisible="False" StyleChoice="Maji" />
+                <TextBlock Margin="3,0" Text="MAJI" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource MusicTextBrush}" />
             </StackPanel>
         </RadioButton>
     </Grid>

@@ -33,6 +33,7 @@ namespace MajMusic.Presentation.Views
         /// <summary>Prevents detached virtualized rows from starting media reads.</summary>
         private bool _attached;
         private bool _rebinding;
+        private bool _bindingDeferred;
 
         /// <summary>Keeps a null recycled row finite and prevents hidden spare controls from adding another grid row.</summary>
         static SongCardRowView()
@@ -112,6 +113,10 @@ namespace MajMusic.Presentation.Views
         /// <inheritdoc />
         protected override Size MeasureOverride(Size availableSize)
         {
+            if (_bindingDeferred && IsEffectivelyVisible)
+            {
+                BindCurrentRow();
+            }
             if ((!_attached || !IsBrowsingActive) && _row is { Tracks.Count: > 0 })
             {
                 // Native virtualization may measure before attaching a recycled row. Preserve its extent without touching lazy card indices.
@@ -196,7 +201,15 @@ namespace MajMusic.Presentation.Views
             {
                 return;
             }
+            if (_attached && IsBrowsingActive && !IsEffectivelyVisible)
+            {
+                // The parked orientation shares source rows but does not need new card bindings until it is shown.
+                _bindingDeferred = true;
+                InvalidateMeasure();
+                return;
+            }
 
+            _bindingDeferred = false;
             var row = _row;
             var count = !_attached || !IsBrowsingActive || row is null ? 0 : Math.Min(row.Tracks.Count, Math.Clamp(Columns, 1, MaximumCards));
             while (_cards.Count < count)

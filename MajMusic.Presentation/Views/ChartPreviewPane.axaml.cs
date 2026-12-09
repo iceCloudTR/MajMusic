@@ -1,12 +1,14 @@
 #nullable enable
 
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
@@ -18,7 +20,9 @@ namespace MajMusic.Presentation.Views
     /// <summary>Displays a lightweight placeholder until the chart or its retry action is ready.</summary>
     public sealed class ChartPreviewSlot : Border
     {
-        private readonly TextBlock _placeholder = new()
+        private readonly Panel _placeholder;
+        private readonly ChartLoadIndicator _loadIndicator = new();
+        private readonly TextBlock _placeholderStatus = new()
         {
             Text = "正在准备谱面",
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -35,7 +39,8 @@ namespace MajMusic.Presentation.Views
         /// <summary>Retains a single placeholder and one instance of the full practice controls.</summary>
         public ChartPreviewSlot()
         {
-            _placeholder.Classes.Add("detailMuted");
+            _placeholderStatus.Classes.Add("detailMuted");
+            _placeholder = new Panel { Children = { _placeholderStatus, _loadIndicator } };
             Child = _placeholder;
             DataContextChanged += (_, _) =>
             {
@@ -102,7 +107,7 @@ namespace MajMusic.Presentation.Views
         private void OnPreviewChanged(object? sender, PropertyChangedEventArgs e)
         {
             if (e.PropertyName is nameof(MainViewModel.MajViewAddress) or nameof(MainViewModel.MajViewStatus)
-                or nameof(MainViewModel.DrawerPreviewSession) or nameof(MainViewModel.CanRetryMajView))
+                or nameof(MainViewModel.DrawerPreviewSession) or nameof(MainViewModel.CanRetryMajView) or nameof(MainViewModel.ChartLoadQuietInterval))
             {
                 UpdateContent();
             }
@@ -114,19 +119,21 @@ namespace MajMusic.Presentation.Views
             {
                 return;
             }
-            _placeholder.Text = string.IsNullOrEmpty(owner.MajViewStatus) ? "正在准备谱面" : owner.MajViewStatus;
+            _loadIndicator.SetInterval(owner.IsSongChartPreviewSelected ? owner.ChartLoadQuietInterval : null);
+            _placeholderStatus.IsVisible = !_loadIndicator.IsVisible;
+            _placeholderStatus.Text = string.IsNullOrEmpty(owner.MajViewStatus) ? "正在准备谱面" : owner.MajViewStatus;
             if (owner.MajViewAddress is null && !owner.CanRetryMajView && owner.DrawerPreviewSession is null)
             {
                 return;
             }
 
             var pane = new ChartPreviewPane();
-            pane.SetWaitingFrameShown(_placeholder.IsEffectivelyVisible && _placeholder.Bounds is { Width: > 0, Height: > 0 });
             pane.SetDrawerScoreVisible(_allowDrawerScore);
             if (_drawerVideo is { } video)
             {
                 pane.SetDrawerVideo(video.Enabled, video.Expansion);
             }
+            pane.SetWaitingFrameShown(_placeholder.IsEffectivelyVisible && _placeholder.Bounds is { Width: > 0, Height: > 0 });
             Child = pane;
         }
     }
@@ -134,6 +141,8 @@ namespace MajMusic.Presentation.Views
     /// <summary>Hosts the selected chart preview and practice controls.</summary>
     public partial class ChartPreviewPane : UserControl
     {
+        // A detached renderer can wait for its new pane without extending the preview session's lifetime.
+        private static readonly ConditionalWeakTable<MajMusicPreviewSession, NativeChartSurface> TransferringSurfaces = new();
         private readonly Decorator _surface;
         private readonly StackPanel _setup;
         private readonly List<Visual> _ancestors = new();
@@ -144,6 +153,7 @@ namespace MajMusic.Presentation.Views
         private bool _allowDrawerScore;
         private (bool Enabled, double Expansion)? _drawerVideo;
         private MotionValue<double>? _surfaceReveal;
+        private readonly EllipseGeometry _entryAperture = new();
 
         internal static Func<MainViewModel, Control> CreateChartSurface { get; set; } = owner =>
             new NativeChartSurface(owner, owner.NativeChartPreview ?? throw new InvalidOperationException("谱面预览会话不可用。"));
@@ -157,6 +167,13 @@ namespace MajMusic.Presentation.Views
         {
             InitializeComponent();
             _surface = this.FindControl<Decorator>("PreviewSurface")!;
+            _surface.SizeChanged += (_, _) =>
+            {
+                if (_surface.Clip == _entryAperture)
+                {
+                    UpdateEntryAperture(_surfaceReveal!.Value);
+                }
+            };
             _setup = this.FindControl<StackPanel>("PreviewSetup")!;
             InitializePracticeLayout();
             DataContextChanged += (_, _) =>
@@ -256,7 +273,7 @@ namespace MajMusic.Presentation.Views
 
         private void OnOwnerChanged(object? sender, PropertyChangedEventArgs args)
         {
-            if (args.PropertyName == nameof(MainViewModel.MajViewStatus))
+            if (args.PropertyName is nameof(MainViewModel.MajViewStatus) or nameof(MainViewModel.ChartLoadQuietInterval))
             {
                 UpdateSetupStatus();
             }
@@ -312,6 +329,8 @@ namespace MajMusic.Presentation.Views
         private void UpdateSetupStatus()
         {
             var status = _owner?.MajViewStatus;
+            ChartQuietProgress.SetInterval(_owner is { } owner && IsPaneActive(owner) ? owner.ChartLoadQuietInterval : null);
+            PreviewStatus.IsVisible = !ChartQuietProgress.IsVisible;
             PreviewStatus.Text = _allowDrawerScore && string.IsNullOrEmpty(status) ? "正在准备谱面" : status;
         }
 
@@ -328,6 +347,7 @@ namespace MajMusic.Presentation.Views
                 CloseOwnedPreview();
                 return;
             }
+            UpdateSetupStatus();
             var address = active ? owner.MajViewAddress : null;
             var session = address is not null ? owner.ActiveChartSession :
                 _allowDrawerScore && !owner.CanRetryMajView ? owner.DrawerPreviewSession : null;
@@ -346,11 +366,21 @@ namespace MajMusic.Presentation.Views
                 var reveal = _waitingFrameShown && !_ancestors.OfType<DetailPaneTransition>().Any(host => host.TransitionProgress == 0);
                 _waitingFrameShown = false;
                 ClearSurface();
-                var surface = address is null && session is MajMusicPreviewSession staged
-                    ? new NativeChartSurface(owner, staged) : CreateChartSurface(owner);
-                if (surface is NativeChartSurface native && _drawerVideo is { } video)
+                Control surface;
+                if (session is MajMusicPreviewSession nativeSession && TransferringSurfaces.Remove(nativeSession, out var transferred))
                 {
-                    native.SetDrawerVideo(video.Enabled, video.Expansion);
+                    transferred.RestoreDrawerVideo(_allowDrawerScore ? (true, 1) : null);
+                    surface = transferred;
+                    reveal = false;
+                }
+                else
+                {
+                    surface = address is null && session is MajMusicPreviewSession staged
+                        ? new NativeChartSurface(owner, staged) : CreateChartSurface(owner);
+                    if (surface is NativeChartSurface native && _drawerVideo is { } video)
+                    {
+                        native.SetDrawerVideo(video.Enabled, video.Expansion);
+                    }
                 }
                 _surface.Child = surface;
                 _surface.IsVisible = true;
@@ -372,6 +402,10 @@ namespace MajMusic.Presentation.Views
         {
             _waitingFrameShown = false;
             var owned = _displayedSession is not null && ReferenceEquals(_displayedSession, _owner?.ActiveChartSession);
+            if (owned && _owner?.IsChangingResponsiveShell == true && _surface.Child is NativeChartSurface native)
+            {
+                TransferringSurfaces.AddOrUpdate(native.Session, native);
+            }
             ClearSurface();
             if (owned && _owner is { IsChangingResponsiveShell: false } owner)
             {
@@ -382,18 +416,52 @@ namespace MajMusic.Presentation.Views
         private void RevealLoadedSurface()
         {
             var level = ArcMotion.GetEffectiveLevel(this);
-            if (level == ArcMotionLevel.Off)
+            if (level == ArcMotionLevel.Off || TopLevel.GetTopLevel(this) is not { } host)
             {
                 return;
             }
             if (_surfaceReveal is null)
             {
                 _surfaceReveal = new MotionValue<double>(this, 1, MotionVectors.Double);
-                _surfaceReveal.Changed += opacity => _surface.Opacity = opacity;
+                _surfaceReveal.Changed += progress =>
+                {
+                    _surface.Opacity = progress;
+                    if (_surface.Clip == _entryAperture)
+                    {
+                        UpdateEntryAperture(progress);
+                    }
+                };
             }
-            _surfaceReveal.Jump(0);
-            var duration = TimeSpan.FromMilliseconds(level == ArcMotionLevel.Reduced ? 80 : 150);
-            _ = _surfaceReveal.AnimateTo(1, MotionSpec.Tween(duration, ArcEasings.Standard));
+            if (level == ArcMotionLevel.Full)
+            {
+                _surface.Clip = _entryAperture;
+            }
+            var motion = _surfaceReveal;
+            var surface = _surface.Child;
+            motion.Jump(0);
+            var duration = TimeSpan.FromMilliseconds(level == ArcMotionLevel.Reduced ? 80 : 220);
+            // The first layout can spend time setting up the native playfield. Start the tween after that frame.
+            host.RequestAnimationFrame(time => Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(_surface.Child, surface) && ReferenceEquals(_surfaceReveal, motion))
+                {
+                    _ = motion.AnimateTo(1, MotionSpec.Tween(duration, MusicMotion.InOut));
+                }
+            }, DispatcherPriority.Background));
+        }
+
+        private void UpdateEntryAperture(double progress)
+        {
+            if (progress >= 1)
+            {
+                _surface.Clip = null;
+                return;
+            }
+            var size = _surface.Bounds.Size;
+            var diameter = Math.Min(size.Width, size.Height);
+            var initial = Math.Min(diameter, 24);
+            var visible = initial + (diameter - initial) * progress;
+            _entryAperture.Rect = new Rect((size.Width - visible) / 2, (size.Height - visible) / 2, visible, visible);
         }
 
         private void ClearSurface()

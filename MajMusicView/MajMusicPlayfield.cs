@@ -14,7 +14,7 @@ namespace MajMusicView
     public sealed partial class MajMusicPlayfield : Control
     {
         private static readonly Rect DiscBounds = new(-DiscRadius, -DiscRadius, DiscRadius * 2, DiscRadius * 2);
-        private static readonly Geometry DiscClip = new EllipseGeometry(DiscBounds);
+        private static readonly RoundedRect DiscClip = new(DiscBounds, DiscRadius);
         private readonly SlideRoutes _routes = new();
         private readonly PlayfieldCombo _combo = new();
         private readonly List<int> _visible = new(128);
@@ -30,7 +30,7 @@ namespace MajMusicView
         private MajMusicChart? _chart;
         private PlayfieldSchedule? _schedule;
         private ChartPracticeOptions _options = new();
-        private Geometry _aperture = DiscClip;
+        private RoundedRect _aperture = DiscClip;
         private double _fraction = 1;
         private double _seconds;
         private double _ringSpeed = PlayfieldPose.RingSpeed(7);
@@ -92,6 +92,12 @@ namespace MajMusicView
             _effectClock.Reset();
             _judgmentClock.Reset();
             _noteFrames.Reset();
+            if (chart is not null)
+            {
+                // The parser prepares scene data. The playfield owns the geometry used by the compositor.
+                PlayfieldSlideJudgment.QueuePreparation();
+                QueueFireworkFlashPreparation();
+            }
             InvalidateVisual();
         }
 
@@ -174,7 +180,7 @@ namespace MajMusicView
             {
                 _fraction = next;
                 var radius = DiscRadius * next;
-                _aperture = next == 1 ? DiscClip : new EllipseGeometry(new Rect(-radius, -radius, radius * 2, radius * 2));
+                _aperture = next == 1 ? DiscClip : new RoundedRect(new Rect(-radius, -radius, radius * 2, radius * 2), radius);
                 InvalidateVisual();
             }
         }
@@ -243,7 +249,8 @@ namespace MajMusicView
             }
             using var transform = context.PushTransform(Matrix.CreateScale(scale, scale)
                 * Matrix.CreateTranslation(Bounds.Width / 2, Bounds.Height / 2));
-            using var clip = context.PushGeometryClip(_aperture);
+            // A round rectangle with half-width radii is a circle and lets Skia use its oval clip.
+            using var clip = context.PushClip(_aperture);
             DrawBackground(context);
             if (_schedule is not { } schedule)
             {

@@ -499,6 +499,8 @@ namespace MajMusic.Tests
 
             foreach (var page in new[] { (Tab: "AccountsTab", Index: 3), (Tab: "SettingsTab", Index: 4), (Tab: "DirectoriesTab", Index: 2) })
             {
+                view.IsNavigationExpanded = true;
+                window.UpdateLayout();
                 var navigation = view.FindControl<TKCode.Arc.SegmentedControl>("DesktopTopNavigation")!.ContainerFromIndex(page.Index)!;
                 var navigationPoint = navigation.TranslatePoint(new Point(navigation.Bounds.Width / 2, navigation.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(navigationPoint, MouseButton.Left);

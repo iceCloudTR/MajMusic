@@ -137,13 +137,10 @@ namespace MajMusic.Presentation.Theme
             /// <summary>Leaves construction defaults alone until startup restoration or an explicit edit establishes a preference.</summary>
             private void Apply()
             {
-                if (_owner is { IsAppearanceInitialized: true } owner)
+                if (_owner is { } owner)
                 {
-                    MajMusicTheme.ApplyAppearance(owner.ThemePreference);
-                }
-                if (_owner is { IsMaterialInitialized: true } materialOwner)
-                {
-                    MajMusicTheme.ApplyMaterial(materialOwner.MaterialPreference);
+                    MajMusicTheme.ApplyPreferences(owner.IsAppearanceInitialized ? owner.ThemePreference : null,
+                        owner.IsMaterialInitialized ? owner.MaterialPreference : null);
                 }
             }
         }

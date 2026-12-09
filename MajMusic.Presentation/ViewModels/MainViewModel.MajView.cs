@@ -512,7 +512,25 @@ namespace MajMusic.Presentation.ViewModels
             }
             finally
             {
-                Interlocked.CompareExchange(ref _returningSong, null, cursor);
+                _dispatch(() => CompleteReturningSong(cursor));
+            }
+        }
+
+        /// <summary>Hands the returning seek directly to the confirmed cursor for the same music track.</summary>
+        private void CompleteReturningSong(PendingSong cursor)
+        {
+            if (!ReferenceEquals(Interlocked.CompareExchange(ref _returningSong, null, cursor), cursor) || _isDisposing)
+            {
+                return;
+            }
+            var native = _playback.Snapshot;
+            if (SamePreviewTrack(native.Track, cursor.Track) && SamePreviewTrack(_playbackSnapshot.Track, cursor.Track))
+            {
+                _playbackSnapshot = _playbackSnapshot with { Position = native.Position };
+            }
+            if (!IsSongChartPreviewSelected)
+            {
+                NotifyPositionChanged();
             }
         }
 

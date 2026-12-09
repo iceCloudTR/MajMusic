@@ -2,6 +2,7 @@
 
 using Avalonia;
 using Avalonia.Android;
+using MajMusic.Core.Models;
 using MajMusic.Presentation.Theme;
 using global::Android.App;
 using global::Android.Runtime;
@@ -32,7 +33,7 @@ namespace MajMusic.Android
             {
                 configured = configured.With(new SkiaOptions { MaxGpuResourceSizeBytes = ChartGpuCacheBytes });
             }
-            return configured.UseMajMusicArc();
+            return configured.UseMajMusicArc(material: AppSettings.DefaultMaterial);
         }
     }
 }

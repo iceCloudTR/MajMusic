@@ -47,7 +47,7 @@ namespace MajMusic.Tests
                     var findings = new List<string>();
                     foreach (var phone in new[] { false, true })
                     {
-                        foreach (var style in new[] { SurfaceStyle.LiquidGlass, SurfaceStyle.GaussianBlur })
+                        foreach (var style in new[] { SurfaceStyle.LiquidGlass, SurfaceStyle.GaussianBlur, SurfaceStyle.Maji })
                         {
                             await ReviewLayoutAsync(phone, style, new GlassLibrary(audio, night, tide), output, findings, timeout.Token);
                         }
@@ -83,7 +83,12 @@ namespace MajMusic.Tests
             await owner.LoadCoverAsync().WaitAsync(token);
             var main = new MainView { DataContext = owner };
             var window = new Window { Content = main, Width = phone ? 390 : 1100, Height = phone ? 844 : 760, Title = "MajMusic" };
-            var layoutName = (phone ? "phone" : "desktop") + (style == SurfaceStyle.GaussianBlur ? "-gaussian" : "-glass");
+            var layoutName = (phone ? "phone" : "desktop") + (style switch
+            {
+                SurfaceStyle.Maji => "-maji",
+                SurfaceStyle.GaussianBlur => "-gaussian",
+                _ => "-glass"
+            });
             try
             {
                 window.Show();
@@ -110,11 +115,13 @@ namespace MajMusic.Tests
                     await owner.AppearanceSettingsUpdate.WaitAsync(token);
                     main.NavigateToSection(0);
                     Pump(window);
-                    TestAssert.Equal(appearance == AppearancePreference.Dark ? ThemeVariant.Dark : ThemeVariant.Light, bar.ActualThemeVariant,
-                        "The active transport must inherit the application's chosen palette.");
+                    var isMaji = style == SurfaceStyle.Maji;
+                    var useDark = !isMaji && appearance == AppearancePreference.Dark;
+                    TestAssert.Equal(useDark ? ThemeVariant.Dark : ThemeVariant.Light, bar.ActualThemeVariant,
+                        "The transport must follow adaptive appearances and keep the fixed MAJI palette.");
                     TestAssert.Equal(PlaybackState.Paused, playback.Snapshot.State, "The primary comparison frames use the same parked audio.");
                     await playback.SeekAsync(TimeSpan.FromSeconds(37), song.Id, token);
-                    var scene = layoutName + (appearance == AppearancePreference.Dark ? "-dark" : "-light");
+                    var scene = layoutName + (useDark ? "-dark" : appearance == AppearancePreference.Dark ? "-fixed" : "-light");
                     var luminance = phone
                         ? await CapturePhoneHomeAsync(window, main, owner, playback, review, scene, song, token)
                         : await CaptureDesktopDetailsAsync(window, main, owner, playback, review, scene, song, token);
@@ -122,19 +129,24 @@ namespace MajMusic.Tests
                     {
                         darkLuminance = luminance;
                     }
-                    else if (luminance - darkLuminance < 0.20)
+                    else if (isMaji ? Math.Abs(luminance - darkLuminance) > .01 : luminance - darkLuminance < .20)
                     {
-                        findings.Add($"{scene}: the median player surface scarcely changed between palettes ({darkLuminance:F3} → {luminance:F3}).");
+                        findings.Add($"{scene}: unexpected player surface luminance after changing the appearance ({darkLuminance:F3} → {luminance:F3}).");
                     }
-                    review.CheckMaterials(scene, Visible<Control>(main, phone ? "MobileNavigationBar" : "DesktopTopNavigation"));
+                    await CheckNavigationMaterialsAsync(scene);
                     main.NavigateToSection(4);
                     var pickerName = phone ? "MobileAppearancePicker" : "AppearancePicker";
                     await UntilAsync(window, () => main.GetVisualDescendants().OfType<Control>().Any(node => node.Name == pickerName && node.IsEffectivelyVisible), token);
                     review.Capture(scene + "-settings", song);
-                    review.CheckMaterials(scene + "-settings", Visible<Control>(main, phone ? "MobileNavigationBar" : "DesktopTopNavigation"));
+                    await CheckNavigationMaterialsAsync(scene + "-settings");
                     var chooser = Visible<MaterialPicker>(main, phone ? "MobileMaterialPicker" : "DesktopMaterialPicker");
                     review.CapturePicker(scene, chooser);
-                    var select = Visible<TKCode.Arc.Select>(main, pickerName);
+                    var appearancePicker = Visible<TKCode.Arc.Select>(main, pickerName);
+                    TestAssert.Equal(!isMaji, appearancePicker.IsEffectivelyEnabled, "The appearance picker must be disabled only while MAJI is active.");
+                    var select = isMaji
+                        ? main.GetVisualDescendants().OfType<TKCode.Arc.Select>().Single(item => item.IsEffectivelyVisible
+                            && ReferenceEquals(item.ItemsSource, owner.SearchSourcePriorityChoices))
+                        : appearancePicker;
                     select.IsOpen = true;
                     try
                     {
@@ -150,6 +162,23 @@ namespace MajMusic.Tests
                 }
 
                 await CheckChartOwnerAsync(window, main, owner, playback, review, layoutName, song, library.Library[1], token);
+
+                async Task CheckNavigationMaterialsAsync(string scene)
+                {
+                    var revealName = phone ? "MobileFooterReveal" : "DesktopNavigationReveal";
+                    var reveal = main.GetVisualDescendants().OfType<NavigationReveal>().Single(node => node.Name == revealName);
+                    main.IsNavigationExpanded = true;
+                    try
+                    {
+                        await UntilAsync(window, () => reveal.RevealProgress == 1 && reveal.Bounds.Height > 0, token);
+                        review.CheckMaterials(scene, Visible<Control>(main, phone ? "MobileNavigationBar" : "DesktopTopNavigation"));
+                    }
+                    finally
+                    {
+                        main.IsNavigationExpanded = false;
+                    }
+                    await UntilAsync(window, () => reveal.RevealProgress == 0, token);
+                }
             }
             finally
             {
@@ -313,6 +342,34 @@ namespace MajMusic.Tests
                 {
                     SavePng(frame, Path.Combine(output, scene + ".png"));
                 }
+                if (style == SurfaceStyle.Maji)
+                {
+                    var slate = ((ISolidColorBrush)bar.Background!).Color;
+                    var body = new SKColor(slate.R, slate.G, slate.B);
+                    var sample = Enumerable.Range(crop.Width / 4, crop.Width / 2);
+                    var scale = window.RenderScaling;
+                    var solidRow = crop.Height - (int)Math.Ceiling(2 * scale);
+                    var firstDashRow = crop.Height - (int)Math.Ceiling(5 * scale);
+                    var dashRows = Enumerable.Range(firstDashRow, (int)Math.Ceiling(3 * scale));
+                    if (sample.Count(x => crop.GetPixel(x, solidRow) == body) < crop.Width * .425
+                        || !dashRows.Any(y => sample.Count(x => crop.GetPixel(x, y).Red > slate.R + 30) > crop.Width * .1
+                            && sample.Count(x => crop.GetPixel(x, y) == body) > crop.Width * .1))
+                    {
+                        findings.Add($"{scene}: MAJI should paint the slate face and its dashed outline down to the bottom edge.");
+                    }
+                    var action = bar.GetVisualDescendants().OfType<Button>()
+                        .Single(button => button.Name is "TransportButton" or "MobilePlayPauseButton");
+                    if (!action.IsEffectivelyEnabled)
+                    {
+                        var glyph = action.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>()
+                            .First(path => path.Classes.Contains("transportActionGlyph") && path.IsEffectivelyVisible);
+                        if (!bar.TryFindResource("MusicPlayerSecondaryBrush", bar.ActualThemeVariant, out var ink)
+                            || ink is not ISolidColorBrush || !Equals(glyph.Fill, ink))
+                        {
+                            findings.Add($"{scene}: the disabled MAJI play glyph needs light ink against the graphite face.");
+                        }
+                    }
+                }
                 var caption = bar.GetVisualDescendants().OfType<TransportCaption>().Single(control => control.IsEffectivelyVisible);
                 var textRows = caption.GetVisualDescendants().OfType<TextBlock>().Where(line => line.IsEffectivelyVisible);
                 if (textRows.Any(line => line.Name is not ("TransportCaptionTitle" or "TransportCaptionArtist")))
@@ -358,14 +415,20 @@ namespace MajMusic.Tests
                 using var crop = new SKBitmap();
                 TestAssert.True(painted.ExtractSubset(crop, PixelBounds(chooser, window, painted)), "The style choices must be visible at normal settings entry.");
                 SavePng(crop, Path.Combine(output, scene + "-picker.png"));
-                var selected = chooser.FindControl<RadioButton>(style == SurfaceStyle.GaussianBlur ? "GaussianOption" : "GlassOption");
+                var selected = chooser.FindControl<RadioButton>(style switch
+                {
+                    SurfaceStyle.Maji => "MajiOption",
+                    SurfaceStyle.GaussianBlur => "GaussianOption",
+                    _ => "GlassOption"
+                });
                 TestAssert.True(selected?.IsChecked == true, "The setting must mark the active material.");
             }
 
             public void CheckPopup(string scene, Border surface)
             {
                 TestAssert.True(surface.TryFindResource("MusicPopupBrush", surface.ActualThemeVariant, out var face)
-                    && Equals(face, surface.Background) && (style == SurfaceStyle.LiquidGlass) == (surface.BorderBrush is IGradientBrush),
+                    && Equals(face, surface.Background) && (style == SurfaceStyle.LiquidGlass) == (surface.BorderBrush is IGradientBrush)
+                    && (style != SurfaceStyle.Maji || surface.Background is ISolidColorBrush { Color.A: 255, Opacity: 1 }),
                     $"{scene}: a detached picker must paint the selected material, got {surface.Background} / {surface.BorderBrush}.");
                 using var screenshot = TopLevel.GetTopLevel(surface)!.CaptureRenderedFrame()!;
                 screenshot.Save(Path.Combine(output, scene + "-menu.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
@@ -423,7 +486,7 @@ namespace MajMusic.Tests
                     findings.Add(scene + ": the lens must borrow the card's already decoded cover.");
                     return;
                 }
-                TestAssert.Equal(style == SurfaceStyle.LiquidGlass, lens.RefractsArtwork, "The real cover shortcut must receive the selected optics.");
+                TestAssert.Equal(style, lens.ArtworkMaterial, "The real cover shortcut must receive the selected material.");
                 using var painted = Pixels(window);
                 using var noMagnification = lens.SetValue(CoverPlayGesture.ArtworkProperty, null, BindingPriority.Animation);
                 using var flat = Pixels(window);
@@ -444,7 +507,12 @@ namespace MajMusic.Tests
                         }
                     }
                 }
-                if (changed < 12 || changed > region.Width * region.Height / 8)
+                if (style == SurfaceStyle.Maji)
+                {
+                    TestAssert.True(changed == 0 && lens.SurfaceBrush is ISolidColorBrush { Color.A: 255, Opacity: 1 }
+                        && lens.GlyphBrush is ISolidColorBrush, $"{scene}: the MAJI shortcut must remain a flat, opaque button without sampling the cover.");
+                }
+                else if (changed < 12 || changed > region.Width * region.Height / 8)
                 {
                     findings.Add($"{scene}: expected refraction confined to the cover shortcut, found {changed} altered card pixels.");
                 }
@@ -455,17 +523,27 @@ namespace MajMusic.Tests
             {
                 bool Uses(IBrush? brush, string key) => bar.TryFindResource(key, bar.ActualThemeVariant, out var token)
                     && token is IBrush && brush is not null && Equals(brush, token);
-                if (bar is not PlaybackGlass glass || !Uses(glass.Body, "MusicFloatingBrush") || !Uses(bar.BorderBrush, "MusicOpticalEdgeBrush")
-                    || glass.Material != style || glass.Artwork is null || !(style == SurfaceStyle.GaussianBlur
-                        ? glass.Background is ImageBrush { Source: not null } && bar.BorderBrush is ISolidColorBrush
-                        : glass.Background is ILinearGradientBrush && bar.BorderBrush is IGradientBrush))
+                var graphite = style == SurfaceStyle.Maji;
+                if (bar is not PlaybackGlass glass
+                    || !Uses(glass.Body, graphite ? "MusicTransportBodyBrush" : "MusicFloatingBrush")
+                    || !Uses(bar.BorderBrush, graphite ? "MusicMajiGraphiteEdgeBrush" : "MusicOpticalEdgeBrush")
+                    || glass.Material != style || glass.Artwork is null || !MatchesPlayerMaterial(glass))
                 {
-                    findings.Add(scene + ": the transport must reflect the loaded artwork inside the floating frame.");
+                    findings.Add($"{scene}: the transport must use the active {style} surface while retaining the cover thumbnail.");
                 }
                 var transport = bar.GetVisualDescendants().OfType<Button>().First(b => b.Name is "TransportButton" or "MobilePlayPauseButton");
-                if (!Uses(transport.Background, "MusicPrimaryFace") || transport.BorderThickness.Left < 1)
+                var playFace = style == SurfaceStyle.Maji ? "MusicTransportPlayFace" : "MusicPrimaryFace";
+                if (!Uses(transport.Background, playFace) || transport.BorderThickness.Left < 1)
                 {
-                    findings.Add($"{scene}: actual play button lost its optical face; classes {string.Join(' ', transport.Classes)}, background {transport.Background}, border {transport.BorderBrush}.");
+                    findings.Add($"{scene}: actual play button lost its material face; classes {string.Join(' ', transport.Classes)}, background {transport.Background}, border {transport.BorderBrush}.");
+                }
+                if (graphite && bar is PlaybackGlass stitched
+                    && (!Uses(stitched.InsetOutlineBrush, "MusicMajiGraphiteStitchBrush")
+                        || !Uses(Visible<TextBlock>(bar, "TransportCaptionTitle").Foreground, "MusicTransportInkBrush")
+                        || bar.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Classes.Contains("transportReadout")
+                            && label.IsEffectivelyVisible && !Uses(label.Foreground, "MusicPlayerSecondaryBrush"))))
+                {
+                    findings.Add($"{scene}: the graphite transport needs an inset stitch and light text throughout.");
                 }
                 var panels = window.GetVisualDescendants().OfType<Border>().Where(panel => panel.IsEffectivelyVisible
                     && (panel.Classes.Contains("card") || panel.Classes.Contains("mobilePanel")));
@@ -485,6 +563,14 @@ namespace MajMusic.Tests
                 {
                     findings.Add($"{scene}: an active backdrop or blur pass was requested at {blur?.GetType().Name ?? "the window"}.");
                 }
+
+                bool MatchesPlayerMaterial(PlaybackGlass glass) => style switch
+                {
+                    SurfaceStyle.Maji => ReferenceEquals(glass.Background, glass.Body)
+                         && glass.Body is { Color.A: 255, Opacity: 1 } && bar.BorderBrush is ISolidColorBrush,
+                    SurfaceStyle.GaussianBlur => glass.Background is ImageBrush { Source: not null } && bar.BorderBrush is ISolidColorBrush,
+                    _ => glass.Background is ILinearGradientBrush && bar.BorderBrush is IGradientBrush
+                };
             }
 
             /// <summary>Detects the solid disabled button rectangle even if its text colours still pass contrast.</summary>
@@ -558,9 +644,13 @@ namespace MajMusic.Tests
             TestAssert.True(image.Encode(stream, SKEncodedImageFormat.Png, 100), "Failed to encode " + path);
         }
 
-        /// <summary>Finds the checkout independently of the parent's current working directory.</summary>
+        /// <summary>Uses an explicit capture directory or finds the checkout from the test executable.</summary>
         private static string ReviewDirectory()
         {
+            if (Environment.GetEnvironmentVariable("MAJMUSIC_REVIEW_OUTPUT") is { Length: > 0 } output)
+            {
+                return Directory.CreateDirectory(output).FullName;
+            }
             for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
             {
                 if (File.Exists(Path.Combine(dir.FullName, "MajMusic.Tests", "MajMusic.Tests.csproj")))

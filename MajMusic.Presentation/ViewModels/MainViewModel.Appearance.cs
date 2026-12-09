@@ -11,7 +11,7 @@ namespace MajMusic.Presentation.ViewModels
     {
         private readonly object _appearanceGate = new();
         private AppearancePreference _themePreference = AppearancePreference.Dark;
-        private SurfaceStyle _materialPreference = SurfaceStyle.LiquidGlass;
+        private SurfaceStyle _materialPreference = AppSettings.DefaultMaterial;
         private AppearancePreference? _queuedTheme;
         private SurfaceStyle? _queuedMaterial;
         private bool _appearanceInitialized;
@@ -53,7 +53,7 @@ namespace MajMusic.Presentation.ViewModels
             }
         }
 
-        /// <summary>Gets or sets the material without changing the current color scheme.</summary>
+        /// <summary>Gets or sets the material independently of the saved appearance preference.</summary>
         public SurfaceStyle MaterialPreference
         {
             get => _materialPreference;
@@ -74,17 +74,26 @@ namespace MajMusic.Presentation.ViewModels
                 _settings = _settings with { Material = value };
                 SetField(ref _materialPreference, value);
                 RecordDiagnostic(DiagnosticArea.Settings, DiagnosticAction.ChangeMaterial, DiagnosticResult.Changed, value: (int)value);
+                OnPropertyChanged(nameof(CanChooseAppearance));
+                OnPropertyChanged(nameof(SelectedAppearanceOption));
                 StartAppearanceSave();
             }
         }
 
-        /// <summary>Gets or selects a real appearance option while ignoring a transient empty selection.</summary>
+        /// <summary>Gets whether the active material offers an independent appearance choice.</summary>
+        public bool CanChooseAppearance => MaterialPreference != SurfaceStyle.Maji;
+
+        /// <summary>Gets or selects the shown appearance, which is fixed to light for MAJI.</summary>
         public AppearanceOption? SelectedAppearanceOption
         {
-            get => AppearanceOptions.First(option => option.Value == ThemePreference);
+            get
+            {
+                var appearance = CanChooseAppearance ? ThemePreference : AppearancePreference.Light;
+                return AppearanceOptions.First(option => option.Value == appearance);
+            }
             set
             {
-                if (value is not null)
+                if (CanChooseAppearance && value is not null)
                 {
                     ThemePreference = value.Value;
                 }
@@ -110,6 +119,7 @@ namespace MajMusic.Presentation.ViewModels
             _settings = _settings with { Appearance = _themePreference, Material = _materialPreference };
             _appearanceInitialized = true;
             OnPropertyChanged(nameof(ThemePreference));
+            OnPropertyChanged(nameof(CanChooseAppearance));
             OnPropertyChanged(nameof(SelectedAppearanceOption));
             OnPropertyChanged(nameof(MaterialPreference));
             StartAppearanceSave();

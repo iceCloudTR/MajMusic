@@ -64,14 +64,16 @@ namespace MajMusic.Tests
         {
             Directory.CreateDirectory(root);
             var path = Path.Combine(root, "settings.json");
+            TestAssert.Equal(SurfaceStyle.Maji, (await new JsonSettingsStore(path).LoadAsync()).Material,
+                "A fresh installation must start with MAJI.");
             await File.WriteAllTextAsync(path, "{\"onlineEnabled\":false}");
             using var transport = new NoNetworkTransport();
             using var client = new HttpClient(transport);
             using (var workspace = new MusicWorkspace(root, client, client))
             {
                 var legacy = await workspace.LoadSettingsAsync();
-                TestAssert.True(legacy.Appearance == AppearancePreference.Dark && legacy.Material == SurfaceStyle.LiquidGlass && !legacy.OnlineEnabled,
-                    "An existing settings file without appearance must retain dark mode and offline permission.");
+                TestAssert.True(legacy.Appearance == AppearancePreference.Dark && legacy.Material == SurfaceStyle.Maji && !legacy.OnlineEnabled,
+                    "A settings file without visual preferences must start with MAJI and retain the underlying offline and dark preferences.");
                 var endpoint = new EndpointConfiguration
                 {
                     Id = "source",
@@ -82,10 +84,10 @@ namespace MajMusic.Tests
                 };
                 await workspace.SaveSettingsAsync(legacy with { Endpoints = [endpoint], ActiveEndpointId = endpoint.Id, CacheLimitBytes = 123456789 });
                 await Task.WhenAll(workspace.UpdateAppearanceAsync(AppearancePreference.Light),
-                    workspace.UpdateVisualPreferencesAsync(null, SurfaceStyle.GaussianBlur),
+                    workspace.UpdateVisualPreferencesAsync(null, SurfaceStyle.Maji),
                     workspace.UpdateAudioOutputAsync(new AudioOutputPreferences { Volume = 37, Muted = true }));
                 var saved = await workspace.LoadSettingsAsync();
-                TestAssert.True(saved.Appearance == AppearancePreference.Light && saved.Material == SurfaceStyle.GaussianBlur && saved.AudioOutput is { Volume: 37, Muted: true }
+                TestAssert.True(saved.Appearance == AppearancePreference.Light && saved.Material == SurfaceStyle.Maji && saved.AudioOutput is { Volume: 37, Muted: true }
                     && saved.CacheLimitBytes == 123456789 && saved.Endpoints.Single().Accounts.Single().UseCloudCollections
                     && saved.Endpoints.Single().SelectedAccountId == "account" && !saved.OnlineEnabled,
                     "An appearance write and a concurrent audio write must preserve each other, saved identities and offline permission.");
@@ -103,7 +105,7 @@ namespace MajMusic.Tests
                 await using var view = new MainViewModel(reopened, new PlaybackService(new UnavailablePlaybackBackend()), static action => action());
                 await view.InitializeAsync();
                 TestAssert.Equal(AppearancePreference.Light, view.ThemePreference, "Restarted view models must restore the saved appearance.");
-                TestAssert.Equal(SurfaceStyle.GaussianBlur, view.MaterialPreference, "Restart restores the material independently of the theme.");
+                TestAssert.Equal(SurfaceStyle.Maji, view.MaterialPreference, "Restart restores MAJI independently of the theme.");
                 view.MaterialPreference = SurfaceStyle.LiquidGlass;
                 view.ThemePreference = AppearancePreference.Dark;
                 view.ThemePreference = AppearancePreference.Light;
@@ -188,6 +190,8 @@ namespace MajMusic.Tests
                 using var transport = new NoNetworkTransport();
                 using var client = new HttpClient(transport);
                 using var workspace = new MusicWorkspace(root, client, client);
+                await workspace.LoadSettingsAsync(timeout.Token);
+                await workspace.UpdateVisualPreferencesAsync(null, SurfaceStyle.LiquidGlass, timeout.Token);
                 var cover = Path.Combine(root, "generated-cover.png");
                 using (var image = new SKBitmap(128, 128))
                 {
@@ -222,9 +226,15 @@ namespace MajMusic.Tests
                     view.NavigateToSection(4);
                     Layout(window);
                     var desktopMaterial = view.FindControl<MaterialPicker>("DesktopMaterialPicker")!;
+                    var picker = view.FindControl<ArcSelect>("AppearancePicker")!;
+                    ChooseMaterial(window, desktopMaterial, "MajiOption");
+                    TestAssert.Equal(SurfaceStyle.Maji, model.MaterialPreference, "The desktop MAJI swatch must apply immediately.");
+                    AssertLockedAppearance(picker, model, AppearancePreference.Dark);
                     ChooseMaterial(window, desktopMaterial, "GaussianOption");
                     TestAssert.Equal(SurfaceStyle.GaussianBlur, model.MaterialPreference, "A desktop swatch must apply immediately.");
-                    var picker = view.FindControl<ArcSelect>("AppearancePicker")!;
+                    TestAssert.True(picker.IsEffectivelyEnabled && picker.SelectedItem is AppearanceOption { Value: AppearancePreference.Dark }
+                        && ArcTheme.State.Appearance == ArcAppearance.Dark,
+                        "Switching to another visual style must enable the picker and restore the saved dark setting.");
                     Choose(picker, model, AppearancePreference.Light);
                     TestAssert.True(model.ThemePreference == AppearancePreference.Light && ArcTheme.State.Appearance == ArcAppearance.Light
                         && Application.Current!.RequestedThemeVariant == ThemeVariant.Light,
@@ -241,7 +251,7 @@ namespace MajMusic.Tests
                     view.NavigateToSection(4);
                     Layout(window);
 
-                    window.Width = 390;
+                    window.Width = 320;
                     window.Height = 844;
                     Layout(window);
                     var mobile = view.GetVisualDescendants().OfType<MobileMusicView>().Single();
@@ -250,8 +260,17 @@ namespace MajMusic.Tests
                     AssertDiagnosticSettings(mobile, diagnostics);
                     var phoneMaterial = mobile.GetVisualDescendants().OfType<MaterialPicker>().Single(item => item.IsEffectivelyVisible);
                     TestAssert.True(phoneMaterial.FindControl<RadioButton>("GaussianOption")?.IsChecked == true, "Responsive layout must retain the material selection.");
+                    var maji = phoneMaterial.FindControl<RadioButton>("MajiOption")!;
+                    TestAssert.True(maji.Bounds.Width >= 44 && maji.Bounds.Height >= 44,
+                        "The added MAJI swatch must retain a touch target of at least 44 by 44 DIPs on phones.");
+                    ChooseMaterial(window, phoneMaterial, "MajiOption");
+                    TestAssert.True(model.MaterialPreference == SurfaceStyle.Maji && maji.IsChecked == true,
+                        "The phone MAJI swatch must update the shared preference and its selection indicator.");
+                    AssertLockedAppearance(mobilePicker, model, AppearancePreference.Light);
                     ChooseMaterial(window, phoneMaterial, "GlassOption");
                     TestAssert.Equal(SurfaceStyle.LiquidGlass, model.MaterialPreference, "The phone swatch must change the same setting.");
+                    TestAssert.True(mobilePicker.IsEffectivelyEnabled && mobilePicker.SelectedItem is AppearanceOption { Value: AppearancePreference.Light },
+                        "Switching away from MAJI must restore the mobile picker's saved light setting.");
                     Choose(mobilePicker, model, AppearancePreference.Dark);
                     Layout(window);
                     AssertPalette(view, false);
@@ -333,6 +352,16 @@ namespace MajMusic.Tests
             window.MouseDown(point, Avalonia.Input.MouseButton.Left);
             window.MouseUp(point, Avalonia.Input.MouseButton.Left);
             Layout(window);
+        }
+
+        /// <summary>Checks the disabled selector and the separate preference retained for other styles.</summary>
+        private static void AssertLockedAppearance(ArcSelect picker, MainViewModel model, AppearancePreference saved)
+        {
+            TestAssert.True(!picker.IsEffectivelyEnabled && picker.SelectedItem is AppearanceOption { Value: AppearancePreference.Light }
+                && ArcTheme.State.Appearance == ArcAppearance.Light,
+                "MAJI must show a disabled light appearance picker and apply the fixed light palette.");
+            model.SelectedAppearanceOption = model.AppearanceOptions.Single(option => option.Value == AppearancePreference.System);
+            TestAssert.Equal(saved, model.ThemePreference, "The MAJI picker must not overwrite the saved mode for other styles.");
         }
 
         /// <summary>Selects an actual bound appearance option while preserving the control's two-way binding.</summary>

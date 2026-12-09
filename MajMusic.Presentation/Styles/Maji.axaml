@@ -1,0 +1,55 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:models="using:MajMusic.Core.Models">
+    <x:Boolean x:Key="MusicIsMaji">True</x:Boolean>
+    <x:Boolean x:Key="MusicRefractsArtwork">False</x:Boolean>
+    <models:SurfaceStyle x:Key="MusicArtworkMaterial">Maji</models:SurfaceStyle>
+    <SolidColorBrush x:Key="MusicMajiPaperStitchBrush" Color="#C8CFD3" />
+    <SolidColorBrush x:Key="MusicMajiGraphiteStitchBrush" Color="#9EA9B5" />
+    <SolidColorBrush x:Key="MusicMajiGraphiteEdgeBrush" Color="#6E7987" />
+    <CornerRadius x:Key="MusicPanelCardRadius">19</CornerRadius>
+    <CornerRadius x:Key="MusicMobilePanelCardRadius">20</CornerRadius>
+    <CornerRadius x:Key="MusicTrackCardRadius">17</CornerRadius>
+    <CornerRadius x:Key="MusicTrackCardInnerRadius">15.75</CornerRadius>
+    <Pen x:Key="MusicMajiTrackStitchPen" Brush="{StaticResource MusicMajiGraphiteStitchBrush}" Thickness="1">
+        <Pen.DashStyle>
+            <DashStyle Dashes="4,3" />
+        </Pen.DashStyle>
+    </Pen>
+    <SolidColorBrush x:Key="MusicMajiSelectedDownloadBrush" Color="#435857" />
+    <SolidColorBrush x:Key="MusicCoverLensInkBrush" Color="#F7F3E8" />
+    <SolidColorBrush x:Key="MusicCanvasBrush" Color="#FAFBFC" />
+    <SolidColorBrush x:Key="MusicPanelBrush" Color="#FFFEFB" />
+    <SolidColorBrush x:Key="MusicRaisedBrush" Color="#E7EDF0" />
+    <SolidColorBrush x:Key="MusicLineBrush" Color="#CDD5DB" />
+    <SolidColorBrush x:Key="MusicTextBrush" Color="#303944" />
+    <SolidColorBrush x:Key="MusicMutedBrush" Color="#56616A" />
+    <SolidColorBrush x:Key="MusicAccentBrush" Color="#4C6578" />
+    <SolidColorBrush x:Key="MusicAccentTextBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="MusicSelectionBrush" Color="#DFEAF0" />
+    <SolidColorBrush x:Key="MusicDownloadBrush" Color="#E6EEEB" />
+    <SolidColorBrush x:Key="MusicHairlineBrush" Color="#9FB5C0CB" />
+    <SolidColorBrush x:Key="MusicWellBrush" Color="#EFF2F4" />
+    <SolidColorBrush x:Key="MusicActionBrush" Color="#4B5363" />
+    <SolidColorBrush x:Key="MusicActionInkBrush" Color="#F7F3E8" />
+    <SolidColorBrush x:Key="MusicPlayerLabelBrush" Color="#465F71" />
+    <SolidColorBrush x:Key="MusicPlayerSecondaryBrush" Color="#E3E8ED" />
+    <SolidColorBrush x:Key="MusicPanelCardBorderBrush" Color="#D3D7D8" />
+    <BoxShadows x:Key="MusicPanelCardShadow">0 2 0 0 #14243042</BoxShadows>
+    <SolidColorBrush x:Key="MusicControlFace" Color="#E7EDF0" />
+    <SolidColorBrush x:Key="MusicSelectionFace" Color="#E2EAF0" />
+    <SolidColorBrush x:Key="MusicPrimaryFace" Color="#4B5363" />
+    <SolidColorBrush x:Key="MusicRimLeading" Color="#C9D2D4" />
+    <SolidColorBrush x:Key="MusicRimTrailing" Color="#C9D2D4" />
+    <SolidColorBrush x:Key="MusicRimLowerLeading" Color="#C9D2D4" />
+    <SolidColorBrush x:Key="MusicRimLowerTrailing" Color="#C9D2D4" />
+    <SolidColorBrush x:Key="MusicOpticalEdgeBrush" Color="#CCD4DC" />
+    <SolidColorBrush x:Key="MusicFloatingBrush" Color="#F7F8FA" />
+    <SolidColorBrush x:Key="MusicPopupBrush" Color="#FCFCFD" />
+    <SolidColorBrush x:Key="MusicCoverLensBrush" Color="#4B5363" />
+    <SolidColorBrush x:Key="MusicTransportBodyBrush" Color="#4B5363" />
+    <SolidColorBrush x:Key="MusicTransportInkBrush" Color="#F7F3E8" />
+    <SolidColorBrush x:Key="MusicTransportPlayFace" Color="#F3F0E9" />
+    <SolidColorBrush x:Key="MusicTransportPlayInkBrush" Color="#303944" />
+    <SolidColorBrush x:Key="MusicTransportHoverBrush" Color="#515D70" />
+</ResourceDictionary>

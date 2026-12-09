@@ -23,7 +23,8 @@ namespace MajMusic.Presentation.Views
         /// <summary>Opens a draft of the display and sound settings for the current practice session.</summary>
         /// <param name="owner">The model that supplies and saves settings.</param>
         /// <param name="close">Closes the surrounding popover.</param>
-        public ChartPracticeDialog(MainViewModel owner, Action close)
+        /// <param name="hideVerticalScrollBar">Whether the popover belongs to the portrait shell.</param>
+        public ChartPracticeDialog(MainViewModel owner, Action close, bool hideVerticalScrollBar)
         {
             this[!TextElement.ForegroundProperty] = new DynamicResourceExtension("MusicTextBrush");
             RowDefinitions = new RowDefinitions("Auto,*,Auto");
@@ -56,7 +57,8 @@ namespace MajMusic.Presentation.Views
             var others = AddSlider(rows, "其他音效", draft.OthersVolume * 100, 0, 100, 1, "0'%'");
             AddSection(rows, "界面显示");
             var combo = AddToggle(rows, "显示 COMBO", draft.ShowCombo);
-            var scroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            var scroll = new ScrollViewer { Content = rows,
+                VerticalScrollBarVisibility = hideVerticalScrollBar ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             SetRow(scroll, 1);
             Children.Add(scroll);

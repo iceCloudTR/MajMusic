@@ -6,6 +6,16 @@
          Cover art supplies the transport's hue and the underlying pixels of the cover shortcut. -->
     <Styles.Resources>
         <ResourceDictionary>
+            <x:Boolean x:Key="MusicIsMaji">False</x:Boolean>
+            <SolidColorBrush x:Key="MusicMajiPaperStitchBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="MusicMajiGraphiteStitchBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="MusicMajiGraphiteEdgeBrush" Color="Transparent" />
+            <CornerRadius x:Key="MusicPanelCardRadius">12</CornerRadius>
+            <CornerRadius x:Key="MusicMobilePanelCardRadius">16</CornerRadius>
+            <CornerRadius x:Key="MusicTrackCardRadius">12</CornerRadius>
+            <CornerRadius x:Key="MusicTrackCardInnerRadius">10.75</CornerRadius>
+            <SolidColorBrush x:Key="MusicPanelCardBorderBrush" Color="Transparent" />
+            <BoxShadows x:Key="MusicPanelCardShadow">none</BoxShadows>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="MusicCanvasBrush" Color="#141416" />
@@ -24,6 +34,8 @@
                     <SolidColorBrush x:Key="MusicActionInkBrush" Color="#202023" />
                     <SolidColorBrush x:Key="MusicPlayerLabelBrush" Color="#CBC9D2" />
                     <SolidColorBrush x:Key="MusicPlayerSecondaryBrush" Color="#C6C4CB" />
+                    <SolidColorBrush x:Key="MusicTransportInkBrush" Color="#F4F4F5" />
+                    <SolidColorBrush x:Key="MusicTransportPlayInkBrush" Color="#202023" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="MusicCanvasBrush" Color="#F5F5F7" />
@@ -42,6 +54,8 @@
                     <SolidColorBrush x:Key="MusicActionInkBrush" Color="#FAFAFC" />
                     <SolidColorBrush x:Key="MusicPlayerLabelBrush" Color="#51515A" />
                     <SolidColorBrush x:Key="MusicPlayerSecondaryBrush" Color="#494951" />
+                    <SolidColorBrush x:Key="MusicTransportInkBrush" Color="#202024" />
+                    <SolidColorBrush x:Key="MusicTransportPlayInkBrush" Color="#FAFAFC" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

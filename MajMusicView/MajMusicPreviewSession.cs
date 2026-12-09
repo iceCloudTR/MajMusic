@@ -261,12 +261,8 @@ namespace MajMusicView
             }
         }
 
-        private static Scene BuildScene(int generation, MajMusicChart chart)
-        {
-            PlayfieldSlideJudgment.QueuePreparation();
-            MajMusicPlayfield.QueueFireworkFlashPreparation();
-            return new Scene(generation, chart, new PlayfieldSchedule(chart), NativeChartEffects.Build(chart));
-        }
+        private static Scene BuildScene(int generation, MajMusicChart chart) =>
+            new Scene(generation, chart, new PlayfieldSchedule(chart), NativeChartEffects.Build(chart));
 
         private void ParseScene(ChartPreviewAssets assets, ChartIntent intent, SimaiSourceDocument? source, CancellationTokenSource request)
         {

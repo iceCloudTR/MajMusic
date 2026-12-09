@@ -22,6 +22,10 @@ namespace MajMusic.Presentation.Views
     {
         internal const double LineHeight = 44;
 
+        /// <summary>Identifies the radius of the background around the active source line.</summary>
+        public static readonly StyledProperty<double> FocusCornerRadiusProperty =
+            AvaloniaProperty.Register<ChartSourceReader, double>(nameof(FocusCornerRadius), 10d);
+
         private const double Inset = 14;
         private const double NoteFadeSeconds = .5;
         private const int MaximumNotePulses = 48;
@@ -68,6 +72,18 @@ namespace MajMusic.Presentation.Views
         private Point _dragOrigin;
         private Point _lastPointer;
         private PanAxis _panAxis;
+
+        static ChartSourceReader()
+        {
+            AffectsRender<ChartSourceReader>(FocusCornerRadiusProperty);
+        }
+
+        /// <summary>Gets or sets the radius of the background around the active source line.</summary>
+        public double FocusCornerRadius
+        {
+            get => GetValue(FocusCornerRadiusProperty);
+            set => SetValue(FocusCornerRadiusProperty, value);
+        }
 
         /// <summary>Creates a reader that accepts keyboard, wheel and pointer navigation.</summary>
         public ChartSourceReader()
@@ -320,6 +336,10 @@ namespace MajMusic.Presentation.Views
             var (first, last) = GetVisibleRows();
             var warmup = _lastWarmupBand != (first, last);
             var animateNotes = AnimateScroll;
+            var singleLine = IsSingleLine;
+            var cullClippedRows = !singleLine && ClipToBounds;
+            var rowPitch = RowPitch;
+            var halfRow = rowPitch / 2;
 
             if (_following && _activeLine is not null)
             {
@@ -327,14 +347,19 @@ namespace MajMusic.Presentation.Views
             }
             for (var index = first; index <= last; index++)
             {
-                var y = middle + (index - CenteredLine) * RowPitch;
+                var y = middle + (index - CenteredLine) * rowPitch;
+                // Keep the rounded-out range for layout warmup, but skip rows wholly outside the clip.
+                if (cullClippedRows && (y + halfRow <= 0 || y - halfRow >= viewport.Height))
+                {
+                    continue;
+                }
                 var active = _activeLine == index;
                 if (!_following && active)
                 {
                     DrawFocus(context, y, viewport.Width);
                 }
                 var distance = Math.Abs(y - middle) / Math.Max(1, middle);
-                var opacity = IsSingleLine ? Math.Max(0, 1 - Math.Abs(index - CenteredLine)) :
+                var opacity = singleLine ? Math.Max(0, 1 - Math.Abs(index - CenteredLine)) :
                     active ? 1 : Math.Clamp(0.82 - distance * 0.64, 0.18, 0.78);
                 if (opacity == 0)
                 {
@@ -453,7 +478,8 @@ namespace MajMusic.Presentation.Views
         private void DrawFocus(DrawingContext context, double y, double width)
         {
             var height = Math.Min(34, RowPitch);
-            context.DrawRectangle(_dark ? DarkFocus : LightFocus, null, new Rect(2, y - height / 2, width - 4, height), 10, 10);
+            var radius = Math.Clamp(FocusCornerRadius, 0, height / 2);
+            context.DrawRectangle(_dark ? DarkFocus : LightFocus, null, new Rect(2, y - height / 2, width - 4, height), radius, radius);
             context.DrawRectangle(_dark ? DarkAccent : LightAccent, null, new Rect(4, y - 7, 2, 14), 1, 1);
         }
 

@@ -56,8 +56,13 @@ namespace MajMusic.Tests
                         clock.Advance(TimeSpan.FromMilliseconds(milliseconds), TimeSpan.FromMilliseconds(5));
                         Layout(window);
                     }
+                    var pages = Find(main, "MainTabs");
+                    var pageSize = pages.Bounds.Size;
                     Tap(window, main.FindControl<Control>("DesktopExpandDetailsButton")!);
+                    TestAssert.True(pages.Opacity == 1, "The list must remain visible through the start of the overlay reveal.");
                     Advance(600);
+                    TestAssert.True(pages.IsVisible && pages.Bounds.Size == pageSize && pages.Opacity == 0,
+                        "An opaque details panel must stop drawing the covered pages without changing their layout.");
                     await model.EnsureMajViewDifficultiesAsync().WaitAsync(timeout.Token);
                     Layout(window);
                     var details = main.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!;
@@ -127,6 +132,10 @@ namespace MajMusic.Tests
                     }
                     TestAssert.True(moved == 0 && changed == 0,
                         $"Switching tabs moved a sidebar in {moved}/{frames} frames and changed same-song artwork in {changed}/{frames} frames.");
+                    Tap(window, Find(details, "CloseExpandedSongDetailsButton"));
+                    Advance(48);
+                    TestAssert.True(pages.Opacity == 1 && pages.IsHitTestVisible,
+                        "The existing pages must return as the details panel fades out.");
                 }
                 finally
                 {

@@ -38,8 +38,7 @@ namespace MajMusic
                 try
                 {
                     var preferences = workspace.LoadSettingsAsync().GetAwaiter().GetResult();
-                    MajMusicTheme.ApplyAppearance(preferences.Appearance);
-                    MajMusicTheme.ApplyMaterial(preferences.Material);
+                    MajMusicTheme.ApplyPreferences(preferences.Appearance, preferences.Material);
                 }
                 catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
                 {

@@ -83,6 +83,7 @@ namespace MajMusic.Tests
         private static void AssertResponsiveShellInsets(Window window)
         {
             var shell = new MainView(useViewportAspectRatio: true);
+            ArcMotion.SetLevel(shell, ArcMotionLevel.Off);
             window.Content = shell;
             window.Width = 820;
             window.Height = 460;
@@ -99,16 +100,27 @@ namespace MajMusic.Tests
             window.Width = 760;
             window.Height = 980;
             Layout(window);
-            TestAssert.True(shell.IsMobileLayout && shell.Padding == default && !desktop.IsAttachedToVisualTree(),
+            TestAssert.True(shell.IsMobileLayout && shell.Padding == default && !desktop.IsEffectivelyVisible,
                 "Portrait must transfer insets to the mobile page without retaining desktop outer padding.");
-            var mobile = (MobileMusicView)shell.Content!;
+            var mobile = shell.GetVisualDescendants().OfType<MobileMusicView>().Single();
             var page = mobile.FindControl<ArcPage>("MobilePage")!;
             var navbar = mobile.FindControl<TKCode.Arc.Mobile.Navbar>("MobileNavbar")!;
+            var menu = mobile.FindControl<Control>("MobileMenuButton")!;
             TestAssert.True(!page.UsePlatformSafeArea, "The portrait page must use the same native inset owner.");
+            TestAssert.True(!navbar.IsEffectivelyVisible, "The portrait header must stay collapsed after switching layouts.");
+            var menuOrigin = menu.TranslatePoint(default, window)!.Value;
+            TestAssert.True(menu.IsEffectivelyVisible && menuOrigin.X >= insets.Padding.Left - 1
+                && menuOrigin.Y >= insets.Padding.Top - 1
+                && menuOrigin.Y + menu.Bounds.Height <= window.ClientSize.Height - insets.Padding.Bottom + 1,
+                "The collapsed portrait menu control must remain inside the current safe area.");
+            shell.IsNavigationExpanded = true;
+            Layout(window);
             AssertPadding(page, navbar, window, insets.Padding);
             insets.SetPhysicalInsets(new Thickness(0, 52, 0, 28));
             Layout(window);
             AssertPadding(page, navbar, window, insets.Padding);
+            shell.IsNavigationExpanded = false;
+            Layout(window);
 
             window.Width = 640;
             window.Height = 360;
@@ -121,7 +133,7 @@ namespace MajMusic.Tests
             TestAssert.True(shell.IsMobileLayout, "Desktop cutouts can make the usable area taller than a slightly landscape outer viewport.");
             insets.SetPhysicalInsets(default);
             Layout(window);
-            TestAssert.True(!shell.IsMobileLayout && shell.Padding == default && desktop.IsAttachedToVisualTree(),
+            TestAssert.True(!shell.IsMobileLayout && shell.Padding == default && desktop.IsEffectivelyVisible,
                 "A native inset change must reconsider the usable aspect ratio without a window resize.");
 
             void AssertDesktopPadding()
@@ -157,16 +169,23 @@ namespace MajMusic.Tests
                 page.SafeArea = safe;
                 Layout(window);
                 var panel = sheet.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "PART_Panel");
-                var scrim = sheet.GetVisualDescendants().OfType<DrawerScrim>().Single();
+                var player = mobile.FindControl<Border>("MobileMiniPlayer")!;
+                var scrim = mobile.FindControl<DrawerScrim>("MobileDrawerBackdrop")!;
                 var origin = panel.TranslatePoint(default, window)!.Value;
                 var left = origin.X - safe.Left;
                 var right = window.ClientSize.Width - safe.Right - origin.X - panel.Bounds.Width;
                 var top = origin.Y - safe.Top;
-                TestAssert.True(left > 0 && Math.Abs(left - right) < 1 && Math.Abs(left - top) < 1,
-                    $"Expanded drawer gutters inside the safe area must match at {width}×{height}: {left}, {top}, {right}.");
+                var playerBottom = player.TranslatePoint(new Point(0, player.Bounds.Height), window)!.Value.Y;
+                var bottom = window.ClientSize.Height - safe.Bottom - playerBottom;
+                TestAssert.True(Math.Abs(left - 12) < 1 && Math.Abs(top - left) < 1
+                    && Math.Abs(right - left) < 1 && Math.Abs(bottom - left) < 1,
+                    $"The open drawer and player must have equal safe-area gutters at {width}×{height}: {left}, {top}, {right}, {bottom}.");
                 var gap = new Point(origin.X + panel.Bounds.Width / 2, origin.Y - top / 2);
-                TestAssert.True(ReferenceEquals(window.InputHitTest(gap), scrim),
-                    "The gap above the expanded drawer must be darkened and dismissible.");
+                // Flush the frame for these bounds before asking the compositor which control receives the tap.
+                using var frame = window.CaptureRenderedFrame();
+                var gapTarget = window.InputHitTest(gap) as Control;
+                TestAssert.True(ReferenceEquals(gapTarget, scrim),
+                    $"The gap above the expanded drawer at {gap} must be darkened and dismissible. Hit: {gapTarget?.GetType().Name}#{gapTarget?.Name}.");
             }
         }
 

@@ -45,7 +45,7 @@ namespace MajMusic.Tests
                 window.Show();
                 window.SetRenderScaling(1.25);
                 await UntilAsync(window, () => main.GetVisualDescendants().OfType<SongCard>().Count(card => card.IsEffectivelyVisible && card.DataContext is SongCardViewModel { Cover: not null }) >= 8, token);
-                foreach (var style in new[] { SurfaceStyle.LiquidGlass, SurfaceStyle.GaussianBlur })
+                foreach (var style in new[] { SurfaceStyle.LiquidGlass, SurfaceStyle.GaussianBlur, SurfaceStyle.Maji })
                 {
                     model.MaterialPreference = style;
                     await model.AppearanceSettingsUpdate.WaitAsync(token);
@@ -60,9 +60,15 @@ namespace MajMusic.Tests
                         && selectedFace is ISolidColorBrush or IGradientBrush, "Recommendation, detail and transport controls must use only neutral color brushes.");
                     using (var frame = Pixels(window))
                     {
-                        SavePng(frame, Path.Combine(output, style == SurfaceStyle.LiquidGlass ? "recommendations-glass.png" : "recommendations-gaussian.png"));
+                        var file = style switch
+                        {
+                            SurfaceStyle.Maji => "recommendations-maji.png",
+                            SurfaceStyle.GaussianBlur => "recommendations-gaussian.png",
+                            _ => "recommendations-glass.png"
+                        };
+                        SavePng(frame, Path.Combine(output, file));
                     }
-                    model.SelectedTrack = recommendations[1];
+                    model.SelectedTrack = recommendations[0] with { Cover = recommendations[1].Cover };
                     await model.LoadCoverAsync().WaitAsync(token);
                     Pump(window);
                     TestAssert.True(ReferenceEquals(detailFace, detail.Background) && ReferenceEquals(playFace, play.Background) && ReferenceEquals(selectedFace, selected.Fill),

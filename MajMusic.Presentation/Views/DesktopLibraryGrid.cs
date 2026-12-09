@@ -28,8 +28,7 @@ namespace MajMusic.Presentation.Views
                 var inspector = ColumnDefinitions[2];
                 var compact = GetCompactInspectorWidth(availableSize.Width);
                 var width = Math.Max(0, availableSize.Width - GutterWidth);
-                var height = Math.Max(0, availableSize.Height - RowDefinitions[0].Height.Value
-                    - RowDefinitions[2].Height.Value - 2 * RowSpacing);
+                var height = Math.Max(0, availableSize.Height - RowDefinitions[0].Height.Value - RowSpacing);
                 var libraryMinimum = Math.Min(LibraryMinimum, Math.Max(0, width - compact));
                 inspector.MinWidth = Math.Min(width, compact);
                 inspector.MaxWidth = Math.Max(inspector.MinWidth, Math.Min(height, width - libraryMinimum));

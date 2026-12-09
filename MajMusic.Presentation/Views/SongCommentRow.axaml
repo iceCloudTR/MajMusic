@@ -43,10 +43,10 @@
             BorderBrush="Transparent" Padding="10,9" Margin="{Binding Depth, Converter={StaticResource Indent}}">
         <StackPanel Spacing="8">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                <TextBlock Text="{Binding Author}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Author}" Foreground="{DynamicResource MusicTextBrush}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
                 <TextBlock Grid.Column="1" Text="{Binding PostedAtText}" Foreground="{DynamicResource MusicMutedBrush}" FontSize="10" />
             </Grid>
-            <TextBlock Text="{Binding Content}" TextWrapping="Wrap" FontSize="14" />
+            <TextBlock Text="{Binding Content}" Foreground="{DynamicResource MusicTextBrush}" TextWrapping="Wrap" FontSize="14" />
             <WrapPanel ItemSpacing="6">
                 <arc:Button Classes="commentAction vote" Classes.liked="{Binding IsLiked}" Command="{Binding ToggleLikeCommand}" IsVisible="{Binding CanInteract}">
                     <StackPanel Orientation="Horizontal" Spacing="5">

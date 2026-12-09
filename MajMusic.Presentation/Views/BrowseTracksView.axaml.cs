@@ -24,6 +24,12 @@ namespace MajMusic.Presentation.Views
         /// <summary>Identifies the density shared by the three lists and the loading cards.</summary>
         public static readonly StyledProperty<SongCardLayout> CardLayoutProperty =
             AvaloniaProperty.Register<BrowseTracksView, SongCardLayout>(nameof(CardLayout));
+        /// <summary>Identifies the surrounding surface color used by the bottom edge fade.</summary>
+        public static readonly StyledProperty<ISolidColorBrush?> BottomFadeBrushProperty =
+            AvaloniaProperty.Register<BrowseTracksView, ISolidColorBrush?>(nameof(BottomFadeBrush));
+        /// <summary>Identifies the height of the fade above the resting playback card.</summary>
+        public static readonly StyledProperty<double> BottomFadeHeightProperty =
+            AvaloniaProperty.Register<BrowseTracksView, double>(nameof(BottomFadeHeight));
 
         private readonly ResidentBrowseStrip _strip;
         private readonly MusicSurfaceHost _surface;
@@ -33,6 +39,8 @@ namespace MajMusic.Presentation.Views
         private readonly BrowseRowsPresentation?[] _presentations = new BrowseRowsPresentation?[3];
         private readonly Grid _skeletonLayer;
         private readonly Grid _emptyLayer;
+        private readonly Border _bottomFade;
+        private readonly RectangleGeometry _bottomFadeClip = new();
         private readonly TranslateTransform _overlayMotion = new();
         private MainViewModel? _browseOwner;
         private HomeBrowseMode _residentMode;
@@ -53,6 +61,18 @@ namespace MajMusic.Presentation.Views
         {
             get => GetValue(CardLayoutProperty);
             private set => SetValue(CardLayoutProperty, value);
+        }
+        /// <summary>Gets or sets the surrounding solid surface that cards fade into.</summary>
+        public ISolidColorBrush? BottomFadeBrush
+        {
+            get => GetValue(BottomFadeBrushProperty);
+            set => SetValue(BottomFadeBrushProperty, value);
+        }
+        /// <summary>Gets or sets the fixed overlay height, including its solid lower half.</summary>
+        public double BottomFadeHeight
+        {
+            get => GetValue(BottomFadeHeightProperty);
+            set => SetValue(BottomFadeHeightProperty, value);
         }
         /// <summary>Gets the actual content lane after the native scrollbar's reserved track.</summary>
         public Size ContentViewport => _browseViewport;
@@ -95,6 +115,10 @@ namespace MajMusic.Presentation.Views
             _surface = this.FindControl<MusicSurfaceHost>("BrowseSurfaceTransition")!;
             _skeletonLayer = this.FindControl<Grid>("BrowseSkeletonPresentation")!;
             _emptyLayer = this.FindControl<Grid>("BrowseEmptyPresentation")!;
+            _bottomFade = this.FindControl<Border>("BrowseBottomFade")!;
+            _bottomFade.Clip = _bottomFadeClip;
+            UpdateBottomFadeSize();
+            UpdateBottomFadeBrush();
             _strip.PositionChanged += UpdateOverlayPosition;
             _strip.InitializePages();
             _lists = [
@@ -119,6 +143,16 @@ namespace MajMusic.Presentation.Views
             {
                 RefreshBrowseViewport();
             }
+            else if (change.Property == BottomFadeBrushProperty && _bottomFade is not null)
+            {
+                UpdateBottomFadeBrush();
+                UpdateBottomFade(FindScrollViewer(ActiveList));
+            }
+            else if (change.Property == BottomFadeHeightProperty && _bottomFade is not null)
+            {
+                UpdateBottomFadeSize();
+                UpdateBottomFade(FindScrollViewer(ActiveList));
+            }
         }
 
         /// <inheritdoc />
@@ -126,23 +160,41 @@ namespace MajMusic.Presentation.Views
         {
             base.OnAttachedToVisualTree(e);
             ObserveOwner();
-            if (_rotationScroll is not null)
-            {
-                LayoutUpdated += RestoreRotationScroll;
-            }
+            ResumeAfterRotation();
         }
 
         /// <inheritdoc />
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
+            if (_browseOwner?.IsChangingResponsiveShell == true)
+            {
+                SuspendForRotation();
+            }
             LayoutUpdated -= RestoreRotationScroll;
-            if (_observing && _browseOwner?.IsChangingResponsiveShell == true && _rotationScroll is null
-                && _pages[(int)_residentMode] is { } page && FindScrollViewer(ActiveList) is { Offset.Y: > 0 } scroller)
+            StopObservingOwner();
+            base.OnDetachedFromVisualTree(e);
+        }
+
+        /// <summary>Preserves the scroll offset before the other shell changes shared card columns.</summary>
+        internal void SuspendForRotation()
+        {
+            LayoutUpdated -= RestoreRotationScroll;
+            if (_observing && _rotationScroll is null && _pages[(int)_residentMode] is { } page
+                && FindScrollViewer(ActiveList) is { Offset.Y: > 0 } scroller)
             {
                 _rotationScroll = (_residentMode, page.NavigationVersion, scroller.Viewport, scroller.Offset);
             }
-            StopObservingOwner();
-            base.OnDetachedFromVisualTree(e);
+        }
+
+        /// <summary>Restores the current viewport and its scroll position after the shell becomes visible.</summary>
+        internal void ResumeAfterRotation()
+        {
+            RefreshBrowseViewport();
+            if (_rotationScroll is not null)
+            {
+                LayoutUpdated -= RestoreRotationScroll;
+                LayoutUpdated += RestoreRotationScroll;
+            }
         }
 
         private void OnBrowseContextChanged(object? sender, EventArgs e)
@@ -242,6 +294,7 @@ namespace MajMusic.Presentation.Views
             _emptyLayer.IsVisible = false;
             _emptyLayer.DataContext = null;
             _skeletonLayer.IsVisible = false;
+            _bottomFade.Opacity = 0;
             this.FindControl<BrowseSkeletonView>("BrowseSkeletonSurface")!.ClearPlaceholders();
         }
 
@@ -318,6 +371,7 @@ namespace MajMusic.Presentation.Views
             }
             _emptyLayer.IsVisible = prompt is not null;
             _skeletonLayer.IsVisible = placeholder;
+            UpdateBottomFade(_lists[index].IsVisible && prompt is null ? FindScrollViewer(_lists[index]) : null);
             UpdateOverlayPosition();
         }
 
@@ -456,11 +510,15 @@ namespace MajMusic.Presentation.Views
                 RefreshBrowseViewport();
                 UpdateSkeletonViewport();
             }
+            else if (e.Source is ScrollViewer viewer && ReferenceEquals(viewer.TemplatedParent, ActiveList))
+            {
+                UpdateBottomFade(viewer);
+            }
         }
 
         private void RefreshBrowseViewport()
         {
-            if (!_observing || _browseOwner is not { } owner || TopLevel.GetTopLevel(this) is null)
+            if (!_observing || _browseOwner is not { } owner || !IsEffectivelyVisible || TopLevel.GetTopLevel(this) is null)
             {
                 return;
             }
@@ -474,11 +532,52 @@ namespace MajMusic.Presentation.Views
                 return;
             }
             _browseViewport = presenter.Bounds.Size;
+            UpdateBottomFadeSize();
+            UpdateBottomFade(_skeletonLayer.IsVisible ? null : viewer);
             owner.SetBrowseViewportWidth(_browseViewport.Width);
             if (IsBrowseWarmupAllowed)
             {
                 owner.SetBrowseViewportSize(_browseViewport.Width, _browseViewport.Height);
             }
+        }
+
+        private void UpdateBottomFadeSize()
+        {
+            _bottomFade.Height = BottomFadeHeight;
+            _bottomFadeClip.Rect = new Rect(0, 0, _browseViewport.Width, BottomFadeHeight);
+        }
+
+        private void UpdateBottomFade(ScrollViewer? viewer)
+        {
+            var height = BottomFadeHeight;
+            var remaining = height > 0 && BottomFadeBrush is not null && viewer is { IsVisible: true, Viewport.Height: > 0 }
+                && ActiveList.IsVisible && !_skeletonLayer.IsVisible && !_emptyLayer.IsVisible
+                ? viewer.Extent.Height - viewer.Viewport.Height - viewer.Offset.Y
+                : 0;
+            _bottomFade.Opacity = remaining > 0 ? Math.Min(remaining / height, 1) : 0;
+        }
+
+        private void UpdateBottomFadeBrush()
+        {
+            if (BottomFadeBrush is not { } brush)
+            {
+                _bottomFade.Opacity = 0;
+                _bottomFade.Background = null;
+                return;
+            }
+
+            var color = brush.Color;
+            _bottomFade.Background = new LinearGradientBrush
+            {
+                StartPoint = RelativePoint.TopLeft,
+                EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new(Color.FromArgb(0, color.R, color.G, color.B), 0),
+                    new(color, .5),
+                    new(color, 1)
+                }
+            }.ToImmutable();
         }
 
         /// <summary>Selects the exact song in the visible native list and reveals its virtual row in the current layout.</summary>

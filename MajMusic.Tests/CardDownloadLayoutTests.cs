@@ -171,7 +171,9 @@ namespace MajMusic.Tests
             var button = card.GetVisualDescendants().OfType<Button>().Single();
             var presenter = button.GetVisualDescendants().OfType<Border>()
                 .Single(control => control.Name == "PART_Frame");
-            TestAssert.Equal(ResourceColor(card, selected ? "MusicAccentBrush" : "MusicLineBrush"),
+            var graphite = selected && card.IsMajiMaterial;
+            var edge = graphite ? "MusicMajiGraphiteEdgeBrush" : selected ? "MusicAccentBrush" : "MusicLineBrush";
+            TestAssert.Equal(ResourceColor(card, edge),
                 ((ISolidColorBrush)presenter.BorderBrush!).Color,
                 "Selection must use its own border color independently of download fill.");
             foreach (var name in new[] { "CardDownloadStatus", "CardDownloadDetails" })
@@ -193,14 +195,16 @@ namespace MajMusic.Tests
             encoded.Position = 0;
             using var pixels = SKBitmap.Decode(encoded);
             var paneOrigin = pane.TranslatePoint(default, card)!.Value;
+            var idleBrush = graphite ? "MusicTransportBodyBrush" : "MusicPanelBrush";
+            var fillBrush = graphite ? "MusicMajiSelectedDownloadBrush" : "MusicDownloadBrush";
             // Sample inside the narrowest metadata margin so glyphs and the download cue cannot tint the pixel.
             var x = (int)Math.Ceiling(paneOrigin.X + 1);
             foreach (var fraction in new[] { 0.12, 0.5, 0.88 })
             {
                 var y = (int)Math.Round(paneOrigin.Y + pane.Bounds.Height * fraction);
-                var color = ResourceColor(card, fraction >= 1 - percent / 100 ? "MusicDownloadBrush" : "MusicPanelBrush");
+                var color = ResourceColor(card, fraction >= 1 - percent / 100 ? fillBrush : idleBrush);
                 var expected = new SKColor(color.R, color.G, color.B, color.A);
-                if (selected && card.DataContext is SongCardViewModel { HasDownloadStatus: false })
+                if (selected && !graphite && card.DataContext is SongCardViewModel { HasDownloadStatus: false })
                 {
                     var feedback = card.FindControl<CardFeedbackBorder>("CardFeedback")!;
                     var accent = ResourceColor(card, "MusicAccentBrush");

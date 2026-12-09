@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:MajMusic.Presentation.ViewModels" xmlns:theme="using:MajMusic.Presentation.Theme"
              xmlns:ac="using:Avalonia.Data.Converters" xmlns:converters="using:MajMusic.Presentation.Converters"
-             x:Class="MajMusic.Presentation.Views.TransportCaption" x:DataType="vm:ITransportReadout"
+             x:Class="MajMusic.Presentation.Views.TransportCaption" x:Name="Caption" x:DataType="vm:ITransportReadout"
              Focusable="False" IsHitTestVisible="False" VerticalContentAlignment="Center">
     <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
         <Border x:Name="TransportCover" Width="36" Height="36" Margin="0,0,9,0" CornerRadius="7" ClipToBounds="True"
@@ -9,11 +9,20 @@
             <Image Source="{Binding $parent[theme:PlaybackGlass].Artwork}" Stretch="UniformToFill" />
         </Border>
         <StackPanel x:Name="TransportCaptionLines" Grid.Column="1" VerticalAlignment="Top">
-            <TextBlock x:Name="TransportCaptionTitle" Text="{Binding TransportTitle}" Foreground="{DynamicResource MusicTextBrush}"
+            <TextBlock x:Name="TransportCaptionTitle" Text="{Binding TransportTitle}" Foreground="{DynamicResource MusicTransportInkBrush}"
                        FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="TransportCaptionArtist" Text="{Binding TransportTrack, Converter={x:Static converters:MusicDisplayConverter.ChartCredit}}"
+                       Foreground="{DynamicResource MusicPlayerSecondaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis">
+                <TextBlock.IsVisible>
+                    <MultiBinding Converter="{x:Static ac:BoolConverters.And}">
+                        <Binding Path="Text" RelativeSource="{RelativeSource Self}" Converter="{x:Static ac:StringConverters.IsNotNullOrEmpty}" />
+                        <Binding Path="#Caption.PlaybackHint" Converter="{x:Static ac:StringConverters.IsNullOrEmpty}" />
+                    </MultiBinding>
+                </TextBlock.IsVisible>
+            </TextBlock>
+            <TextBlock x:Name="TransportCaptionHint" Text="{Binding #Caption.PlaybackHint}"
                        IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static ac:StringConverters.IsNotNullOrEmpty}}"
-                       Foreground="{DynamicResource MusicPlayerSecondaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                       Foreground="{DynamicResource MusicPlayerSecondaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
     </Grid>
 </UserControl>

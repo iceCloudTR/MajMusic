@@ -1,6 +1,8 @@
 #nullable enable
 
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using Avalonia;
 
 namespace MajMusic.Android.Preview;
@@ -12,6 +14,14 @@ internal sealed class Yuv420FrameConverter
     // This padded table clamps and packs those values without branching per sample.
     private const int ClampBias = 512;
     private const int ChannelTableLength = 1280;
+    // Each lane has space for the bias, the maximum luma and the full chroma
+    // contribution. Keep all three sums positive so no lane borrows or carries.
+    private const int LaneBits = 19;
+    private const int LaneMaskAfterShift = (1 << (LaneBits - 8)) - 1;
+    private const int ChannelBias = ClampBias << 8;
+    // Android Mono can report Vector128 support without efficient ARM lane operations.
+    private static readonly bool UseVector = Vector128.IsHardwareAccelerated &&
+        !(OperatingSystem.IsAndroid() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && !AdvSimd.IsSupported);
     private static readonly int[] PackedChannels = BuildPackedChannels();
     private static readonly (int Offset, int Scale, int RedV, int BlueU, int GreenU, int GreenV)[] ColorTransforms =
     [
@@ -20,7 +30,7 @@ internal sealed class Yuv420FrameConverter
         (0, 256, 359, 454, 88, 183),
         (0, 256, 403, 475, 48, 120)
     ];
-    private static readonly int[][] ColorTables = Array.ConvertAll(ColorTransforms, BuildColorTable);
+    private static readonly ulong[][] ColorTables = Array.ConvertAll(ColorTransforms, BuildColorTable);
     private Column[] _columns = [];
 
     internal void Convert(Plane luma, Plane cb, Plane cr, PixelRect crop, PixelSize size, int rotation,
@@ -50,7 +60,7 @@ internal sealed class Yuv420FrameConverter
             && crop.Width <= int.MaxValue / width && crop.Height <= int.MaxValue / height
             && pixels.Length >= (long)width * height)
         {
-            if (Vector128.IsHardwareAccelerated)
+            if (UseVector)
             {
                 ConvertUnrotatedVector(luma, cb, cr, crop, size, columns, format, pixels);
             }
@@ -92,18 +102,17 @@ internal sealed class Yuv420FrameConverter
 
     /// <summary>Writes every unrotated pixel with the original fixed-point coefficients and rounding.</summary>
     private static unsafe void ConvertUnrotated(Plane luma, Plane cb, Plane cr, PixelRect crop,
-        PixelSize size, ReadOnlySpan<Column> columns, int[] colorTable, Span<int> pixels)
+        PixelSize size, ReadOnlySpan<Column> columns, ulong[] colorTable, Span<int> pixels)
     {
         fixed (Column* samples = columns)
-        fixed (int* output = pixels, color = colorTable, packed = PackedChannels)
+        fixed (int* output = pixels, packed = PackedChannels)
+        fixed (ulong* color = colorTable)
         {
-            var red = packed + ClampBias;
+            var red = packed;
             var green = red + ChannelTableLength;
             var blue = green + ChannelTableLength;
-            var redV = color + 256;
-            var greenU = redV + 256;
-            var greenV = greenU + 256;
-            var blueU = greenV + 256;
+            var colorU = color + 256;
+            var colorV = colorU + 256;
             var target = output;
             for (var row = 0; row < size.Height; row++)
             {
@@ -113,12 +122,10 @@ internal sealed class Yuv420FrameConverter
                     for (var column = 0; column < size.Width; column++)
                     {
                         ref readonly var sample = ref samples[column];
-                        var light = color[lumaRow[sample.Luma]];
-                        var u = cbRow[sample.Cb];
-                        var v = crRow[sample.Cr];
-                        var r = (light + redV[v]) >> 8;
-                        var g = (light + greenU[u] + greenV[v]) >> 8;
-                        var b = (light + blueU[u]) >> 8;
+                        var rgb = color[lumaRow[sample.Luma]] + colorU[cbRow[sample.Cb]] + colorV[crRow[sample.Cr]];
+                        var r = (int)(rgb >> (2 * LaneBits + 8));
+                        var g = (int)(rgb >> (LaneBits + 8)) & LaneMaskAfterShift;
+                        var b = (int)(rgb >> 8) & LaneMaskAfterShift;
                         *target++ = red[r] | green[g] | blue[b];
                     }
                 }
@@ -196,21 +203,23 @@ internal sealed class Yuv420FrameConverter
         return channels;
     }
 
-    private static int[] BuildColorTable((int Offset, int Scale, int RedV, int BlueU, int GreenU, int GreenV) transform)
+    private static ulong[] BuildColorTable((int Offset, int Scale, int RedV, int BlueU, int GreenU, int GreenV) transform)
     {
         var (offset, scale, redV, blueU, greenU, greenV) = transform;
-        var table = new int[5 * 256];
+        var table = new ulong[3 * 256];
         for (var sample = 0; sample < 256; sample++)
         {
             var chroma = sample - 128;
-            table[sample] = Math.Max(0, sample - offset) * scale + 128;
-            table[sample + 256] = redV * chroma;
-            table[sample + 512] = -greenU * chroma;
-            table[sample + 768] = -greenV * chroma;
-            table[sample + 1024] = blueU * chroma;
+            var light = Math.Max(0, sample - offset) * scale + 128;
+            table[sample] = PackColorLanes(light, light, light);
+            table[sample + 256] = PackColorLanes(0, ChannelBias / 2 - greenU * chroma, ChannelBias + blueU * chroma);
+            table[sample + 512] = PackColorLanes(ChannelBias + redV * chroma, ChannelBias / 2 - greenV * chroma, 0);
         }
         return table;
     }
+
+    private static ulong PackColorLanes(int red, int green, int blue) =>
+        ((ulong)red << (2 * LaneBits)) | ((ulong)green << LaneBits) | (uint)blue;
 
     private readonly struct Column(int luma, int cb, int cr)
     {

@@ -1,5 +1,7 @@
-<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:models="using:MajMusic.Core.Models">
     <x:Boolean x:Key="MusicRefractsArtwork">false</x:Boolean>
+    <models:SurfaceStyle x:Key="MusicArtworkMaterial">GaussianBlur</models:SurfaceStyle>
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Dark">
             <SolidColorBrush x:Key="MusicControlFace" Color="#303136" />
@@ -13,6 +15,7 @@
             <SolidColorBrush x:Key="MusicPopupBrush" Color="#FA33333D" />
             <SolidColorBrush x:Key="MusicOpticalEdgeBrush" Color="#3876798B" />
             <SolidColorBrush x:Key="MusicCoverLensBrush" Color="#BA272737" />
+            <SolidColorBrush x:Key="MusicCoverLensInkBrush" Color="#F4F4F5" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
             <SolidColorBrush x:Key="MusicControlFace" Color="#F4F4F6" />
@@ -26,6 +29,7 @@
             <SolidColorBrush x:Key="MusicPopupBrush" Color="#FAF7F6F9" />
             <SolidColorBrush x:Key="MusicOpticalEdgeBrush" Color="#48797788" />
             <SolidColorBrush x:Key="MusicCoverLensBrush" Color="#C3F6F5F8" />
+            <SolidColorBrush x:Key="MusicCoverLensInkBrush" Color="#202024" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

@@ -4,7 +4,9 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Threading;
+using MajMusic.Core.Models;
 using MajMusic.Presentation.Theme;
 using MajMusic.Presentation.ViewModels;
 
@@ -17,6 +19,11 @@ namespace MajMusic.Presentation.Views
         private MainViewModel? _desktopDetailsOwner;
         /// <summary>Retains the one real inspector rather than creating a second artwork and action tree.</summary>
         private Border? _desktopSongCard;
+        private DesktopSongDetailsView? _desktopSongDetails;
+        private InsetOutlineBorder[]? _desktopDetailPanels;
+        private ResourceInclude[]? _desktopGraphitePalettes;
+        private bool _desktopDetailsGraphite;
+        private static readonly Uri GraphiteDetailsPalette = new("avares://MajMusic.Presentation/Styles/MajiGraphite.axaml");
         /// <summary>Coalesces pane requests until inherited visibility and layout bindings have reached the destination slot.</summary>
         private long _desktopDetailsRequest;
         private bool _pickingLibraryChartAudio;
@@ -51,14 +58,19 @@ namespace MajMusic.Presentation.Views
         /// <summary>Installs one reusable inspector flight after both XAML name scopes have been created.</summary>
         private void InitializeDesktopSongDetails()
         {
-            _desktopSongCard = this.FindControl<Border>("LibraryDetails")!;
+            var card = this.FindControl<InsetOutlineBorder>("LibraryDetails")!;
+            _desktopSongCard = card;
             var source = this.FindControl<ContentControl>("DesktopSidebarDetailsSlot")!;
             var library = this.FindControl<DesktopLibraryGrid>("LibraryLayout")!;
             var details = this.FindControl<DesktopSongDetailsView>("DesktopSongDetails")!;
+            _desktopSongDetails = details;
+            _desktopDetailPanels = [card, details.FindControl<InsetOutlineBorder>("DesktopDiscussionPane")!,
+                details.FindControl<InsetOutlineBorder>("DesktopComposerPane")!];
             var destination = details.FindControl<ContentControl>("DesktopSongSummarySlot")!;
             this.FindControl<SharedSongCardFlight>("DesktopSongCardFlight")!.Configure(source, destination, _desktopSongCard);
             library.SizeChanged += (_, args) => details.SetCompactWidth(DesktopLibraryGrid.GetCompactInspectorWidth(args.NewSize.Width));
-            _desktopSongCard.SizeChanged += OnDesktopSongCardSizeChanged;
+            card.SizeChanged += OnDesktopSongCardSizeChanged;
+            UpdateDesktopDetailsPalette();
         }
 
         /// <summary>Rebinds explicit detail navigation when the root receives another workspace.</summary>
@@ -107,6 +119,7 @@ namespace MajMusic.Presentation.Views
             {
                 owner.PropertyChanged += OnDesktopDetailsStateChanged;
             }
+            UpdateDesktopDetailsPalette();
         }
 
         /// <summary>Relocates the same card only when desktop expanded state actually changes.</summary>
@@ -114,18 +127,67 @@ namespace MajMusic.Presentation.Views
         /// <param name="e">The changed detail state.</param>
         private void OnDesktopDetailsStateChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName is nameof(MainViewModel.SelectedTrack) or nameof(MainViewModel.MusicTransportTrack)
+                or nameof(MainViewModel.MaterialPreference))
+            {
+                UpdateDesktopDetailsPalette();
+            }
             if (e.PropertyName == nameof(MainViewModel.IsChartFullscreen))
             {
+                if (_desktopDetailsOwner?.IsChartFullscreen == true)
+                {
+                    TryCloseNavigation();
+                }
                 ApplyResponsiveSafeArea();
                 if (_desktopDetailsOwner?.IsChartFullscreen == false)
                 {
                     // Keep the live practice surface through rotation and reconcile after fullscreen ends.
-                    Dispatcher.UIThread.Post(() => UpdateResponsiveShell(Bounds.Size), DispatcherPriority.Loaded);
+                    if (_useViewportAspectRatio)
+                    {
+                        InvalidateMeasure();
+                    }
+                    else
+                    {
+                        Dispatcher.UIThread.Post(() => UpdateResponsiveShell(Bounds.Size), DispatcherPriority.Loaded);
+                    }
                 }
             }
             if (e.PropertyName == nameof(MainViewModel.IsSongDetailsExpanded) && !IsMobileLayout)
             {
                 QueueDesktopDetailsMove();
+            }
+        }
+
+        /// <summary>Applies one finish to each card, including the sidebar while it moves between layout slots.</summary>
+        private void UpdateDesktopDetailsPalette()
+        {
+            if (_desktopDetailPanels is not { } panels || _desktopSongDetails is not { } details)
+            {
+                return;
+            }
+
+            var maji = _desktopDetailsOwner?.MaterialPreference == SurfaceStyle.Maji;
+            var graphite = maji && _desktopDetailsOwner is { SelectedTrack: { } selected, MusicTransportTrack: { } music }
+                && MainViewModel.SamePreviewTrack(selected, music);
+            details.SetCardAppearance(maji, graphite);
+            if (_desktopDetailsGraphite == graphite)
+            {
+                return;
+            }
+            _desktopDetailsGraphite = graphite;
+            _desktopGraphitePalettes ??= Array.ConvertAll(panels,
+                _ => new ResourceInclude(GraphiteDetailsPalette) { Source = GraphiteDetailsPalette });
+            for (var index = 0; index < panels.Length; index++)
+            {
+                var palettes = panels[index].Resources.MergedDictionaries;
+                if (graphite)
+                {
+                    palettes.Add(_desktopGraphitePalettes[index]);
+                }
+                else
+                {
+                    palettes.Remove(_desktopGraphitePalettes[index]);
+                }
             }
         }
 

@@ -44,6 +44,13 @@ namespace MajMusic.Tests
                     var inspector = main.FindControl<ContentControl>("DesktopSidebarDetailsSlot")!;
                     var splitter = main.FindControl<GridSplitter>("DesktopLibraryGrip")!;
                     var search = main.FindControl<Control>("DesktopSearchReveal")!;
+                    var player = main.FindControl<Border>("PlaybackBar")!;
+                    Near(library.RowSpacing, BoundsIn(player, window).Top - BoundsIn(tracks, window).Bottom,
+                        "Only one standard gap separates the music panels from the player.");
+                    var summary = BoundsIn(main.FindControl<TextBlock>("DesktopBrowseSummary")!, window);
+                    TestAssert.True(summary.Top >= BoundsIn(tracks, window).Top
+                        && summary.Bottom <= BoundsIn(main.FindControl<BrowseTracksView>("SongBrowser")!, window).Top,
+                        "The song count belongs at the top of the list card, outside the scrolling area.");
                     var searchBounds = BoundsIn(search, window);
                     var compact = inspector.Bounds.Width;
                     Near(DesktopLibraryGrid.GetCompactInspectorWidth(library.Bounds.Width), compact, "The home starts at the original compact width.");

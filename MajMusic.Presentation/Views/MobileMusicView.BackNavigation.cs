@@ -1,5 +1,6 @@
 #nullable enable
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
@@ -13,8 +14,30 @@ namespace MajMusic.Presentation.Views
 {
     public partial class MobileMusicView
     {
+        /// <summary>Identifies whether the portrait header and navigation strip are expanded.</summary>
+        public static readonly StyledProperty<bool> IsNavigationExpandedProperty =
+            AvaloniaProperty.Register<MobileMusicView, bool>(nameof(IsNavigationExpanded));
+
+        /// <summary>Gets or sets whether the portrait navigation is exposed.</summary>
+        public bool IsNavigationExpanded
+        {
+            get => GetValue(IsNavigationExpandedProperty);
+            set => SetValue(IsNavigationExpandedProperty, value);
+        }
+
         private TopLevel? _backHost;
         private bool _ownsEscapePress;
+
+        private void OnToggleNavigationClicked(object? sender, RoutedEventArgs e) =>
+            SetCurrentValue(IsNavigationExpandedProperty, !IsNavigationExpanded);
+
+        internal void RestoreMenuFocus()
+        {
+            if (MobileNavigationBar.IsKeyboardFocusWithin)
+            {
+                MobileMenuButton.Focus();
+            }
+        }
 
         private void ConnectBackInput()
         {
@@ -104,6 +127,12 @@ namespace MajMusic.Presentation.Views
             if (popup is not null)
             {
                 DismissForegroundPopup(popup);
+                return true;
+            }
+            if (IsNavigationExpanded)
+            {
+                RestoreMenuFocus();
+                SetCurrentValue(IsNavigationExpandedProperty, false);
                 return true;
             }
 

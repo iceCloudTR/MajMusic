@@ -20,6 +20,12 @@ namespace MajMusic.Presentation.Theme
         public static readonly StyledProperty<bool> HasDownloadStatusProperty = AvaloniaProperty.Register<CardFeedbackBorder, bool>(nameof(HasDownloadStatus));
         /// <summary>Identifies the current appearance's single accent brush.</summary>
         public static readonly StyledProperty<IBrush?> AccentProperty = AvaloniaProperty.Register<CardFeedbackBorder, IBrush?>(nameof(Accent));
+        /// <summary>Supplies an inset outline for a solid selected-card surface.</summary>
+        public static readonly StyledProperty<IPen?> SelectionOutlineProperty =
+            AvaloniaProperty.Register<CardFeedbackBorder, IPen?>(nameof(SelectionOutline));
+        /// <summary>Matches the outer corner radius of the song tile.</summary>
+        public static readonly StyledProperty<CornerRadius> CornerRadiusProperty =
+            AvaloniaProperty.Register<CardFeedbackBorder, CornerRadius>(nameof(CornerRadius), new CornerRadius(12));
         /// <summary>Exposes the actual rendered emphasis for frame-based validation.</summary>
         public static readonly DirectProperty<CardFeedbackBorder, double> EmphasisProperty =
             AvaloniaProperty.RegisterDirect<CardFeedbackBorder, double>(nameof(Emphasis), control => control.Emphasis);
@@ -43,6 +49,11 @@ namespace MajMusic.Presentation.Theme
         private int _contextVersion;
         /// <summary>Exposes completion of the current input-driven visual transition.</summary>
         private Task<bool> _motionUpdate = Task.FromResult(true);
+
+        static CardFeedbackBorder()
+        {
+            AffectsRender<CardFeedbackBorder>(CornerRadiusProperty);
+        }
 
         /// <summary>Creates an input-transparent overlay driven by the installed Arc motion policy.</summary>
         public CardFeedbackBorder()
@@ -77,6 +88,19 @@ namespace MajMusic.Presentation.Theme
         {
             get => GetValue(AccentProperty);
             set => SetValue(AccentProperty, value);
+        }
+
+        /// <summary>Gets or sets the shared pen used for the selected card's inset outline.</summary>
+        public IPen? SelectionOutline
+        {
+            get => GetValue(SelectionOutlineProperty);
+            set => SetValue(SelectionOutlineProperty, value);
+        }
+        /// <summary>Gets or sets the shared radius of the song card.</summary>
+        public CornerRadius CornerRadius
+        {
+            get => GetValue(CornerRadiusProperty);
+            set => SetValue(CornerRadiusProperty, value);
         }
         /// <summary>Gets the actual paint strength, with selection stronger than hover.</summary>
         public double Emphasis => _emphasis;
@@ -121,12 +145,19 @@ namespace MajMusic.Presentation.Theme
             if (change.Property == IsHoveredProperty || change.Property == IsSelectedProperty)
             {
                 Retarget();
+                if (change.Property == IsSelectedProperty && SelectionOutline is not null)
+                {
+                    ApplyEmphasis(_emphasis);
+                }
             }
-            else if (change.Property == AccentProperty || change.Property == HasDownloadStatusProperty)
+            else if (change.Property == AccentProperty)
             {
                 _pen = Accent is { } brush ? new Pen(brush, 2) : null;
-                ApplyEmphasis(_emphasis);
                 InvalidateVisual();
+            }
+            else if (change.Property == HasDownloadStatusProperty || change.Property == SelectionOutlineProperty)
+            {
+                ApplyEmphasis(_emphasis);
             }
         }
 
@@ -134,12 +165,23 @@ namespace MajMusic.Presentation.Theme
         public override void Render(DrawingContext context)
         {
             base.Render(context);
+            if (IsSelected && SelectionOutline is { } stitch)
+            {
+                const double inset = 3.5;
+                if (Bounds.Width > inset * 2 && Bounds.Height > inset * 2)
+                {
+                    var seam = new RoundedRect(new Rect(Bounds.Size).Deflate(inset), Math.Max(0, CornerRadius.TopLeft - inset));
+                    context.DrawRectangle(null, stitch, seam);
+                }
+                return;
+            }
+
             if (_emphasis <= 0 || _pen is null || Bounds.Width <= 3 || Bounds.Height <= 3)
             {
                 return;
             }
 
-            var outline = new RoundedRect(new Rect(Bounds.Size).Deflate(1.5), 11);
+            var outline = new RoundedRect(new Rect(Bounds.Size).Deflate(1.5), Math.Max(0, CornerRadius.TopLeft - 1));
             using (context.PushOpacity(_emphasis * .22))
             {
                 context.DrawRectangle(null, _pen, outline);
@@ -207,7 +249,8 @@ namespace MajMusic.Presentation.Theme
         private void ApplyEmphasis(double value)
         {
             SetAndRaise(EmphasisProperty, ref _emphasis, Math.Clamp(value, 0, 1));
-            SetAndRaise(InformationOpacityProperty, ref _informationOpacity, HasDownloadStatus ? 0 : _emphasis * .04);
+            SetAndRaise(InformationOpacityProperty, ref _informationOpacity,
+                HasDownloadStatus || IsSelected && SelectionOutline is not null ? 0 : _emphasis * .04);
             InvalidateVisual();
         }
     }

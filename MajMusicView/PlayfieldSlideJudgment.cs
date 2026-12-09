@@ -28,29 +28,29 @@ namespace MajMusicView
         private static readonly Lazy<Artwork> Art = new(LazyThreadSafetyMode.PublicationOnly);
         private static int _preparationQueued;
 
-        /// <summary>Prepares the shared ribbon outlines during the first preview without holding up its transport.</summary>
+        /// <summary>Queues the shared ribbon outlines on the UI dispatcher during the first preview.</summary>
         internal static void QueuePreparation()
         {
             if (Application.Current is null || Interlocked.Exchange(ref _preparationQueued, 1) != 0)
             {
                 return;
             }
-            _ = Task.Run(() =>
+            Dispatcher.UIThread.Post(() =>
             {
                 try
                 {
                     _ = Art.Value;
                     if (OperatingSystem.IsAndroid())
                     {
-                        Dispatcher.UIThread.Post(() => _ = PreparePicturesAsync(), DispatcherPriority.Background);
+                        _ = PreparePicturesAsync();
                     }
                 }
                 catch (Exception error)
                 {
-                    // The renderer can still prepare the shapes on first use if a backend requires its thread.
+                    // A failed warmup leaves the lazy artwork available for the renderer to retry.
                     Trace.TraceWarning("Slide judgment preparation: {0}", error.GetType().Name);
                 }
-            });
+            }, DispatcherPriority.Background);
         }
 
         internal static void Draw(DrawingContext context, SlideResultPose pose, double opacity, bool reuseOpaqueBitmap)

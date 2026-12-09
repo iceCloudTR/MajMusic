@@ -9,6 +9,7 @@ namespace MajMusic.Presentation.Theme
     public sealed class DrawerDetailsViewport : Decorator
     {
         private double _contentHeight = double.NaN;
+        private double _heightAdjustment;
         private bool _moving;
 
         /// <summary>Reports the remaining chrome height around the details while the drawer moves.</summary>
@@ -38,6 +39,7 @@ namespace MajMusic.Presentation.Theme
                 _contentHeight = target;
             }
             _moving = moving;
+            _heightAdjustment = adjustment;
             child.Measure(new Size(availableSize.Width, _contentHeight));
             return new Size(child.DesiredSize.Width, Math.Min(availableSize.Height, child.DesiredSize.Height));
         }
@@ -45,7 +47,8 @@ namespace MajMusic.Presentation.Theme
         /// <inheritdoc />
         protected override Size ArrangeOverride(Size finalSize)
         {
-            var height = _moving && double.IsFinite(_contentHeight) ? _contentHeight : finalSize.Height;
+            var height = _moving && double.IsFinite(_contentHeight)
+                ? _contentHeight : Math.Max(0, finalSize.Height + _heightAdjustment);
             Child?.Arrange(new Rect(0, 0, finalSize.Width, height));
             return finalSize;
         }
